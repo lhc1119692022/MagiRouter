@@ -38,17 +38,22 @@ import {
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { useMediaQuery } from '@/hooks'
 import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { updateGroupSettings as updateGroupSettingsApi } from '../api'
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import {
-  useRenameGroup,
   useUpdateGroupSettings,
   useUpdateOption,
 } from '../hooks/use-update-option'
+import type { GroupRenameMapping, GroupSettingsSaveImpact } from '../types'
 import { isObjectRecord } from '../utils/json-validators'
 import { positiveIntegerSchema } from '../utils/numeric-field'
-import type { GroupRenameImpact } from '../types'
+import {
+  applyRenamesToReferenceFields,
+  extractGroupNamesFromValues,
+} from './group-pricing-rows'
 import { GroupRatioForm } from './group-ratio-form'
 import { ModelRatioForm } from './model-ratio-form'
 import { ToolPriceSettings } from './tool-price-settings'
@@ -249,8 +254,8 @@ export function RatioSettingsCard({
   const isMobile = useMediaQuery('(max-width: 639px)')
   const updateOption = useUpdateOption()
   const updateGroupSettings = useUpdateGroupSettings()
-  const renameGroupMutation = useRenameGroup()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [saveRevision, setSaveRevision] = useState(0)
 
   const pricingQuery = useModelPricing()
   const savePricing = useSaveModelPricing()
@@ -400,45 +405,14 @@ export function RatioSettingsCard({
     }
   }, [pricingBaseline, pricingQuery.data, modelForm.formState.isDirty])
 
-  const extractPersistedGroupNames = useCallback(
-    (source: {
-      GroupRatio: string
-      TopupGroupRatio: string
-      UserUsableGroups: string
-      UserManagementGroups: string
-    }) => {
-      const names = new Set<string>()
-      for (const raw of [
-        source.GroupRatio,
-        source.TopupGroupRatio,
-        source.UserUsableGroups,
-        source.UserManagementGroups,
-      ]) {
-        if (!raw) continue
-        try {
-          const parsed = JSON.parse(raw)
-          if (isObjectRecord(parsed)) {
-            for (const key of Object.keys(parsed)) {
-              const trimmed = key.trim()
-              if (trimmed) names.add(trimmed)
-            }
-          }
-        } catch {
-          // Ignore malformed draft JSON.
-        }
-      }
-      return names
-    },
-    []
-  )
-
   const [savedGroupNames, setSavedGroupNames] = useState<ReadonlySet<string>>(
-    () => extractPersistedGroupNames(groupDefaults)
+    () => extractGroupNamesFromValues(groupDefaults)
   )
 
   useEffect(() => {
-    setSavedGroupNames(extractPersistedGroupNames(groupDefaults))
-  }, [groupDefaults, extractPersistedGroupNames])
+    setSavedGroupNames(extractGroupNamesFromValues(groupDefaults))
+    setSaveRevision((current) => current + 1)
+  }, [groupDefaults])
 
   useEffect(() => {
     modelNormalizedDefaults.current = {
@@ -573,105 +547,132 @@ export function RatioSettingsCard({
     [t, updateOption, pricingBaseline, savePricing, pricingQuery]
   )
 
-  const saveGroupRatios = useCallback(
-    async (values: GroupFormValues) => {
-      const normalized = {
-        GroupRatio: normalizeJsonString(values.GroupRatio),
-        TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
-        UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
-        GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
-        AutoGroups: normalizeJsonString(values.AutoGroups),
-        MaxTokenAutoGroups: values.MaxTokenAutoGroups,
-        DefaultUseAutoGroup: values.DefaultUseAutoGroup,
-        SmartRoutingConfig: normalizeJsonString(
-          values.SmartRoutingConfig ?? ''
-        ),
-        GroupSpecialUsableGroup: normalizeJsonString(
-          values.GroupSpecialUsableGroup
-        ),
-        UserManagementGroups: normalizeJsonString(values.UserManagementGroups),
-      }
+  const normalizeGroupValues = useCallback((values: GroupFormValues) => {
+    return {
+      GroupRatio: normalizeJsonString(values.GroupRatio),
+      TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
+      UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
+      GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
+      AutoGroups: normalizeJsonString(values.AutoGroups),
+      MaxTokenAutoGroups: values.MaxTokenAutoGroups,
+      DefaultUseAutoGroup: values.DefaultUseAutoGroup,
+      SmartRoutingConfig: normalizeJsonString(values.SmartRoutingConfig ?? ''),
+      GroupSpecialUsableGroup: normalizeJsonString(
+        values.GroupSpecialUsableGroup
+      ),
+      UserManagementGroups: normalizeJsonString(values.UserManagementGroups),
+    }
+  }, [])
 
+  const buildGroupSettingsDiff = useCallback(
+    (values: GroupFormValues) => {
+      const normalized = normalizeGroupValues(values)
       const apiKeyMap: Record<string, string> = {
         GroupSpecialUsableGroup:
           'group_ratio_setting.group_special_usable_group',
         UserManagementGroups: 'group_ratio_setting.user_management_groups',
       }
-
       const updates = (
         Object.keys(normalized) as Array<keyof typeof normalized>
       ).filter(
         (key) => normalized[key] !== groupNormalizedDefaults.current[key]
       )
-
-      if (updates.length === 0) {
-        return
-      }
-
       const options: Record<string, string | boolean | number> = {}
       for (const key of updates) {
         const apiKey = apiKeyMap[key] || key
         options[apiKey] = normalized[key]
       }
-
-      await updateGroupSettings.mutateAsync({ options })
-      groupNormalizedDefaults.current = normalized
-      setSavedGroupNames(extractPersistedGroupNames(normalized))
-      groupForm.reset(values)
+      return { normalized, options }
     },
-    [updateGroupSettings, extractPersistedGroupNames, groupForm]
+    [normalizeGroupValues]
   )
 
-  const handlePreviewRenameGroup = useCallback(
-    async (oldName: string, newName: string): Promise<GroupRenameImpact> => {
-      const response = await renameGroupMutation.mutateAsync({
-        old_name: oldName,
-        new_name: newName,
-        dry_run: true,
-      })
+  const previewGroupRatios = useCallback(
+    async (
+      values: GroupFormValues,
+      renames: GroupRenameMapping[]
+    ): Promise<GroupSettingsSaveImpact> => {
+      const { options } = buildGroupSettingsDiff(values)
+      const response = requireServerSuccess(
+        await updateGroupSettingsApi({
+          options,
+          renames,
+          dry_run: true,
+        })
+      )
       if (!response.data) {
         throw new Error(response.message || t('Failed to update setting'))
       }
       return response.data
     },
-    [renameGroupMutation, t]
+    [buildGroupSettingsDiff, t]
   )
 
-  const handleConfirmRenameGroup = useCallback(
-    async (oldName: string, newName: string): Promise<GroupRenameImpact> => {
-      const response = await renameGroupMutation.mutateAsync({
-        old_name: oldName,
-        new_name: newName,
-        dry_run: false,
-      })
-      if (!response.data) {
-        throw new Error(response.message || t('Failed to update setting'))
+  const saveGroupRatios = useCallback(
+    async (values: GroupFormValues, renames: GroupRenameMapping[] = []) => {
+      const { options } = buildGroupSettingsDiff(values)
+      if (Object.keys(options).length === 0 && renames.length === 0) {
+        return
       }
-      const impact = response.data
-      setSavedGroupNames((previous) => {
-        const next = new Set(previous)
-        next.delete(oldName)
-        next.add(newName)
-        return next
-      })
-      const refreshed = await pricingQuery.refetch()
-      if (refreshed.data) {
-        setPricingBaseline(refreshed.data)
+
+      const payload =
+        renames.length > 0 ? { options, renames, dry_run: false } : { options }
+      const response = await updateGroupSettings.mutateAsync(payload)
+
+      const committedValues =
+        renames.length > 0
+          ? applyRenamesToReferenceFields(values, renames)
+          : values
+      const committedNormalized = normalizeGroupValues(committedValues)
+      groupNormalizedDefaults.current = committedNormalized
+      setSavedGroupNames(extractGroupNamesFromValues(committedNormalized))
+      setSaveRevision((current) => current + 1)
+      groupForm.reset(committedValues)
+
+      if (renames.length > 0) {
+        const refreshed = await pricingQuery.refetch()
+        if (refreshed.data) {
+          setPricingBaseline(refreshed.data)
+        }
+        const impact = response.data
+        if (renames.length === 1) {
+          const single = impact?.renames[0]
+          toast.success(
+            t(
+              'Group renamed from {{oldName}} to {{newName}} ({{channels}} channels, {{prices}} model prices synced)',
+              {
+                oldName: single?.old_name ?? renames[0].old_name,
+                newName: single?.new_name ?? renames[0].new_name,
+                channels: single?.channels ?? impact?.total_channels ?? 0,
+                prices:
+                  single?.model_group_prices ??
+                  impact?.total_model_group_prices ??
+                  0,
+              }
+            )
+          )
+        } else {
+          toast.success(
+            t(
+              'Saved group settings and synced {{count}} renamed groups ({{channels}} channels, {{prices}} model prices synced)',
+              {
+                count: renames.length,
+                channels: impact?.total_channels ?? 0,
+                prices: impact?.total_model_group_prices ?? 0,
+              }
+            )
+          )
+        }
       }
-      toast.success(
-        t(
-          'Group renamed from {{oldName}} to {{newName}} ({{channels}} channels, {{prices}} model prices synced)',
-          {
-            oldName: impact.old_name,
-            newName: impact.new_name,
-            channels: impact.channels,
-            prices: impact.model_group_prices,
-          }
-        )
-      )
-      return impact
     },
-    [renameGroupMutation, pricingQuery, t]
+    [
+      buildGroupSettingsDiff,
+      updateGroupSettings,
+      normalizeGroupValues,
+      groupForm,
+      pricingQuery,
+      t,
+    ]
   )
 
   const handleResetRatios = useCallback(() => {
@@ -743,10 +744,10 @@ export function RatioSettingsCard({
         <GroupRatioForm
           form={groupForm}
           onSave={saveGroupRatios}
+          onPreviewSave={previewGroupRatios}
           isSaving={updateGroupSettings.isPending}
           savedGroupNames={savedGroupNames}
-          onPreviewRenameGroup={handlePreviewRenameGroup}
-          onConfirmRenameGroup={handleConfirmRenameGroup}
+          saveRevision={saveRevision}
         />
       )
     }

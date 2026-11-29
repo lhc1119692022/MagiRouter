@@ -84,7 +84,10 @@ const MAX_CHANNEL_TEST_IDLE_MINUTES = 1440
 const DEFAULT_CHANNEL_TEST_IDLE_MINUTES = 30
 const MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 0
 const MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 1440
-const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 60
+const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 240
+const MIN_CHANNEL_NOTIFY_GRACE_MINUTES = 0
+const MAX_CHANNEL_NOTIFY_GRACE_MINUTES = 240
+const DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES = 20
 
 const createChannelHealthSchema = (
   t: (key: string, options?: Record<string, unknown>) => string
@@ -150,6 +153,17 @@ const createChannelHealthSchema = (
             MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
             t('Notification cooldown must be between 0 and 1440 minutes')
           ),
+        channel_notify_grace_minutes: z.coerce
+          .number()
+          .int(t('Enter a non-negative integer'))
+          .min(
+            MIN_CHANNEL_NOTIFY_GRACE_MINUTES,
+            t('Flapping grace window must be between 0 and 240 minutes')
+          )
+          .max(
+            MAX_CHANNEL_NOTIFY_GRACE_MINUTES,
+            t('Flapping grace window must be between 0 and 240 minutes')
+          ),
       }),
     })
     .superRefine((values, ctx) => {
@@ -196,6 +210,7 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_notify_only_critical': boolean
   'monitor_setting.channel_notify_on_enable': boolean
   'monitor_setting.channel_notify_cooldown_minutes': number
+  'monitor_setting.channel_notify_grace_minutes': number
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -248,6 +263,9 @@ const buildFormDefaults = (
     channel_notify_cooldown_minutes:
       defaults['monitor_setting.channel_notify_cooldown_minutes'] ??
       DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
+    channel_notify_grace_minutes:
+      defaults['monitor_setting.channel_notify_grace_minutes'] ??
+      DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES,
   },
 })
 
@@ -291,6 +309,9 @@ const normalizeDefaults = (
   'monitor_setting.channel_notify_cooldown_minutes':
     defaults['monitor_setting.channel_notify_cooldown_minutes'] ??
     DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
+  'monitor_setting.channel_notify_grace_minutes':
+    defaults['monitor_setting.channel_notify_grace_minutes'] ??
+    DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES,
 })
 
 const normalizeFormValues = (
@@ -326,6 +347,8 @@ const normalizeFormValues = (
     values.monitor_setting.channel_notify_on_enable,
   'monitor_setting.channel_notify_cooldown_minutes':
     values.monitor_setting.channel_notify_cooldown_minutes,
+  'monitor_setting.channel_notify_grace_minutes':
+    values.monitor_setting.channel_notify_grace_minutes,
 })
 
 export function ChannelHealthSection({
@@ -905,6 +928,33 @@ export function ChannelHealthSection({
                     <FormDescription>
                       {t(
                         'Minimum interval between notifications for the same channel (0-1440). Set to 0 to disable per-channel cooldown.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_notify_grace_minutes'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Transient outage grace window (minutes)')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={MIN_CHANNEL_NOTIFY_GRACE_MINUTES}
+                        max={MAX_CHANNEL_NOTIFY_GRACE_MINUTES}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Wait before emailing when a channel is auto-disabled (0-240). Channels that recover within this window stay silent; remaining outages are batched into periodic digest emails. Set to 0 for immediate alerts.'
                       )}
                     </FormDescription>
                     <FormMessage />

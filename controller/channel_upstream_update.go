@@ -943,20 +943,41 @@ scanLoop:
 			))
 			return summary
 		}
-		service.NotifyUpstreamModelUpdateWatchers(func(lang string) (string, string) {
-			return i18n.Translate(lang, i18n.MsgChannelUpstreamUpdateNotifySubject),
-				buildUpstreamModelUpdateTaskNotificationContent(
-					lang,
-					checkedChannels,
-					changedChannels,
-					detectedAddModels,
-					detectedRemoveModels,
-					autoAddedModels,
-					failedChannelIDs,
-					channelSummaries,
-					addModelSamples,
-					removeModelSamples,
-				)
+		emailChannelItems := make([]service.UpstreamModelUpdateChannelItem, 0, len(channelSummaries))
+		for _, item := range channelSummaries {
+			emailChannelItems = append(emailChannelItems, service.UpstreamModelUpdateChannelItem{
+				ChannelName: item.ChannelName,
+				AddCount:    item.AddCount,
+				RemoveCount: item.RemoveCount,
+			})
+		}
+		emailData := service.UpstreamModelUpdateEmailData{
+			CheckedChannels:     checkedChannels,
+			ChangedChannels:     changedChannels,
+			DetectedAddModels:   detectedAddModels,
+			DetectedRemoveCount: detectedRemoveModels,
+			AutoAddedModels:     autoAddedModels,
+			FailedChannelIDs:    failedChannelIDs,
+			ChannelSummaries:    emailChannelItems,
+			AddModelSamples:     normalizeModelNames(addModelSamples),
+			RemoveModelSamples:  normalizeModelNames(removeModelSamples),
+		}
+		service.NotifyUpstreamModelUpdateWatchersRich(func(lang string) (string, string, string) {
+			plain := buildUpstreamModelUpdateTaskNotificationContent(
+				lang,
+				checkedChannels,
+				changedChannels,
+				detectedAddModels,
+				detectedRemoveModels,
+				autoAddedModels,
+				failedChannelIDs,
+				channelSummaries,
+				addModelSamples,
+				removeModelSamples,
+			)
+			subject := i18n.Translate(lang, i18n.MsgChannelUpstreamUpdateNotifySubject)
+			htmlBody := service.RenderUpstreamModelUpdateEmail(lang, emailData, plain, time.Now())
+			return subject, plain, htmlBody
 		})
 	}
 	return summary

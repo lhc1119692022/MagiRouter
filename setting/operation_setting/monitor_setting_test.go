@@ -136,4 +136,12 @@ func TestMonitorSettingModelStrategyAndSampling(t *testing.T) {
 	assert.Error(t, ValidateRecoveryBackoffMaxMinutes("1441"))
 	assert.Equal(t, 0, NormalizeRecoveryBackoffMaxMinutes(-10))
 	assert.Equal(t, 1440, NormalizeRecoveryBackoffMaxMinutes(5000))
+
+	require.NoError(t, ValidateChannelNotifyGraceMinutes("0"))
+	require.NoError(t, ValidateChannelNotifyGraceMinutes("20"))
+	require.NoError(t, ValidateChannelNotifyGraceMinutes("240"))
+	assert.Error(t, ValidateChannelNotifyGraceMinutes("-1"))
+	assert.Error(t, ValidateChannelNotifyGraceMinutes("241"))
+	assert.Equal(t, 0, NormalizeChannelNotifyGraceMinutes(-5))
+	assert.Equal(t, 240, NormalizeChannelNotifyGraceMinutes(500))
 }

@@ -23,6 +23,7 @@ type MonitorSetting struct {
 	ChannelNotifyOnlyCritical          bool    `json:"channel_notify_only_critical"`
 	ChannelNotifyOnEnable              bool    `json:"channel_notify_on_enable"`
 	ChannelNotifyCooldownMinutes       int     `json:"channel_notify_cooldown_minutes"`
+	ChannelNotifyGraceMinutes          int     `json:"channel_notify_grace_minutes"`
 }
 
 const (
@@ -53,9 +54,13 @@ const (
 	MinRecoveryBackoffMaxMinutes     = 0
 	MaxRecoveryBackoffMaxMinutes     = 1440
 
-	DefaultChannelNotifyCooldownMinutes = 60
+	DefaultChannelNotifyCooldownMinutes = 240
 	MinChannelNotifyCooldownMinutes     = 0
 	MaxChannelNotifyCooldownMinutes     = 1440
+
+	DefaultChannelNotifyGraceMinutes = 20
+	MinChannelNotifyGraceMinutes     = 0
+	MaxChannelNotifyGraceMinutes     = 240
 )
 
 // 默认配置
@@ -73,6 +78,7 @@ var monitorSetting = MonitorSetting{
 	ChannelNotifyOnlyCritical:          true,
 	ChannelNotifyOnEnable:              false,
 	ChannelNotifyCooldownMinutes:       DefaultChannelNotifyCooldownMinutes,
+	ChannelNotifyGraceMinutes:          DefaultChannelNotifyGraceMinutes,
 }
 
 func init() {
@@ -107,6 +113,7 @@ func GetMonitorSetting() *MonitorSetting {
 	monitorSetting.ConsecutiveFailureDisableThreshold = NormalizeConsecutiveFailureDisableThreshold(monitorSetting.ConsecutiveFailureDisableThreshold)
 	monitorSetting.RecoveryBackoffMaxMinutes = NormalizeRecoveryBackoffMaxMinutes(monitorSetting.RecoveryBackoffMaxMinutes)
 	monitorSetting.ChannelNotifyCooldownMinutes = NormalizeChannelNotifyCooldownMinutes(monitorSetting.ChannelNotifyCooldownMinutes)
+	monitorSetting.ChannelNotifyGraceMinutes = NormalizeChannelNotifyGraceMinutes(monitorSetting.ChannelNotifyGraceMinutes)
 	return &monitorSetting
 }
 
@@ -232,6 +239,24 @@ func ValidateChannelNotifyCooldownMinutes(value string) error {
 	minutes, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || minutes < MinChannelNotifyCooldownMinutes || minutes > MaxChannelNotifyCooldownMinutes {
 		return fmt.Errorf("channel notify cooldown minutes must be between %d and %d", MinChannelNotifyCooldownMinutes, MaxChannelNotifyCooldownMinutes)
+	}
+	return nil
+}
+
+func NormalizeChannelNotifyGraceMinutes(minutes int) int {
+	if minutes < MinChannelNotifyGraceMinutes {
+		return MinChannelNotifyGraceMinutes
+	}
+	if minutes > MaxChannelNotifyGraceMinutes {
+		return MaxChannelNotifyGraceMinutes
+	}
+	return minutes
+}
+
+func ValidateChannelNotifyGraceMinutes(value string) error {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || minutes < MinChannelNotifyGraceMinutes || minutes > MaxChannelNotifyGraceMinutes {
+		return fmt.Errorf("channel notify grace minutes must be between %d and %d", MinChannelNotifyGraceMinutes, MaxChannelNotifyGraceMinutes)
 	}
 	return nil
 }

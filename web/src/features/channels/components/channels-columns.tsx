@@ -804,6 +804,7 @@ export function useChannelsColumns(
               enableHiding: false,
               enableResizing: false,
               size: 40,
+              minSize: 40,
             } satisfies ColumnDef<Channel>,
           ]
         : []),
@@ -818,6 +819,7 @@ export function useChannelsColumns(
           return <TableId value={sensitiveVisible ? id : SENSITIVE_MASK} />
         },
         size: 80,
+        minSize: 64,
       },
       // Name column
       {
@@ -928,7 +930,7 @@ export function useChannelsColumns(
           )
         },
         size: 260,
-        minSize: 200,
+        minSize: 160,
       },
 
       // Type column
@@ -1071,6 +1073,7 @@ export function useChannelsColumns(
           return value.includes(String(row.getValue(id)))
         },
         size: 220,
+        minSize: 100,
         enableSorting: false,
       },
 
@@ -1203,6 +1206,7 @@ export function useChannelsColumns(
           return false
         },
         size: 120,
+        minSize: 80,
         enableSorting: false,
       },
 
@@ -1229,6 +1233,7 @@ export function useChannelsColumns(
           )
         },
         size: 200,
+        minSize: 120,
         enableSorting: false,
       },
 
@@ -1261,7 +1266,8 @@ export function useChannelsColumns(
           const groupArray = parseGroupsList(group)
           return groupArray.some((g) => value.includes(g))
         },
-        size: 150,
+        size: 180,
+        minSize: 100,
       },
 
       // Multiplier (Upstream group ratio) column
@@ -1276,6 +1282,7 @@ export function useChannelsColumns(
           />
         ),
         size: 105,
+        minSize: 72,
         enableSorting: false,
       },
 
@@ -1300,6 +1307,7 @@ export function useChannelsColumns(
           )
         },
         size: 120,
+        minSize: 80,
         enableSorting: false,
       },
 
@@ -1309,7 +1317,8 @@ export function useChannelsColumns(
         header: t('Priority'),
         meta: { mobileHidden: true },
         cell: ({ row }) => <PriorityCell channel={row.original} />,
-        size: 100,
+        size: 124,
+        minSize: 112,
       },
 
       // Weight column
@@ -1318,7 +1327,8 @@ export function useChannelsColumns(
         header: t('Weight'),
         meta: { mobileHidden: true },
         cell: ({ row }) => <WeightCell channel={row.original} />,
-        size: 90,
+        size: 124,
+        minSize: 112,
         enableSorting: false,
       },
 
@@ -1328,6 +1338,7 @@ export function useChannelsColumns(
         header: t('Used / Remaining'),
         cell: ({ row }) => <BalanceCell channel={row.original} />,
         size: 180,
+        minSize: 120,
       },
 
       // Response Time column
@@ -1380,9 +1391,9 @@ export function useChannelsColumns(
                       {formatResponseTime(runtime.ewma_ttft_ms, t)}
                     </div>
                     <div className='tabular-nums'>
-                      {t('In-flight')}: {formatNumber(runtime.in_flight, locale)}{' '}
-                      · {t('Samples')}:{' '}
-                      {formatNumber(runtime.sample_count, locale)}
+                      {t('In-flight')}:{' '}
+                      {formatNumber(runtime.in_flight, locale)} · {t('Samples')}
+                      : {formatNumber(runtime.sample_count, locale)}
                     </div>
                     <div className='tabular-nums'>
                       {t('Last test')}: {formatResponseTime(responseTime, t)}
@@ -1412,7 +1423,8 @@ export function useChannelsColumns(
             />
           )
         },
-        size: 110,
+        size: 120,
+        minSize: 80,
       },
 
       // Test Time column
@@ -1454,6 +1466,7 @@ export function useChannelsColumns(
           )
         },
         size: 120,
+        minSize: 80,
         enableSorting: false,
       },
 
@@ -1491,6 +1504,7 @@ export function useChannelsColumns(
           )
         },
         size: 125,
+        minSize: 80,
       },
 
       // Actions column
@@ -1514,6 +1528,9 @@ export function useChannelsColumns(
         },
         enableSorting: false,
         enableHiding: false,
+        enableResizing: false,
+        size: 160,
+        minSize: 160,
         meta: { pinned: 'right' as const },
       },
     ],

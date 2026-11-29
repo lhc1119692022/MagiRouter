@@ -101,21 +101,21 @@ func TestRenameGroupAtomicCascadeAndDryRun(t *testing.T) {
 	db := setupGroupRenameTestDB(t)
 
 	seedOptions := map[string]string{
-		GroupRatioOptionKey:                               `{"default":1,"vip":0.8,"vip_pro":0.6}`,
-		"TopupGroupRatio":                                 `{"vip":0.9}`,
-		UserUsableGroupsOptionKey:                         `{"default":"Default","vip":"VIP Line","vip_pro":"VIP Pro"}`,
-		UserManagementGroupsOptionKey:                     `{}`,
-		"GroupGroupRatio":                                 `{"vip":{"vip":0.7,"default":0.95},"default":{"vip":0.85}}`,
-		groupSpecialUsableGroupOptionKey:                  `{"vip":{"vip":"VIP Self","default":"Default"},"default":{"vip":"VIP Access"}}`,
-		"AutoGroups":                                      `["vip","vip_pro","default"]`,
-		setting.SmartRoutingConfigOptionKey:               `{"enabled":true,"short_window_hours":1,"long_window_hours":24,"healthy_success_rate":95,"degraded_success_rate":80,"allow_outage_fallback":true,"cost_max_fallback_ratio":0,"excluded_groups":["vip"],"pinned_groups":["vip","default"],"demoted_groups":["vip_pro"]}`,
-		billing_setting.GroupBillingExprOption:            `{"vip::gpt-5":"tier(\"base\", p * 2 + c * 4)","vip::claude-4":"tier(\"base\", p * 3 + c * 6)","vip_pro::gpt-5":"tier(\"base\", p * 1 + c * 2)"}`,
-		"UserConcurrencyLimitGroup":                       `{"vip":12,"vip_pro":24}`,
-		operation_setting.CheckinAllowedGroupsOptionKey:   `["vip","vip_pro"]`,
+		GroupRatioOptionKey:                                 `{"default":1,"vip":0.8,"vip_pro":0.6}`,
+		"TopupGroupRatio":                                   `{"vip":0.9}`,
+		UserUsableGroupsOptionKey:                           `{"default":"Default","vip":"VIP Line","vip_pro":"VIP Pro"}`,
+		UserManagementGroupsOptionKey:                       `{}`,
+		"GroupGroupRatio":                                   `{"vip":{"vip":0.7,"default":0.95},"default":{"vip":0.85}}`,
+		groupSpecialUsableGroupOptionKey:                    `{"vip":{"vip":"VIP Self","default":"Default"},"default":{"vip":"VIP Access"}}`,
+		"AutoGroups":                                        `["vip","vip_pro","default"]`,
+		setting.SmartRoutingConfigOptionKey:                 `{"enabled":true,"short_window_hours":1,"long_window_hours":24,"healthy_success_rate":95,"degraded_success_rate":80,"allow_outage_fallback":true,"cost_max_fallback_ratio":0,"excluded_groups":["vip"],"pinned_groups":["vip","default"],"demoted_groups":["vip_pro"]}`,
+		billing_setting.GroupBillingExprOption:              `{"vip::gpt-5":"tier(\"base\", p * 2 + c * 4)","vip::claude-4":"tier(\"base\", p * 3 + c * 6)","vip_pro::gpt-5":"tier(\"base\", p * 1 + c * 2)"}`,
+		"UserConcurrencyLimitGroup":                         `{"vip":12,"vip_pro":24}`,
+		operation_setting.CheckinAllowedGroupsOptionKey:     `["vip","vip_pro"]`,
 		operation_setting.CheckinTopUpUpgradeRulesOptionKey: `[{"threshold_amount":50,"target_group":"vip"},{"threshold_amount":200,"target_group":"vip_pro"}]`,
-		mediaRelayGroupDailyBonusKey:                      `{"vip":512}`,
-		console_setting.PricingFilterOrderOption:          `{"groups":["vip","vip_pro","default"]}`,
-		console_setting.ChannelStatusGroupOrderOption:     `["vip","default"]`,
+		mediaRelayGroupDailyBonusKey:                        `{"vip":512}`,
+		console_setting.PricingFilterOrderOption:            `{"groups":["vip","vip_pro","default"]}`,
+		console_setting.ChannelStatusGroupOrderOption:       `["vip","default"]`,
 	}
 	require.NoError(t, UpdateOptionsBulk(seedOptions))
 
@@ -277,4 +277,136 @@ func TestRenameGroupValidation(t *testing.T) {
 	require.Error(t, err)
 	_, err = RenameGroup("vip", "vip", true)
 	require.Error(t, err)
+}
+
+func TestUpdateGroupSettingsWithRenamesBatchSwapAndNewAlias(t *testing.T) {
+	db := setupGroupRenameTestDB(t)
+
+	require.NoError(t, UpdateOptionsBulk(map[string]string{
+		GroupRatioOptionKey:                    `{"default":1,"alpha":0.5,"beta":0.8}`,
+		UserUsableGroupsOptionKey:              `{"default":"Default","alpha":"Alpha","beta":"Beta"}`,
+		UserManagementGroupsOptionKey:          `{}`,
+		groupSpecialUsableGroupOptionKey:       `{"alpha":{"+:beta":"Allow beta","-:default":"Hide default"},"default":{"+:alpha":"Allow alpha"}}`,
+		"AutoGroups":                           `["alpha","beta","default"]`,
+		billing_setting.GroupBillingExprOption: `{"alpha::gpt-5":"tier(\"base\", p * 1 + c * 2)","beta::gpt-5":"tier(\"base\", p * 3 + c * 6)"}`,
+	}))
+
+	chAlpha := &Channel{Name: "ch-alpha", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Models: "gpt-5", Group: "alpha"}
+	chBeta := &Channel{Name: "ch-beta", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Models: "gpt-5", Group: "beta"}
+	chBoth := &Channel{Name: "ch-both", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Models: "gpt-5", Group: "alpha,beta"}
+	for _, ch := range []*Channel{chAlpha, chBeta, chBoth} {
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(db))
+	}
+
+	userAlpha := &User{Username: "u-alpha", DisplayName: "A", Group: "alpha", AffCode: "aa1"}
+	userBeta := &User{Username: "u-beta", DisplayName: "B", Group: "beta", AffCode: "bb1"}
+	require.NoError(t, db.Create(userAlpha).Error)
+	require.NoError(t, db.Create(userBeta).Error)
+
+	tokAlpha := &Token{UserId: userAlpha.Id, Key: "k-alpha", Name: "ta", Group: "alpha"}
+	tokBeta := &Token{UserId: userBeta.Id, Key: "k-beta", Name: "tb", Group: "beta"}
+	require.NoError(t, db.Create(tokAlpha).Error)
+	require.NoError(t, db.Create(tokBeta).Error)
+
+	// Swap alpha <-> beta atomically while updating ratios, reordering AutoGroups, and adding a brand new group gamma.
+	swapRenames := []GroupRenameMapping{
+		{OldName: "alpha", NewName: "beta"},
+		{OldName: "beta", NewName: "alpha"},
+	}
+	incoming := map[string]string{
+		GroupRatioOptionKey:       `{"default":1,"beta":0.45,"alpha":0.75,"gamma":0.9}`,
+		UserUsableGroupsOptionKey: `{"default":"Default","beta":"Alpha Renamed","alpha":"Beta Renamed","gamma":"Gamma"}`,
+		"AutoGroups":              `["beta","alpha","default"]`,
+	}
+
+	dryImpact, err := UpdateGroupSettingsWithRenames(incoming, swapRenames, true)
+	require.NoError(t, err)
+	assert.True(t, dryImpact.DryRun)
+	assert.Equal(t, 3, dryImpact.TotalChannels)
+	assert.Equal(t, int64(2), dryImpact.TotalUsers)
+	assert.Equal(t, int64(2), dryImpact.TotalTokens)
+	assert.Equal(t, 2, dryImpact.TotalModelGroupPrices)
+	require.Len(t, dryImpact.Renames, 2)
+	assert.Equal(t, 2, dryImpact.Renames[0].Channels) // chAlpha + chBoth
+	assert.Equal(t, 2, dryImpact.Renames[1].Channels) // chBeta + chBoth
+
+	// Dry run did not mutate channel or user state.
+	var checkUser User
+	require.NoError(t, db.First(&checkUser, userAlpha.Id).Error)
+	assert.Equal(t, "alpha", checkUser.Group)
+
+	// Guard check: converting an active renamed billing group to user-management-only fails even in dry_run.
+	_, err = UpdateGroupSettingsWithRenames(
+		map[string]string{
+			GroupRatioOptionKey:           `{"default":1,"beta":0.5}`,
+			UserUsableGroupsOptionKey:     `{"default":"Default","beta":"Beta"}`,
+			UserManagementGroupsOptionKey: `{"alpha_umg":"User only"}`,
+		},
+		[]GroupRenameMapping{{OldName: "alpha", NewName: "alpha_umg"}},
+		true,
+	)
+	require.Error(t, err)
+
+	// Commit atomic swap + option updates.
+	impact, err := UpdateGroupSettingsWithRenames(incoming, swapRenames, false)
+	require.NoError(t, err)
+	assert.False(t, impact.DryRun)
+	assert.Equal(t, 3, impact.TotalChannels)
+
+	var reloadedAlphaCh, reloadedBetaCh Channel
+	require.NoError(t, db.First(&reloadedAlphaCh, chAlpha.Id).Error)
+	require.NoError(t, db.First(&reloadedBetaCh, chBeta.Id).Error)
+	assert.Equal(t, "beta", reloadedAlphaCh.Group)
+	assert.Equal(t, "alpha", reloadedBetaCh.Group)
+
+	// Verify abilities were swapped cleanly (not re-swapped by residual cleanup).
+	var abAlpha, abBeta Ability
+	require.NoError(t, db.Where("channel_id = ?", chAlpha.Id).First(&abAlpha).Error)
+	require.NoError(t, db.Where("channel_id = ?", chBeta.Id).First(&abBeta).Error)
+	assert.Equal(t, "beta", abAlpha.Group)
+	assert.Equal(t, "alpha", abBeta.Group)
+
+	var reloadedUserA, reloadedUserB User
+	require.NoError(t, db.First(&reloadedUserA, userAlpha.Id).Error)
+	require.NoError(t, db.First(&reloadedUserB, userBeta.Id).Error)
+	assert.Equal(t, "beta", reloadedUserA.Group)
+	assert.Equal(t, "alpha", reloadedUserB.Group)
+
+	// Special usable group +/- prefixes were also swapped cleanly.
+	special := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.ReadAll()
+	assert.Equal(t, "Allow beta", special["beta"]["+:alpha"])
+	assert.Equal(t, "Hide default", special["beta"]["-:default"])
+	assert.Equal(t, "Allow alpha", special["default"]["+:beta"])
+
+	// Model group expressions swapped cleanly.
+	betaExpr, ok := billing_setting.GetGroupBillingExpr("beta", "gpt-5")
+	require.True(t, ok)
+	assert.Equal(t, `tier("base", p * 1 + c * 2)`, betaExpr)
+	alphaExpr, ok := billing_setting.GetGroupBillingExpr("alpha", "gpt-5")
+	require.True(t, ok)
+	assert.Equal(t, `tier("base", p * 3 + c * 6)`, alphaExpr)
+
+	// Incoming option edits (new ratio, new group gamma, remapped AutoGroups) applied atomically.
+	assert.InDelta(t, 0.45, ratio_setting.GetGroupRatio("beta"), 1e-9)
+	assert.InDelta(t, 0.75, ratio_setting.GetGroupRatio("alpha"), 1e-9)
+	assert.InDelta(t, 0.9, ratio_setting.GetGroupRatio("gamma"), 1e-9)
+	assert.Equal(t, []string{"alpha", "beta", "default"}, setting.GetAutoGroups())
+
+	// Chain rename + recreate old name as a brand-new group in one atomic save:
+	// beta -> beta_pro while creating fresh beta (ratio 0.99).
+	chainImpact, err := UpdateGroupSettingsWithRenames(
+		map[string]string{
+			GroupRatioOptionKey:       `{"default":1,"beta_pro":0.45,"beta":0.99,"alpha":0.75,"gamma":0.9}`,
+			UserUsableGroupsOptionKey: `{"default":"Default","beta_pro":"Alpha Renamed","beta":"Fresh Beta","alpha":"Beta Renamed","gamma":"Gamma"}`,
+		},
+		[]GroupRenameMapping{{OldName: "beta", NewName: "beta_pro"}},
+		false,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 2, chainImpact.TotalChannels)
+	assert.InDelta(t, 0.45, ratio_setting.GetGroupRatio("beta_pro"), 1e-9)
+	assert.InDelta(t, 0.99, ratio_setting.GetGroupRatio("beta"), 1e-9)
+	require.NoError(t, db.First(&reloadedUserA, userAlpha.Id).Error)
+	assert.Equal(t, "beta_pro", reloadedUserA.Group)
 }

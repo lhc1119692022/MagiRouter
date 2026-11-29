@@ -35,13 +35,14 @@ export type UpdateOptionRequest = {
   previous_value?: string
 }
 
-export type UpdateGroupSettingsRequest = {
-  options: Record<string, string | boolean | number>
-}
-
-export type RenameGroupRequest = {
+export type GroupRenameMapping = {
   old_name: string
   new_name: string
+}
+
+export type UpdateGroupSettingsRequest = {
+  options: Record<string, string | boolean | number>
+  renames?: GroupRenameMapping[]
   dry_run?: boolean
 }
 
@@ -57,10 +58,21 @@ export type GroupRenameImpact = {
   updated_options: string[]
 }
 
-export type RenameGroupResponse = {
+export type GroupSettingsSaveImpact = {
+  dry_run: boolean
+  renames: GroupRenameImpact[]
+  total_channels: number
+  total_users: number
+  total_tokens: number
+  total_subscriptions: number
+  total_model_group_prices: number
+  updated_options: string[]
+}
+
+export type UpdateGroupSettingsResponse = {
   success: boolean
   message: string
-  data?: GroupRenameImpact
+  data?: GroupSettingsSaveImpact | null
 }
 
 export type UpdateOptionResponse = {

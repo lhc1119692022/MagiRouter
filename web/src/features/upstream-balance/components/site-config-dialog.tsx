@@ -278,6 +278,7 @@ export function SiteConfigDialog(props: SiteConfigDialogProps) {
                 </Label>
                 <PasswordInput
                   id='ub-site-access-token'
+                  autoComplete='new-password'
                   value={accessToken}
                   placeholder={
                     props.site?.config.has_access_token && !clearAccessToken

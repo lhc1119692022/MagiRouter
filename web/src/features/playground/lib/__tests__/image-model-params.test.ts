@@ -5,12 +5,15 @@ import {
   computePixelsFromFormula,
   createDefaultImageParams,
   createFormulaSizeSpec,
+  extractPromptFromImagePayload,
   extractReferencesFromPayload,
+  getGeminiImageEndpointPath,
   isExperimentalPixelSize,
   parseEditedJsonPayload,
   resolveImageModelProfile,
   resolveSizeFromSpec,
   syncImageParamsFromJson,
+  usesGeminiNativeImageEndpoint,
   validateImagePixelSize,
   validateSeedreamPixelSize,
 } from '../image-model-params'
@@ -24,11 +27,32 @@ describe('resolveImageModelProfile', () => {
     expect(resolveImageModelProfile('doubao-seedream-5-0-pro').family).toBe(
       'seedream-5.0-pro'
     )
+    expect(resolveImageModelProfile('seedream-5.0-pro').family).toBe(
+      'seedream-5.0-pro'
+    )
     expect(resolveImageModelProfile('seedream-5.0-flash').family).toBe(
       'seedream-5.0-flash'
     )
     expect(resolveImageModelProfile('doubao-seedream-4-0-250828').family).toBe(
       'seedream-4'
+    )
+    expect(resolveImageModelProfile('nano-banana-pro').family).toBe(
+      'nano-banana-pro'
+    )
+    expect(resolveImageModelProfile('gemini-3-pro-image-preview').family).toBe(
+      'nano-banana-pro'
+    )
+    expect(resolveImageModelProfile('nano-banana-2').family).toBe(
+      'nano-banana-2'
+    )
+    expect(
+      resolveImageModelProfile('gemini-3.1-flash-image-preview').family
+    ).toBe('nano-banana-2')
+    expect(resolveImageModelProfile('nano-banana-2.1').family).toBe(
+      'nano-banana-2.1'
+    )
+    expect(resolveImageModelProfile('nano-banana-2-1-preview').family).toBe(
+      'nano-banana-2.1'
     )
     expect(resolveImageModelProfile('gpt-image-1').family).toBe('gpt-image-1.5')
     expect(resolveImageModelProfile('gpt-image-1.5').family).toBe(
@@ -70,6 +94,33 @@ describe('resolveSizeFromSpec', () => {
     )
     expect(resolveSizeFromSpec(profile.sizeSpec, '2K', '21:9')).toBe(
       '3136x1344'
+    )
+
+    const seedream50Pro = resolveImageModelProfile('seedream-5.0-pro')
+    expect(seedream50Pro.resolutionTiers).toEqual(['1K', '1.5K', '2K', '3K'])
+    expect(resolveSizeFromSpec(seedream50Pro.sizeSpec, '3K', '1:1')).toBe(
+      '3072x3072'
+    )
+    expect(resolveSizeFromSpec(seedream50Pro.sizeSpec, '3K', '16:9')).toBe(
+      '4096x2304'
+    )
+
+    const nanoBananaPro = resolveImageModelProfile('nano-banana-pro')
+    expect(nanoBananaPro.resolutionTiers).toEqual(['1K', '2K', '4K'])
+    expect(resolveSizeFromSpec(nanoBananaPro.sizeSpec, '2K', 'auto')).toBe(
+      'auto'
+    )
+    expect(resolveSizeFromSpec(nanoBananaPro.sizeSpec, '2K', '16:9')).toBe(
+      '2752x1536'
+    )
+
+    const nanoBanana21 = resolveImageModelProfile('nano-banana-2.1')
+    expect(nanoBanana21.resolutionTiers).toEqual(['512px', '1K', '2K', '4K'])
+    expect(resolveSizeFromSpec(nanoBanana21.sizeSpec, '512px', '1:4')).toBe(
+      '256x1024'
+    )
+    expect(resolveSizeFromSpec(nanoBanana21.sizeSpec, '4K', '8:1')).toBe(
+      '12288x1536'
     )
   })
 
@@ -191,6 +242,190 @@ describe('buildImageRequestPayload', () => {
     })
     expect(payload).not.toHaveProperty('background')
     expect(payload).not.toHaveProperty('prompt')
+  })
+
+  it('builds Seedream 5.0 Pro payloads with 3K resolution, web search tools, sequential group, stream, and guards layer mode', () => {
+    const profile = resolveImageModelProfile('seedream-5.0-pro')
+    expect(profile.maxReferences).toBe(14)
+    const defaults = createDefaultImageParams(profile)
+
+    const payload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: 'Live weather poster for Shanghai today',
+      references: ['https://example.com/style.png'],
+      profile,
+      params: {
+        ...defaults,
+        sizeTier: '3K',
+        aspectRatio: '16:9',
+        outputFormat: 'png',
+        background: 'transparent',
+        optimizePromptMode: 'fast',
+        sequentialGeneration: 'auto',
+        sequentialMaxImages: 6,
+        stream: true,
+        webSearch: true,
+      },
+    })
+    expect(payload).toEqual({
+      model: 'seedream-5.0-pro',
+      prompt: 'Live weather poster for Shanghai today',
+      image: 'https://example.com/style.png',
+      size: '4096x2304',
+      output_format: 'png',
+      background: 'transparent',
+      optimize_prompt_options: { mode: 'fast' },
+      response_format: 'url',
+      sequential_image_generation: 'auto',
+      sequential_image_generation_options: { max_images: 6 },
+      stream: true,
+      tools: [{ type: 'web_search' }],
+      watermark: false,
+    })
+
+    const layerPayload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: '',
+      references: ['https://example.com/poster.png'],
+      profile,
+      params: {
+        ...defaults,
+        layerDecomposition: true,
+        webSearch: true,
+        sequentialGeneration: 'auto',
+        stream: true,
+      },
+    })
+    expect(layerPayload.layer_decomposition).toBe(true)
+    expect(layerPayload).not.toHaveProperty('tools')
+    expect(layerPayload).not.toHaveProperty('sequential_image_generation')
+    expect(layerPayload).not.toHaveProperty('stream')
+    expect(layerPayload).not.toHaveProperty('background')
+  })
+
+  it('builds Gemini native payloads for Nano Banana Pro, 2, and 2.1 and supports OpenAI fallback when gemini endpoint is absent', () => {
+    const pro = resolveImageModelProfile('nano-banana-pro')
+    expect(usesGeminiNativeImageEndpoint(pro, ['gemini'])).toBe(true)
+    expect(
+      usesGeminiNativeImageEndpoint(pro, ['image-generation', 'image-edits'])
+    ).toBe(false)
+    expect(getGeminiImageEndpointPath('nano-banana-pro')).toBe(
+      '/v1beta/models/nano-banana-pro:generateContent'
+    )
+
+    const proPayload = buildImageRequestPayload({
+      model: 'nano-banana-pro',
+      prompt: 'Editorial portrait in warm daylight',
+      references: [
+        'data:image/png;base64,iVBORw0KGgo=',
+        'https://example.com/ref.jpg',
+      ],
+      profile: pro,
+      params: {
+        ...createDefaultImageParams(pro),
+        sizeTier: '2K',
+        aspectRatio: '4:5',
+        geminiResponseModalities: 'image-only',
+        includeThoughts: true,
+        webSearch: true,
+      },
+      useGeminiNative: true,
+    })
+    expect(proPayload).toEqual({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'Editorial portrait in warm daylight' },
+            { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+            {
+              fileData: {
+                mimeType: 'image/jpeg',
+                fileUri: 'https://example.com/ref.jpg',
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        imageConfig: {
+          imageSize: '2K',
+          aspectRatio: '4:5',
+        },
+        thinkingConfig: {
+          includeThoughts: true,
+        },
+      },
+      tools: [{ googleSearch: {} }],
+    })
+
+    const nb21 = resolveImageModelProfile('nano-banana-2.1')
+    const nb21Payload = buildImageRequestPayload({
+      model: 'nano-banana-2.1',
+      prompt: 'Ultra-wide futuristic skyline banner',
+      references: [],
+      profile: nb21,
+      params: {
+        ...createDefaultImageParams(nb21),
+        sizeTier: '512px',
+        aspectRatio: '8:1',
+        thinkingLevel: 'high',
+        includeThoughts: true,
+        webSearch: true,
+        imageSearch: true,
+      },
+      useGeminiNative: true,
+    })
+    expect(nb21Payload).toEqual({
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: 'Ultra-wide futuristic skyline banner' }],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: {
+          imageSize: '512px',
+          aspectRatio: '8:1',
+        },
+        thinkingConfig: {
+          thinkingLevel: 'high',
+          includeThoughts: true,
+        },
+      },
+      tools: [
+        {
+          googleSearch: {
+            searchTypes: {
+              webSearch: {},
+              imageSearch: {},
+            },
+          },
+        },
+      ],
+    })
+
+    const fallbackPayload = buildImageRequestPayload({
+      model: 'nano-banana-2',
+      prompt: 'Simple sticker',
+      references: ['https://example.com/base.png'],
+      profile: resolveImageModelProfile('nano-banana-2'),
+      params: {
+        ...createDefaultImageParams(resolveImageModelProfile('nano-banana-2')),
+        sizeTier: '2K',
+        aspectRatio: '16:9',
+      },
+      useGeminiNative: false,
+    })
+    expect(fallbackPayload).toEqual({
+      model: 'nano-banana-2',
+      prompt: 'Simple sticker',
+      size: '2752x1536',
+      n: 1,
+      image: 'https://example.com/base.png',
+    })
   })
 
   it('builds a Seedream 4.0 sequential group payload clamped to 15 minus references', () => {
@@ -552,5 +787,79 @@ describe('JSON payload parsing and form sync', () => {
     expect(synced.moderation).toBe('low')
     expect(synced.stream).toBe(true)
     expect(synced.partialImages).toBe(3)
+  })
+
+  it('syncs Seedream 5.0 Pro web_search tools and Nano Banana Gemini native JSON back into form params', () => {
+    const seedream50Pro = resolveImageModelProfile('seedream-5.0-pro')
+    const syncedSeedream = syncImageParamsFromJson(
+      {
+        model: 'seedream-5.0-pro',
+        size: '4096x2304',
+        tools: [{ type: 'web_search' }],
+        sequential_image_generation: 'auto',
+        sequential_image_generation_options: { max_images: 8 },
+        stream: true,
+      },
+      seedream50Pro,
+      createDefaultImageParams(seedream50Pro)
+    )
+    expect(syncedSeedream.sizeTier).toBe('3K')
+    expect(syncedSeedream.aspectRatio).toBe('16:9')
+    expect(syncedSeedream.webSearch).toBe(true)
+    expect(syncedSeedream.sequentialGeneration).toBe('auto')
+    expect(syncedSeedream.sequentialMaxImages).toBe(8)
+    expect(syncedSeedream.stream).toBe(true)
+
+    const nb21 = resolveImageModelProfile('nano-banana-2.1')
+    const geminiPayload = {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'Render architectural blueprint' },
+            { inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        imageConfig: {
+          imageSize: '4K',
+          aspectRatio: '21:9',
+        },
+        thinkingConfig: {
+          thinkingLevel: 'high',
+          includeThoughts: true,
+        },
+      },
+      tools: [
+        {
+          googleSearch: {
+            searchTypes: {
+              webSearch: {},
+              imageSearch: {},
+            },
+          },
+        },
+      ],
+    }
+    expect(extractPromptFromImagePayload(geminiPayload)).toBe(
+      'Render architectural blueprint'
+    )
+    expect(extractReferencesFromPayload(geminiPayload)).toEqual([
+      'data:image/png;base64,AAAA',
+    ])
+    const syncedGemini = syncImageParamsFromJson(
+      geminiPayload,
+      nb21,
+      createDefaultImageParams(nb21)
+    )
+    expect(syncedGemini.sizeTier).toBe('4K')
+    expect(syncedGemini.aspectRatio).toBe('21:9')
+    expect(syncedGemini.geminiResponseModalities).toBe('image-only')
+    expect(syncedGemini.thinkingLevel).toBe('high')
+    expect(syncedGemini.includeThoughts).toBe(true)
+    expect(syncedGemini.webSearch).toBe(true)
+    expect(syncedGemini.imageSearch).toBe(true)
   })
 })

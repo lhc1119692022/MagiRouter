@@ -18,8 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronDown,
-  PencilLine,
   Search,
   X,
   Info,
@@ -50,6 +52,7 @@ import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
 import {
   Card,
   CardContent,
@@ -72,6 +75,13 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import {
   Sheet,
@@ -84,9 +94,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
-import type { GroupRenameImpact } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
-import { GroupRenameDialog } from './group-rename-dialog'
+import {
+  DEFAULT_GROUP_DESCRIPTION,
+  DEFAULT_GROUP_NAME,
+  DEFAULT_GROUP_SORT_DESC,
+  buildGroupPricingRows,
+  createGroupPricingId,
+  groupPricingSignature,
+  normalizeRatio,
+  parseNestedRatioMap,
+  parseRatioMap,
+  parseUsableMap,
+  serializeGroupPricingRows,
+  sortGroupPricingRows,
+  sourceGroupPricingSignature,
+  validateGroupName,
+  type GroupPricingRow,
+  type GroupPricingSortField,
+} from './group-pricing-rows'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
 import { SmartRoutingEditor } from './smart-routing-editor'
 
@@ -112,31 +138,10 @@ type GroupRatioVisualEditorProps = {
   maxTokenAutoGroupsField: ReactNode
   groupSpecialUsableGroup: string
   savedGroupNames?: ReadonlySet<string>
-  hasUnsavedGroupChanges?: boolean
-  onPreviewRenameGroup?: (
-    oldName: string,
-    newName: string
-  ) => Promise<GroupRenameImpact>
-  onConfirmRenameGroup?: (
-    oldName: string,
-    newName: string
-  ) => Promise<GroupRenameImpact>
+  pricingRows?: GroupPricingRow[]
+  onPricingRowsChange?: (rows: GroupPricingRow[]) => void
   onChange: (field: string, value: string) => void
 }
-
-type GroupPricingRow = {
-  _id: string
-  name: string
-  ratio: string
-  topupRatio: string
-  selectable: boolean
-  userManagementOnly: boolean
-  description: string
-  isProtectedDefault?: boolean
-}
-
-const DEFAULT_GROUP_NAME = 'default'
-const DEFAULT_GROUP_DESCRIPTION = 'Default group'
 
 type RegistryEntry = {
   name: string
@@ -146,136 +151,6 @@ type RegistryEntry = {
 
 const sectionCardClassName = 'min-w-0 shadow-none'
 const sectionHeaderClassName = 'gap-2 border-b'
-
-let groupPricingIdCounter = 0
-function createGroupPricingId() {
-  groupPricingIdCounter += 1
-  return `gpr_${groupPricingIdCounter}`
-}
-
-function normalizeRatio(value: unknown): number {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : 1
-}
-
-function parseRatioMap(value: string): Record<string, number> {
-  return safeJsonParse<Record<string, number>>(value, {
-    fallback: {},
-    silent: true,
-  })
-}
-
-function parseUsableMap(value: string): Record<string, string> {
-  return safeJsonParse<Record<string, string>>(value, {
-    fallback: {},
-    silent: true,
-  })
-}
-
-function parseNestedRatioMap(
-  value: string
-): Record<string, Record<string, number>> {
-  return safeJsonParse<Record<string, Record<string, number>>>(value, {
-    fallback: {},
-    silent: true,
-  })
-}
-
-function buildGroupPricingRows(
-  groupRatio: string,
-  userUsableGroups: string,
-  topupGroupRatio: string,
-  userManagementGroups: string
-): GroupPricingRow[] {
-  const ratioMap = parseRatioMap(groupRatio)
-  const usableMap = parseUsableMap(userUsableGroups)
-  const topupMap = parseRatioMap(topupGroupRatio)
-  const userManagementMap = parseUsableMap(userManagementGroups)
-  const names = new Set([
-    ...Object.keys(ratioMap),
-    ...Object.keys(usableMap),
-    ...Object.keys(topupMap),
-    ...Object.keys(userManagementMap),
-  ])
-
-  return [...names].map((name) => {
-    const userManagementOnly = Object.hasOwn(userManagementMap, name)
-    const description = userManagementOnly
-      ? String(userManagementMap[name] ?? usableMap[name] ?? '')
-      : String(usableMap[name] ?? '')
-
-    return {
-      _id: createGroupPricingId(),
-      name,
-      ratio: String(normalizeRatio(ratioMap[name])),
-      topupRatio: Object.hasOwn(topupMap, name) ? String(topupMap[name]) : '',
-      selectable: Object.hasOwn(usableMap, name),
-      userManagementOnly,
-      description,
-      isProtectedDefault: name === DEFAULT_GROUP_NAME,
-    }
-  })
-}
-
-function serializeGroupPricingRows(rows: GroupPricingRow[]) {
-  const groupRatio: Record<string, number> = {}
-  const userUsableGroups: Record<string, string> = {}
-  const topupGroupRatio: Record<string, number> = {}
-  const userManagementGroups: Record<string, string> = {}
-
-  for (const row of rows) {
-    const name = row.name.trim()
-    if (!name) continue
-    if (row.userManagementOnly) {
-      userManagementGroups[name] = row.description
-      delete groupRatio[name]
-      delete userUsableGroups[name]
-    } else {
-      delete userManagementGroups[name]
-      groupRatio[name] = normalizeRatio(row.ratio)
-      if (row.selectable) {
-        userUsableGroups[name] = row.description
-      } else {
-        delete userUsableGroups[name]
-      }
-    }
-    const topup = row.topupRatio.trim()
-    if (topup !== '' && Number.isFinite(Number(topup))) {
-      topupGroupRatio[name] = Number(topup)
-    }
-  }
-
-  return {
-    GroupRatio: JSON.stringify(groupRatio, null, 2),
-    UserUsableGroups: JSON.stringify(userUsableGroups, null, 2),
-    TopupGroupRatio: JSON.stringify(topupGroupRatio, null, 2),
-    UserManagementGroups: JSON.stringify(userManagementGroups, null, 2),
-  }
-}
-
-function groupPricingSignature(rows: GroupPricingRow[]): string {
-  const serialized = serializeGroupPricingRows(rows)
-  return JSON.stringify({
-    groupRatio: parseRatioMap(serialized.GroupRatio),
-    userUsableGroups: parseUsableMap(serialized.UserUsableGroups),
-    topupGroupRatio: parseRatioMap(serialized.TopupGroupRatio),
-    userManagementGroups: parseUsableMap(serialized.UserManagementGroups),
-  })
-}
-
-function sourceGroupPricingSignature(
-  groupRatio: string,
-  userUsableGroups: string,
-  topupGroupRatio: string,
-  userManagementGroups: string
-): string {
-  return JSON.stringify({
-    groupRatio: parseRatioMap(groupRatio),
-    userUsableGroups: parseUsableMap(userUsableGroups),
-    topupGroupRatio: parseRatioMap(topupGroupRatio),
-    userManagementGroups: parseUsableMap(userManagementGroups),
-  })
-}
 
 function UnknownGroupBadge() {
   const { t } = useTranslation()
@@ -323,7 +198,6 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor(
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [detailGroup, setDetailGroup] = useState<string | null>(null)
-  const [renameTarget, setRenameTarget] = useState<string | null>(null)
   const onChange = props.onChange
 
   const registry = useMemo<RegistryEntry[]>(() => {
@@ -465,13 +339,10 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor(
           userManagementGroups={props.userManagementGroups}
           pricingError={props.pricingError}
           savedGroupNames={props.savedGroupNames}
+          rows={props.pricingRows}
+          onRowsChange={props.onPricingRowsChange}
           onChange={onChange}
           onShowDetail={setDetailGroup}
-          onRequestRename={
-            props.onPreviewRenameGroup && props.onConfirmRenameGroup
-              ? setRenameTarget
-              : undefined
-          }
         />
       </TabsContent>
       <TabsContent value='overrides' keepMounted>
@@ -581,19 +452,6 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor(
         autoGroups={autoGroupsList}
         groupSpecialUsableGroup={props.groupSpecialUsableGroup}
       />
-      {props.onPreviewRenameGroup && props.onConfirmRenameGroup ? (
-        <GroupRenameDialog
-          open={renameTarget !== null}
-          groupName={renameTarget}
-          existingGroupNames={allGroupNames}
-          hasUnsavedChanges={props.hasUnsavedGroupChanges}
-          onOpenChange={(open) => {
-            if (!open) setRenameTarget(null)
-          }}
-          onPreview={props.onPreviewRenameGroup}
-          onConfirm={props.onConfirmRenameGroup}
-        />
-      ) : null}
     </Tabs>
   )
 })
@@ -605,32 +463,44 @@ type GroupPricingTableProps = {
   userManagementGroups: string
   pricingError?: string
   savedGroupNames?: ReadonlySet<string>
+  rows?: GroupPricingRow[]
+  onRowsChange?: (rows: GroupPricingRow[]) => void
   onChange: (field: string, value: string) => void
   onShowDetail: (name: string) => void
-  onRequestRename?: (name: string) => void
 }
 
 function GroupPricingTable(props: GroupPricingTableProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const onChange = props.onChange
+  const onRowsChange = props.onRowsChange
+  const isControlled = props.rows !== undefined && onRowsChange !== undefined
   const [search, setSearch] = useState('')
-  const [rows, setRows] = useState<GroupPricingRow[]>(() =>
+  const [sortField, setSortField] = useState<GroupPricingSortField>('none')
+  const [sortDesc, setSortDesc] = useState(false)
+  const [sortedRowIds, setSortedRowIds] = useState<string[] | null>(null)
+  const [internalRows, setInternalRows] = useState<GroupPricingRow[]>(() =>
     buildGroupPricingRows(
       props.groupRatio,
       props.userUsableGroups,
       props.topupGroupRatio,
-      props.userManagementGroups
+      props.userManagementGroups,
+      props.savedGroupNames
     )
   )
 
+  const rows: GroupPricingRow[] =
+    isControlled && props.rows !== undefined ? props.rows : internalRows
+
   useEffect(() => {
+    if (isControlled) return
     const incomingSignature = sourceGroupPricingSignature(
       props.groupRatio,
       props.userUsableGroups,
       props.topupGroupRatio,
       props.userManagementGroups
     )
-    setRows((currentRows) => {
+    setInternalRows((currentRows) => {
       if (groupPricingSignature(currentRows) === incomingSignature) {
         return currentRows
       }
@@ -638,26 +508,33 @@ function GroupPricingTable(props: GroupPricingTableProps) {
         props.groupRatio,
         props.userUsableGroups,
         props.topupGroupRatio,
-        props.userManagementGroups
+        props.userManagementGroups,
+        props.savedGroupNames
       )
     })
   }, [
+    isControlled,
     props.groupRatio,
     props.userUsableGroups,
     props.topupGroupRatio,
     props.userManagementGroups,
+    props.savedGroupNames,
   ])
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
-      setRows(nextRows)
+      if (isControlled) {
+        onRowsChange(nextRows)
+        return
+      }
+      setInternalRows(nextRows)
       const serialized = serializeGroupPricingRows(nextRows)
       onChange('GroupRatio', serialized.GroupRatio)
       onChange('UserUsableGroups', serialized.UserUsableGroups)
       onChange('TopupGroupRatio', serialized.TopupGroupRatio)
       onChange('UserManagementGroups', serialized.UserManagementGroups)
     },
-    [onChange]
+    [isControlled, onRowsChange, onChange]
   )
 
   const updateRow = useCallback(
@@ -703,9 +580,11 @@ function GroupPricingTable(props: GroupPricingTableProps) {
       index += 1
       name = `group_${index}`
     }
+    const newId = createGroupPricingId()
+    setSortedRowIds((current) => (current ? [newId, ...current] : null))
     emitRows([
       {
-        _id: createGroupPricingId(),
+        _id: newId,
         name,
         ratio: '1',
         topupRatio: '',
@@ -736,9 +615,11 @@ function GroupPricingTable(props: GroupPricingTableProps) {
       )
       return
     }
+    const newId = createGroupPricingId()
+    setSortedRowIds((current) => (current ? [newId, ...current] : null))
     emitRows([
       {
-        _id: createGroupPricingId(),
+        _id: newId,
         name: DEFAULT_GROUP_NAME,
         ratio: '1',
         topupRatio: '',
@@ -810,8 +691,107 @@ function GroupPricingTable(props: GroupPricingTableProps) {
       .map(([name]) => name)
   }, [rows])
 
+  const applySort = useCallback(
+    (nextField: GroupPricingSortField, nextDesc: boolean) => {
+      setSortField(nextField)
+      setSortDesc(nextDesc)
+      if (nextField === 'none') {
+        setSortedRowIds(null)
+        return
+      }
+      const ordered = sortGroupPricingRows(rows, nextField, nextDesc, locale)
+      setSortedRowIds(ordered.map((row) => row._id))
+    },
+    [locale, rows]
+  )
+
+  const handleColumnSortToggle = useCallback(
+    (columnField: Exclude<GroupPricingSortField, 'none'>) => {
+      const defaultDesc = DEFAULT_GROUP_SORT_DESC[columnField]
+      if (sortField !== columnField) {
+        applySort(columnField, defaultDesc)
+        return
+      }
+      if (sortDesc === defaultDesc) {
+        applySort(columnField, !defaultDesc)
+        return
+      }
+      applySort('none', false)
+    },
+    [applySort, sortDesc, sortField]
+  )
+
+  const sortOptions = useMemo<
+    Array<{ value: GroupPricingSortField; label: string }>
+  >(
+    () => [
+      { value: 'none', label: t('Default order') },
+      { value: 'name', label: t('Group name') },
+      { value: 'userManagementOnly', label: t('User management only') },
+      { value: 'ratio', label: t('Ratio') },
+      { value: 'topupRatio', label: t('Top-up ratio') },
+      { value: 'selectable', label: t('User selectable') },
+      { value: 'description', label: t('Description') },
+    ],
+    [t]
+  )
+
+  const orderedRows = useMemo(() => {
+    if (sortField === 'none' || sortedRowIds === null) {
+      return rows
+    }
+    const rowById = new Map(rows.map((row) => [row._id, row]))
+    const knownIds = new Set(sortedRowIds)
+    const pinnedNewRows = rows.filter((row) => !knownIds.has(row._id))
+    const keptSortedRows: GroupPricingRow[] = []
+    for (const id of sortedRowIds) {
+      const found = rowById.get(id)
+      if (found) keptSortedRows.push(found)
+    }
+    if (keptSortedRows.length === 0 && rows.length > 0) {
+      return sortGroupPricingRows(rows, sortField, sortDesc, locale)
+    }
+    return [...pinnedNewRows, ...keptSortedRows]
+  }, [locale, rows, sortDesc, sortField, sortedRowIds])
+
+  const renderSortableHeader = (
+    columnField: Exclude<GroupPricingSortField, 'none'>,
+    label: string,
+    centered = false
+  ) => {
+    const isActive = sortField === columnField
+    let icon = (
+      <ArrowUpDown
+        aria-hidden='true'
+        className='text-muted-foreground/60 h-3.5 w-3.5 shrink-0'
+      />
+    )
+    if (isActive && sortDesc) {
+      icon = <ArrowDown aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
+    } else if (isActive) {
+      icon = <ArrowUp aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
+    }
+    return (
+      <Button
+        type='button'
+        variant='ghost'
+        size='sm'
+        className={
+          centered
+            ? 'mx-auto h-7 gap-1 px-2 font-medium'
+            : '-mx-2 h-7 gap-1 px-2 font-medium'
+        }
+        aria-pressed={isActive}
+        onClick={() => handleColumnSortToggle(columnField)}
+      >
+        <span>{label}</span>
+        {icon}
+      </Button>
+    )
+  }
+
   const query = search.trim().toLowerCase()
-  const visibleRows = rows.filter(
+  const visibleRows = orderedRows.filter(
     (row) =>
       !query ||
       row.name.toLowerCase().includes(query) ||
@@ -838,28 +818,74 @@ function GroupPricingTable(props: GroupPricingTableProps) {
       </CardHeader>
       <CardContent>
         <div className='flex min-w-0 flex-col gap-4'>
-          <InputGroup className='max-w-sm'>
-            <InputGroupAddon>
-              <Search aria-hidden='true' />
-            </InputGroupAddon>
-            <InputGroupInput
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label={t('Search groups by name or description')}
-              placeholder={t('Search groups by name or description')}
-            />
-            {search && (
-              <InputGroupAddon align='inline-end'>
-                <InputGroupButton
-                  size='icon-xs'
-                  aria-label={t('Clear search')}
-                  onClick={() => setSearch('')}
-                >
-                  <X aria-hidden='true' />
-                </InputGroupButton>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <InputGroup className='w-full sm:max-w-sm'>
+              <InputGroupAddon>
+                <Search aria-hidden='true' />
               </InputGroupAddon>
-            )}
-          </InputGroup>
+              <InputGroupInput
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                aria-label={t('Search groups by name or description')}
+                placeholder={t('Search groups by name or description')}
+              />
+              {search && (
+                <InputGroupAddon align='inline-end'>
+                  <InputGroupButton
+                    size='icon-xs'
+                    aria-label={t('Clear search')}
+                    onClick={() => setSearch('')}
+                  >
+                    <X aria-hidden='true' />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+            <ButtonGroup aria-label={t('Sort groups by')} className='shrink-0'>
+              <Select
+                value={sortField}
+                onValueChange={(value) => {
+                  if (!value) return
+                  const nextField = value as GroupPricingSortField
+                  const nextDesc =
+                    nextField === sortField
+                      ? sortDesc
+                      : DEFAULT_GROUP_SORT_DESC[nextField]
+                  applySort(nextField, nextDesc)
+                }}
+                items={sortOptions}
+              >
+                <SelectTrigger
+                  aria-label={t('Sort groups by')}
+                  className='bg-background h-8 min-w-32'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {sortOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='outline'
+                disabled={sortField === 'none'}
+                aria-label={sortDesc ? t('Descending') : t('Ascending')}
+                title={sortDesc ? t('Descending') : t('Ascending')}
+                onClick={() => applySort(sortField, !sortDesc)}
+              >
+                {sortDesc ? (
+                  <ArrowDown aria-hidden='true' className='size-4' />
+                ) : (
+                  <ArrowUp aria-hidden='true' className='size-4' />
+                )}
+              </Button>
+            </ButtonGroup>
+          </div>
           <StaticDataTable
             tableClassName='min-w-[880px]'
             tableProps={{ 'aria-label': t('Pricing groups') }}
@@ -890,39 +916,64 @@ function GroupPricingTable(props: GroupPricingTableProps) {
             columns={[
               {
                 id: 'group',
-                header: t('Group name'),
+                header: renderSortableHeader('name', t('Group name')),
                 className: 'min-w-40',
                 cell: (row) => {
                   const isProtectedDefault = row.isProtectedDefault === true
-                  const isPersisted =
-                    !isProtectedDefault &&
-                    Boolean(props.onRequestRename) &&
-                    props.savedGroupNames?.has(row.name.trim()) === true
-                  let nameInputTitle: string | undefined
-                  if (isProtectedDefault) {
-                    nameInputTitle = t('The default group cannot be renamed')
-                  } else if (isPersisted) {
-                    nameInputTitle = t(
-                      'Use the Rename action to safely sync channels, users, tokens, and model pricing.'
+                  const trimmedName = row.name.trim()
+                  const isDuplicate =
+                    trimmedName !== '' && duplicateNames.includes(trimmedName)
+                  const validationError = validateGroupName(
+                    row.name,
+                    isProtectedDefault
+                  )
+                  const isRenamed =
+                    Boolean(row.originalName) &&
+                    trimmedName !== '' &&
+                    trimmedName !== row.originalName
+                  const nameInputTitle = isProtectedDefault
+                    ? t('The default group cannot be renamed')
+                    : undefined
+                  let nameHelper: ReactNode = null
+                  if (validationError) {
+                    nameHelper = (
+                      <p className='text-destructive text-xs'>
+                        {t(validationError)}
+                      </p>
+                    )
+                  } else if (isRenamed) {
+                    nameHelper = (
+                      <p className='text-muted-foreground text-xs'>
+                        {t('Renamed from {{name}}', {
+                          name: row.originalName,
+                        })}
+                      </p>
                     )
                   }
                   return (
-                    <Input
-                      value={row.name}
-                      aria-label={t('Group name')}
-                      disabled={isProtectedDefault || isPersisted}
-                      title={nameInputTitle}
-                      onChange={(event) =>
-                        updateRow(row._id, 'name', event.target.value)
-                      }
-                      aria-invalid={duplicateNames.includes(row.name.trim())}
-                    />
+                    <div className='space-y-1'>
+                      <Input
+                        value={row.name}
+                        aria-label={t('Group name')}
+                        disabled={isProtectedDefault}
+                        title={nameInputTitle}
+                        onChange={(event) =>
+                          updateRow(row._id, 'name', event.target.value)
+                        }
+                        aria-invalid={isDuplicate || Boolean(validationError)}
+                      />
+                      {nameHelper}
+                    </div>
                   )
                 },
               },
               {
                 id: 'user-management-only',
-                header: t('User management only'),
+                header: renderSortableHeader(
+                  'userManagementOnly',
+                  t('User management only'),
+                  true
+                ),
                 className: 'w-36 text-center',
                 cell: (row) => {
                   const isOnlyBillingGroup =
@@ -955,7 +1006,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               },
               {
                 id: 'ratio',
-                header: t('Ratio'),
+                header: renderSortableHeader('ratio', t('Ratio')),
                 className: 'w-28',
                 cell: (row) =>
                   row.userManagementOnly ? (
@@ -977,7 +1028,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               },
               {
                 id: 'topup-ratio',
-                header: t('Top-up ratio'),
+                header: renderSortableHeader('topupRatio', t('Top-up ratio')),
                 className: 'w-28',
                 cell: (row) => (
                   <Input
@@ -995,7 +1046,11 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               },
               {
                 id: 'selectable',
-                header: t('User selectable'),
+                header: renderSortableHeader(
+                  'selectable',
+                  t('User selectable'),
+                  true
+                ),
                 className: 'w-28 text-center',
                 cell: (row) => (
                   <div className='flex justify-center'>
@@ -1015,7 +1070,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               },
               {
                 id: 'description',
-                header: t('Description'),
+                header: renderSortableHeader('description', t('Description')),
                 className: 'min-w-56',
                 cell: (row) =>
                   row.userManagementOnly || row.selectable ? (
@@ -1040,10 +1095,6 @@ function GroupPricingTable(props: GroupPricingTableProps) {
                 cellClassName: 'text-right',
                 cell: (row) => {
                   const isProtectedDefault = row.isProtectedDefault === true
-                  const canRename =
-                    !isProtectedDefault &&
-                    Boolean(props.onRequestRename) &&
-                    props.savedGroupNames?.has(row.name.trim()) === true
                   const isOnlyBillingGroup =
                     !row.userManagementOnly &&
                     row.name.trim() !== '' &&
@@ -1058,19 +1109,6 @@ function GroupPricingTable(props: GroupPricingTableProps) {
                   }
                   return (
                     <div className='flex justify-end gap-1'>
-                      {canRename ? (
-                        <Button
-                          variant='ghost'
-                          size='sm'
-                          onClick={() =>
-                            props.onRequestRename?.(row.name.trim())
-                          }
-                          title={t('Rename group')}
-                          aria-label={t('Rename')}
-                        >
-                          <PencilLine className='h-4 w-4' />
-                        </Button>
-                      ) : null}
                       <Button
                         variant='ghost'
                         size='sm'

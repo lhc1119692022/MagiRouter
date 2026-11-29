@@ -37,7 +37,12 @@ import { api } from '@/lib/api'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { positiveIntegerSchema } from '../../utils/numeric-field'
 import { GroupPricingEditor } from '../group-pricing-editor'
+import {
+  sortGroupPricingRows,
+  type GroupPricingRow,
+} from '../group-pricing-rows'
 import { GroupRatioForm } from '../group-ratio-form'
+import { GroupSaveConfirmDialog } from '../group-save-confirm-dialog'
 import { RatioSettingsCard } from '../ratio-settings-card'
 
 const defaults = {
@@ -805,38 +810,53 @@ describe('group settings workspace', () => {
     expect(putSpy).not.toHaveBeenCalled()
   })
 
-  it('locks persisted non-default group names and executes atomic rename with impact preview and cache invalidation', async () => {
+  it('allows inline editing of persisted group names and alias creation without locking, then previews and commits global sync on save', async () => {
     const user = userEvent.setup()
-    const postSpy = vi.spyOn(api, 'post').mockImplementation(async (url, body) => {
-      if (url === '/api/option/group_settings/rename') {
-        const payload = body as {
-          old_name: string
-          new_name: string
-          dry_run?: boolean
-        }
-        return {
-          data: {
-            success: true,
-            message: '',
+    const putSpy = vi
+      .spyOn(api, 'put')
+      .mockImplementation(async (url, body) => {
+        if (url === '/api/option/group_settings') {
+          const payload = body as {
+            options: Record<string, unknown>
+            renames?: Array<{ old_name: string; new_name: string }>
+            dry_run?: boolean
+          }
+          const renames = payload.renames ?? []
+          return {
             data: {
-              old_name: payload.old_name,
-              new_name: payload.new_name,
-              dry_run: Boolean(payload.dry_run),
-              channels: 3,
-              users: 4,
-              tokens: 5,
-              subscriptions: 1,
-              model_group_prices: 2,
-              updated_options: [
-                'GroupRatio',
-                'billing_setting.group_billing_expr',
-              ],
+              success: true,
+              message: '',
+              data: {
+                dry_run: Boolean(payload.dry_run),
+                renames: renames.map((item) => ({
+                  old_name: item.old_name,
+                  new_name: item.new_name,
+                  dry_run: Boolean(payload.dry_run),
+                  channels: 3,
+                  users: 4,
+                  tokens: 5,
+                  subscriptions: 1,
+                  model_group_prices: 2,
+                  updated_options: [
+                    'GroupRatio',
+                    'billing_setting.group_billing_expr',
+                  ],
+                })),
+                total_channels: renames.length > 0 ? 3 : 0,
+                total_users: renames.length > 0 ? 4 : 0,
+                total_tokens: renames.length > 0 ? 5 : 0,
+                total_subscriptions: renames.length > 0 ? 1 : 0,
+                total_model_group_prices: renames.length > 0 ? 2 : 0,
+                updated_options: [
+                  'GroupRatio',
+                  'billing_setting.group_billing_expr',
+                ],
+              },
             },
-          },
+          }
         }
-      }
-      return { data: { success: true } }
-    })
+        return { data: { success: true } }
+      })
     vi.spyOn(api, 'get').mockResolvedValue({
       data: {
         success: true,
@@ -862,39 +882,270 @@ describe('group settings workspace', () => {
 
     render(<RatioCardFixture queryClient={queryClient} />)
 
+    // Default stays locked, while persisted non-default groups are directly editable with no per-row Rename button.
+    expect(screen.getByDisplayValue('default')).toBeDisabled()
     const vipInput = screen.getByDisplayValue('vip')
-    expect(vipInput).toBeDisabled()
+    expect(vipInput).toBeEnabled()
     const vipRow = vipInput.closest('tr') as HTMLTableRowElement
-    await user.click(within(vipRow).getByRole('button', { name: 'Rename' }))
+    expect(
+      within(vipRow).queryByRole('button', { name: 'Rename' })
+    ).not.toBeInTheDocument()
 
-    const renameInput = screen.getByRole('textbox', { name: 'New group name' })
-    await user.type(renameInput, 'gold')
-    await user.click(screen.getByRole('button', { name: 'Preview impact' }))
+    // Adding a new group and typing an existing saved group name + suffix never locks the input.
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+    const newGroupInput = screen.getByDisplayValue('group_1')
+    await user.clear(newGroupInput)
+    await user.type(newGroupInput, 'vip')
+    expect(newGroupInput).toBeEnabled()
+    expect(newGroupInput).toHaveAttribute('aria-invalid', 'true')
+    await user.type(newGroupInput, '_alias')
+    expect(newGroupInput).toHaveValue('vip_alias')
+    expect(newGroupInput).toHaveAttribute('aria-invalid', 'false')
 
-    await waitFor(() =>
-      expect(screen.getByText('Impact preview')).toBeVisible()
-    )
-    expect(postSpy).toHaveBeenCalledWith('/api/option/group_settings/rename', {
-      old_name: 'vip',
-      new_name: 'gold',
-      dry_run: true,
+    // Directly rename persisted vip -> gold and update its ratio in the same session.
+    await user.clear(vipInput)
+    await user.type(vipInput, 'gold')
+    expect(within(vipRow).getByText('Renamed from vip')).toBeVisible()
+    const vipRatioInput = within(vipRow).getByRole('spinbutton', {
+      name: 'Ratio',
     })
+    await user.clear(vipRatioInput)
+    await user.type(vipRatioInput, '0.6')
 
-    await user.click(screen.getByRole('button', { name: 'Confirm rename' }))
+    // Clicking Save opens the unified confirmation dialog and auto-runs dry_run preview.
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Confirm group name changes')).toBeVisible()
+
     await waitFor(() =>
-      expect(postSpy).toHaveBeenCalledWith('/api/option/group_settings/rename', {
-        old_name: 'vip',
-        new_name: 'gold',
-        dry_run: false,
+      expect(within(dialog).getByText('Impact preview')).toBeVisible()
+    )
+    expect(putSpy).toHaveBeenCalledWith(
+      '/api/option/group_settings',
+      expect.objectContaining({
+        dry_run: true,
+        renames: [{ old_name: 'vip', new_name: 'gold' }],
       })
     )
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm & sync all' })
+    )
+    await waitFor(() => {
+      const commitCall = putSpy.mock.calls.find(
+        ([url, payload]) =>
+          url === '/api/option/group_settings' &&
+          (payload as { dry_run?: boolean }).dry_run === false
+      )
+      expect(commitCall).toBeDefined()
+      const commitPayload = commitCall?.[1] as {
+        options: Record<string, string>
+        renames: Array<{ old_name: string; new_name: string }>
+      }
+      expect(commitPayload.renames).toEqual([
+        { old_name: 'vip', new_name: 'gold' },
+      ])
+      expect(JSON.parse(commitPayload.options.GroupRatio)).toEqual({
+        vip_alias: 1,
+        default: 1,
+        gold: 0.6,
+      })
+    })
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(screen.queryByText('Renamed from vip')).not.toBeInTheDocument()
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['billing-groups'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['pricing'] })
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['model-pricing-config'],
     })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['channels'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['users'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tokens'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['models'] })
+  })
+
+  it('catches duplicate group names at save time, resolves them inline in the dialog without losing focus, and saves cleanly', async () => {
+    const user = userEvent.setup()
+    const putSpy = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+
+    render(<RatioCardFixture queryClient={queryClient} />)
+
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+    const newGroupInput = screen.getByDisplayValue('group_1')
+    await user.clear(newGroupInput)
+    await user.type(newGroupInput, 'vip')
+    expect(newGroupInput).toBeEnabled()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Group name conflicts')).toBeVisible()
+    expect(
+      within(dialog).getByRole('button', { name: 'Confirm & save' })
+    ).toBeDisabled()
+    expect(putSpy).not.toHaveBeenCalled()
+
+    // Append a suffix right inside the dialog — input stays mounted & focused across keystrokes.
+    const conflictInputs = within(dialog).getAllByRole('textbox', {
+      name: 'Resolve group name',
+    })
+    expect(conflictInputs).toHaveLength(2)
+    await user.click(conflictInputs[0])
+    await user.type(conflictInputs[0], '_pro')
+    expect(conflictInputs[0]).toHaveValue('vip_pro')
+    expect(conflictInputs[0]).toHaveFocus()
+
+    const confirmButton = within(dialog).getByRole('button', {
+      name: 'Confirm & save',
+    })
+    expect(confirmButton).toBeEnabled()
+    await user.click(confirmButton)
+
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1))
+    const [, payload] = putSpy.mock.calls[0] as [
+      string,
+      { options: Record<string, string>; renames?: unknown },
+    ]
+    expect(payload.renames).toBeUndefined()
+    expect(JSON.parse(payload.options.GroupRatio)).toEqual({
+      vip_pro: 1,
+      default: 1,
+      vip: 0.8,
+    })
+  })
+
+  it('detects JSON group renames at save time and lets cancel discard dialog state without committing', async () => {
+    const user = userEvent.setup()
+    const putSpy = vi
+      .spyOn(api, 'put')
+      .mockImplementation(async (_url, body) => {
+        const payload = body as {
+          renames?: Array<{ old_name: string; new_name: string }>
+          dry_run?: boolean
+        }
+        const renames = payload.renames ?? []
+        return {
+          data: {
+            success: true,
+            message: '',
+            data: {
+              dry_run: Boolean(payload.dry_run),
+              renames: renames.map((item) => ({
+                old_name: item.old_name,
+                new_name: item.new_name,
+                dry_run: Boolean(payload.dry_run),
+                channels: 1,
+                users: 2,
+                tokens: 3,
+                subscriptions: 0,
+                model_group_prices: 1,
+                updated_options: ['GroupRatio'],
+              })),
+              total_channels: 1,
+              total_users: 2,
+              total_tokens: 3,
+              total_subscriptions: 0,
+              total_model_group_prices: 1,
+              updated_options: ['GroupRatio'],
+            },
+          },
+        }
+      })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          options: {
+            'billing_setting.billing_mode': '{}',
+            'billing_setting.billing_expr': '{}',
+            'billing_setting.plugin_billing_expr': '{}',
+            'billing_setting.group_billing_expr': '{}',
+          },
+          entries: [],
+        },
+      },
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+
+    render(<RatioCardFixture queryClient={queryClient} />)
+
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    fireEvent.input(screen.getByRole('textbox', { name: 'Group ratios' }), {
+      target: { value: '{"default":1,"gold":0.8}' },
+    })
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Selectable groups' }),
+      {
+        target: {
+          value: '{"default":"Standard access","gold":"Premium access"}',
+        },
+      }
+    )
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Top-up group ratios' }),
+      {
+        target: { value: '{"gold":1.2}' },
+      }
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(within(dialog).getByText('Impact preview')).toBeVisible()
+    )
+
+    // Canceling closes the dialog without committing.
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(
+      putSpy.mock.calls.some(
+        ([, payload]) => (payload as { dry_run?: boolean }).dry_run === false
+      )
+    ).toBe(false)
+
+    // Re-opening and confirming commits the JSON rename alignment.
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    const reopened = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(within(reopened).getByText('Impact preview')).toBeVisible()
+    )
+    await user.click(
+      within(reopened).getByRole('button', { name: 'Confirm & sync all' })
+    )
+    await waitFor(() =>
+      expect(putSpy).toHaveBeenCalledWith(
+        '/api/option/group_settings',
+        expect.objectContaining({
+          dry_run: false,
+          renames: [{ old_name: 'vip', new_name: 'gold' }],
+        })
+      )
+    )
   })
 
   it('flags inactive groups in GroupPricingEditor while displaying real active billing group ratios', async () => {
@@ -925,5 +1176,357 @@ describe('group settings workspace', () => {
 
     await user.click(screen.getByRole('tab', { name: 'legacy_vip' }))
     expect(screen.getByText('Inactive group')).toBeVisible()
+  })
+
+  it('hides invalid rename targets from alignment until fixed in dialog and supports saving without global sync', async () => {
+    const user = userEvent.setup()
+    const putSpy = vi
+      .spyOn(api, 'put')
+      .mockImplementation(async (_url, body) => {
+        const payload = body as {
+          renames?: Array<{ old_name: string; new_name: string }>
+          dry_run?: boolean
+        }
+        const renames = payload.renames ?? []
+        return {
+          data: {
+            success: true,
+            message: '',
+            data: {
+              dry_run: Boolean(payload.dry_run),
+              renames: renames.map((item) => ({
+                old_name: item.old_name,
+                new_name: item.new_name,
+                dry_run: Boolean(payload.dry_run),
+                channels: 1,
+                users: 1,
+                tokens: 0,
+                subscriptions: 0,
+                model_group_prices: 0,
+                updated_options: ['GroupRatio'],
+              })),
+              total_channels: renames.length,
+              total_users: renames.length,
+              total_tokens: 0,
+              total_subscriptions: 0,
+              total_model_group_prices: 0,
+              updated_options: ['GroupRatio'],
+            },
+          },
+        }
+      })
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+
+    render(<RatioCardFixture queryClient={queryClient} />)
+
+    const vipInput = screen.getByDisplayValue('vip')
+    await user.clear(vipInput)
+    await user.type(vipInput, 'vip,2')
+    expect(vipInput).toBeEnabled()
+    expect(
+      screen.getByText("Group name cannot contain commas or '::'")
+    ).toBeVisible()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).queryByText('Global name alignment')
+    ).not.toBeInTheDocument()
+
+    const conflictInput = within(dialog).getByRole('textbox', {
+      name: 'Resolve group name',
+    })
+    await user.clear(conflictInput)
+    await user.type(conflictInput, ' vip_pro ')
+
+    await waitFor(() =>
+      expect(within(dialog).getByText('Global name alignment')).toBeVisible()
+    )
+    expect(within(dialog).getByText('1 / 1')).toBeVisible()
+
+    await user.click(
+      within(dialog).getByRole('checkbox', {
+        name: /Sync references globally for vip/,
+      })
+    )
+    expect(within(dialog).getByText('0 / 1')).toBeVisible()
+    expect(within(dialog).getByText('Replace without sync')).toBeVisible()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm & save' })
+    )
+    await waitFor(() =>
+      expect(
+        putSpy.mock.calls.some(
+          ([url, payload]) =>
+            url === '/api/option/group_settings' &&
+            !(payload as { dry_run?: boolean }).dry_run
+        )
+      ).toBe(true)
+    )
+    const commitCall = putSpy.mock.calls.find(
+      ([url, payload]) =>
+        url === '/api/option/group_settings' &&
+        !(payload as { dry_run?: boolean }).dry_run
+    )
+    const commitPayload = commitCall?.[1] as {
+      options: Record<string, string>
+      renames?: unknown
+    }
+    expect(commitPayload.renames).toBeUndefined()
+    expect(JSON.parse(commitPayload.options.GroupRatio)).toEqual({
+      default: 1,
+      vip_pro: 0.8,
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(screen.getByDisplayValue('vip_pro')).toBeVisible()
+  })
+
+  it('preserves in-dialog conflict edits when initialRows prop changes while dialog stays open', async () => {
+    const user = userEvent.setup()
+    const initialRows: GroupPricingRow[] = [
+      {
+        _id: 'r1',
+        originalName: 'default',
+        name: 'default',
+        ratio: '1',
+        topupRatio: '',
+        selectable: true,
+        userManagementOnly: false,
+        description: 'Default',
+        isProtectedDefault: true,
+      },
+      {
+        _id: 'r2',
+        name: 'vip',
+        ratio: '1',
+        topupRatio: '',
+        selectable: true,
+        userManagementOnly: false,
+        description: '',
+      },
+      {
+        _id: 'r3',
+        originalName: 'vip',
+        name: 'vip',
+        ratio: '0.8',
+        topupRatio: '',
+        selectable: true,
+        userManagementOnly: false,
+        description: 'VIP',
+      },
+    ]
+
+    const { rerender } = render(
+      <GroupSaveConfirmDialog
+        open
+        mode='visual'
+        initialRows={initialRows}
+        onOpenChange={vi.fn()}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+      />
+    )
+
+    const inputs = screen.getAllByRole('textbox', {
+      name: 'Resolve group name',
+    })
+    await user.type(inputs[0], '_alias')
+    expect(inputs[0]).toHaveValue('vip_alias')
+
+    rerender(
+      <GroupSaveConfirmDialog
+        open
+        mode='visual'
+        initialRows={initialRows.map((row) => ({ ...row }))}
+        onOpenChange={vi.fn()}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+      />
+    )
+
+    expect(
+      screen.getAllByRole('textbox', { name: 'Resolve group name' })[0]
+    ).toHaveValue('vip_alias')
+  })
+
+  it('sorts pricing groups by column headers and toolbar controls without jumping while editing or dirtying the form', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const sortingDefaults = {
+      ...defaults,
+      GroupRatio: JSON.stringify({
+        'Gemini Ultra': 0.4,
+        'Claude Cursor': 0.5,
+        'Claude AWS': 0.55,
+        default: 1,
+      }),
+      TopupGroupRatio: JSON.stringify({
+        'Claude Cursor': 0.8,
+        'Gemini Ultra': 1.2,
+      }),
+      UserUsableGroups: JSON.stringify({
+        'Gemini Ultra': '全 4 系模型',
+        'Claude Cursor': 'Cursor 高智商',
+        'Claude AWS': 'AWS 高智商',
+        default: 'Default group',
+      }),
+      UserManagementGroups: JSON.stringify({
+        vip_only: 'VIP 会员标签',
+      }),
+    }
+
+    render(<Fixture initial={sortingDefaults} onSave={onSave} />)
+
+    const readVisibleGroupNames = () =>
+      screen
+        .getAllByRole('textbox', { name: 'Group name' })
+        .map((el) => (el as HTMLInputElement).value)
+
+    // Initial default order preserved.
+    expect(readVisibleGroupNames()).toEqual([
+      'Gemini Ultra',
+      'Claude Cursor',
+      'Claude AWS',
+      'default',
+      'vip_only',
+    ])
+
+    // Click Group name column header: sorts A -> Z (clusters Claude* together).
+    const nameHeaderBtn = screen.getByRole('button', { name: 'Group name' })
+    await user.click(nameHeaderBtn)
+    expect(nameHeaderBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(readVisibleGroupNames()).toEqual([
+      'Claude AWS',
+      'Claude Cursor',
+      'default',
+      'Gemini Ultra',
+      'vip_only',
+    ])
+
+    // Click Group name header again: flips to Z -> A.
+    await user.click(nameHeaderBtn)
+    expect(readVisibleGroupNames()).toEqual([
+      'vip_only',
+      'Gemini Ultra',
+      'default',
+      'Claude Cursor',
+      'Claude AWS',
+    ])
+
+    // Click Ratio column header: ascending numeric ratio, user-management-only stays at bottom.
+    const ratioHeaderBtn = screen.getByRole('button', { name: 'Ratio' })
+    await user.click(ratioHeaderBtn)
+    expect(readVisibleGroupNames()).toEqual([
+      'Gemini Ultra',
+      'Claude Cursor',
+      'Claude AWS',
+      'default',
+      'vip_only',
+    ])
+
+    // Flip direction via toolbar button: descending numeric ratio, user-management-only still stays at bottom.
+    await user.click(screen.getByRole('button', { name: 'Ascending' }))
+    expect(readVisibleGroupNames()).toEqual([
+      'default',
+      'Claude AWS',
+      'Claude Cursor',
+      'Gemini Ultra',
+      'vip_only',
+    ])
+
+    // Editing a row while sorted keeps it in place (no mid-typing jump).
+    const geminiInput = screen.getByDisplayValue('Gemini Ultra')
+    await user.clear(geminiInput)
+    await user.type(geminiInput, 'AAA Gemini')
+    expect(readVisibleGroupNames()).toEqual([
+      'default',
+      'Claude AWS',
+      'Claude Cursor',
+      'AAA Gemini',
+      'vip_only',
+    ])
+
+    // Adding a group while sorted pins the newly added row at the top for immediate editing.
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+    expect(readVisibleGroupNames()[0]).toBe('group_1')
+
+    // Clicking the already-flipped Ratio header a third time returns to default order.
+    await user.click(ratioHeaderBtn)
+    expect(ratioHeaderBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(readVisibleGroupNames()).toEqual([
+      'group_1',
+      'AAA Gemini',
+      'Claude Cursor',
+      'Claude AWS',
+      'default',
+      'vip_only',
+    ])
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('sorts GroupPricingRow collections across topupRatio, userManagementOnly, selectable, and description with empty values last', () => {
+    const rows: GroupPricingRow[] = [
+      {
+        _id: '1',
+        name: 'Claude 10',
+        ratio: '0.5',
+        topupRatio: '',
+        selectable: false,
+        userManagementOnly: false,
+        description: 'Hidden desc',
+      },
+      {
+        _id: '2',
+        name: 'Claude 2',
+        ratio: '0.4',
+        topupRatio: '1.2',
+        selectable: true,
+        userManagementOnly: false,
+        description: 'B desc',
+      },
+      {
+        _id: '3',
+        name: 'vip_tag',
+        ratio: '1',
+        topupRatio: '0.9',
+        selectable: false,
+        userManagementOnly: true,
+        description: 'A desc',
+      },
+    ]
+
+    expect(
+      sortGroupPricingRows(rows, 'name', false, 'en-US').map((r) => r.name)
+    ).toEqual(['Claude 2', 'Claude 10', 'vip_tag'])
+
+    expect(
+      sortGroupPricingRows(rows, 'topupRatio', false, 'en-US').map(
+        (r) => r.name
+      )
+    ).toEqual(['vip_tag', 'Claude 2', 'Claude 10'])
+
+    expect(
+      sortGroupPricingRows(rows, 'userManagementOnly', true, 'en-US').map(
+        (r) => r.name
+      )
+    ).toEqual(['vip_tag', 'Claude 2', 'Claude 10'])
+
+    expect(
+      sortGroupPricingRows(rows, 'selectable', true, 'en-US').map((r) => r.name)
+    ).toEqual(['Claude 2', 'Claude 10', 'vip_tag'])
+
+    expect(
+      sortGroupPricingRows(rows, 'description', false, 'en-US').map(
+        (r) => r.name
+      )
+    ).toEqual(['vip_tag', 'Claude 2', 'Claude 10'])
   })
 })

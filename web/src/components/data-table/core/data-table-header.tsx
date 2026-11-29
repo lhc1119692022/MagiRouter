@@ -47,6 +47,7 @@ export function DataTableHeader<TData>({
   getColumnClassName,
 }: DataTableHeaderProps<TData>) {
   const { t } = useTranslation()
+  const isColumnResizingEnabled = table.options.enableColumnResizing === true
 
   return (
     <TableHeader className={className}>
@@ -59,9 +60,10 @@ export function DataTableHeader<TData>({
               data-column-id={header.column.id}
               className={cn(
                 'relative',
+                isColumnResizingEnabled && 'overflow-hidden',
                 getColumnClassName?.(header.column.id, 'header')
               )}
-              style={getHeaderSizeStyle(header, applyHeaderSize)}
+              style={getHeaderSizeStyle(table, header, applyHeaderSize)}
             >
               {renderHeaderContent(header)}
               {shouldRenderColumnResizer(table, header) && (
@@ -71,6 +73,7 @@ export function DataTableHeader<TData>({
                   aria-label={t('Resize column')}
                   data-column-resizer
                   tabIndex={0}
+                  onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) =>
                     handleColumnAutoSize(event, table, header)
                   }
@@ -80,9 +83,10 @@ export function DataTableHeader<TData>({
                     handleColumnResizeKeyDown(event, table, header)
                   }
                   className={cn(
-                    'absolute top-0 right-0 h-full w-2 cursor-col-resize touch-none select-none',
+                    'absolute top-0 right-0 z-10 h-full w-2 cursor-col-resize touch-none select-none',
                     'after:bg-border hover:after:bg-primary after:absolute after:top-2 after:right-0 after:h-[calc(100%-1rem)] after:w-px after:transition-colors',
-                    header.column.getIsResizing() && 'after:bg-primary'
+                    header.column.getIsResizing() &&
+                      'after:bg-primary after:w-[2px]'
                   )}
                 />
               )}
@@ -205,6 +209,7 @@ function measureColumnContentWidth(
 
 function measureElementWidth(element: HTMLElement) {
   const clone = element.cloneNode(true) as HTMLElement
+  const computedStyle = window.getComputedStyle(element)
 
   clone.querySelectorAll('[data-column-resizer]').forEach((resizer) => {
     resizer.remove()
@@ -220,6 +225,11 @@ function measureElementWidth(element: HTMLElement) {
   clone.style.maxWidth = 'none'
   clone.style.height = 'auto'
   clone.style.whiteSpace = 'nowrap'
+  clone.style.paddingLeft = computedStyle.paddingLeft
+  clone.style.paddingRight = computedStyle.paddingRight
+  clone.style.fontSize = computedStyle.fontSize
+  clone.style.fontWeight = computedStyle.fontWeight
+  clone.style.letterSpacing = computedStyle.letterSpacing
 
   document.body.append(clone)
   const width = clone.scrollWidth
@@ -250,9 +260,14 @@ function shouldRenderColumnResizer<TData>(
 }
 
 function getHeaderSizeStyle<TData>(
+  table: TanstackTable<TData>,
   header: Header<TData, unknown>,
   applyHeaderSize: boolean | undefined
 ) {
+  if (table.options.enableColumnResizing === true) {
+    return { width: header.getSize() }
+  }
+
   if (!applyHeaderSize || isContentSizedColumn(header.column.id)) {
     return undefined
   }

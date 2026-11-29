@@ -51,15 +51,97 @@ type testResult struct {
 	newAPIError *types.NewAPIError
 }
 
-func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
+func baseModelNameForProtocol(modelName string) string {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if idx := strings.LastIndex(lower, "/"); idx >= 0 && idx+1 < len(lower) {
+		lower = lower[idx+1:]
+	}
+	return lower
+}
+
+func isClaudeFamilyModel(modelName string) bool {
+	return strings.Contains(baseModelNameForProtocol(modelName), "claude")
+}
+
+func isGeminiFamilyModel(modelName string) bool {
+	return strings.Contains(baseModelNameForProtocol(modelName), "gemini")
+}
+
+func isOpenAIResponsesPreferredModel(modelName string) bool {
+	base := baseModelNameForProtocol(modelName)
+	if base == "" || perfmetrics.IsRandomTestExcludedByDefault(base) {
+		return false
+	}
+	if common.IsOpenAIResponseOnlyModel(base) || strings.Contains(base, "codex") || dto.IsOpenAIReasoningOModel(base) {
+		return true
+	}
+	for _, prefix := range []string{"gpt-5", "gpt-6", "gpt-7"} {
+		if base == prefix || strings.HasPrefix(base, prefix+"-") || strings.HasPrefix(base, prefix+".") {
+			return true
+		}
+	}
+	for _, prefix := range []string{"grok-4", "grok-5"} {
+		if base == prefix || strings.HasPrefix(base, prefix+"-") || strings.HasPrefix(base, prefix+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func isLegacyNonTextAutoDetectModel(channel *model.Channel, modelName string) bool {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(lower, "rerank") {
+		return true
+	}
+	if strings.Contains(lower, "embedding") ||
+		strings.HasPrefix(lower, "m3e") ||
+		strings.Contains(lower, "bge-") ||
+		strings.Contains(lower, "embed") ||
+		(channel != nil && channel.Type == constant.ChannelTypeMokaAI) {
+		return true
+	}
+	if channel != nil && channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(lower, "seedream") {
+		return true
+	}
+	return false
+}
+
+func resolvePreferredChannelTestEndpoint(channel *model.Channel, testModel string) string {
+	if channel == nil || isLegacyNonTextAutoDetectModel(channel, testModel) {
+		return ""
+	}
+	lower := strings.ToLower(strings.TrimSpace(testModel))
+	if channel.Type == constant.ChannelTypeCodex || common.IsOpenAIResponseOnlyModel(lower) || strings.Contains(lower, "codex") {
+		return string(constant.EndpointTypeOpenAIResponse)
+	}
+	switch channel.Type {
+	case constant.ChannelTypeAnthropic, constant.ChannelTypeAws:
+		return string(constant.EndpointTypeAnthropic)
+	case constant.ChannelTypeGemini, constant.ChannelTypeVertexAi:
+		return string(constant.EndpointTypeGemini)
+	case constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI:
+		switch {
+		case isClaudeFamilyModel(lower):
+			return string(constant.EndpointTypeAnthropic)
+		case isGeminiFamilyModel(lower):
+			return string(constant.EndpointTypeGemini)
+		case isOpenAIResponsesPreferredModel(lower):
+			return string(constant.EndpointTypeOpenAIResponse)
+		}
+	case constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeXai:
+		if isOpenAIResponsesPreferredModel(lower) {
+			return string(constant.EndpointTypeOpenAIResponse)
+		}
+	}
+	return ""
+}
+
+func normalizeChannelTestEndpoint(channel *model.Channel, testModel string, endpointType string) string {
 	normalized := strings.TrimSpace(endpointType)
 	if normalized != "" {
 		return normalized
 	}
-	if channel != nil && channel.Type == constant.ChannelTypeCodex {
-		return string(constant.EndpointTypeOpenAIResponse)
-	}
-	return normalized
+	return resolvePreferredChannelTestEndpoint(channel, testModel)
 }
 
 // providerTestEndpoints are the endpoints a task plugin channel test tries when
@@ -141,14 +223,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		testModel = selectChannelTestModel(channel, "", operation_setting.ChannelTestModelStrategyFixed, "")
 	}
 
-	endpointType = normalizeChannelTestEndpoint(channel, endpointType)
+	endpointType = normalizeChannelTestEndpoint(channel, testModel, endpointType)
 
 	requestPath := "/v1/chat/completions"
 
 	// 如果指定了端点类型，使用指定的端点类型
 	if endpointType != "" {
 		if endpointInfo, ok := common.GetDefaultEndpointInfo(constant.EndpointType(endpointType)); ok {
-			requestPath = endpointInfo.Path
+			requestPath = strings.ReplaceAll(endpointInfo.Path, "{model}", testModel)
 		}
 	} else {
 		// 如果没有指定端点类型，使用原有的自动检测逻辑
@@ -189,7 +271,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	// Gemini 原生流式通过 URL action（:streamGenerateContent）表达而非请求体字段，
 	// GeminiChatRequest.IsStream 依据请求 URL 判定，合成请求路径需与生产入口保持一致
 	if isStream && constant.EndpointType(endpointType) == constant.EndpointTypeGemini {
-		requestPath = strings.Replace(requestPath, ":generateContent", ":streamGenerateContent", 1)
+		requestPath = strings.Replace(requestPath, ":generateContent", ":streamGenerateContent?alt=sse", 1)
 	}
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, requestPath, nil)
 
@@ -300,6 +382,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			localErr:    err,
 			newAPIError: types.NewError(err, types.ErrorCodeChannelModelMappedError),
 		}
+	}
+	if info.RelayFormat == types.RelayFormatGemini &&
+		info.OriginModelName != "" &&
+		info.UpstreamModelName != "" &&
+		info.OriginModelName != info.UpstreamModelName {
+		info.RequestURLPath = strings.Replace(info.RequestURLPath, "/models/"+info.OriginModelName+":", "/models/"+info.UpstreamModelName+":", 1)
 	}
 	if err := helper.ApplyReasoningModelSuffix(c, info, request); err != nil {
 		return testResult{
@@ -708,8 +796,14 @@ func validateTestResponseBody(respBody []byte, isStream bool) error {
 	return nil
 }
 
-func shouldUseStreamForAutomaticChannelTest(channel *model.Channel) bool {
-	return channel != nil && channel.Type == constant.ChannelTypeCodex
+func shouldUseStreamForAutomaticChannelTest(channel *model.Channel, testModel string) bool {
+	if channel == nil {
+		return false
+	}
+	if channel.Type == constant.ChannelTypeCodex {
+		return true
+	}
+	return normalizeChannelTestEndpoint(channel, testModel, "") == string(constant.EndpointTypeOpenAIResponse)
 }
 
 func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
@@ -1171,7 +1265,7 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 	}
 	defer releaseChannelHealthCheckSlot(channel.Id, chosenModel)
 	tik := time.Now()
-	result := testChannel(ctx, channel, testUserID, chosenModel, "", shouldUseStreamForAutomaticChannelTest(channel))
+	result := testChannel(ctx, channel, testUserID, chosenModel, "", shouldUseStreamForAutomaticChannelTest(channel, chosenModel))
 	milliseconds := time.Since(tik).Milliseconds()
 	if ctx.Err() != nil {
 		return summary
@@ -1470,15 +1564,14 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	selected := selectChannelsForAutomaticTest(channels, mode)
 	monitorSetting := operation_setting.GetMonitorSetting()
 	automaticOnly := !notify
-	var capabilityHints map[string]model.ModelCapabilityHint
+	capabilityHints := collectChannelModelCapabilityHints(selected)
+	selected = filterChannelsWithAutomaticTestModel(
+		selected,
+		monitorSetting.ChannelTestModelStrategy,
+		monitorSetting.ChannelTestExcludeModels,
+		capabilityHints,
+	)
 	if automaticOnly {
-		capabilityHints = collectChannelModelCapabilityHints(selected)
-		selected = filterChannelsWithAutomaticTestModel(
-			selected,
-			monitorSetting.ChannelTestModelStrategy,
-			monitorSetting.ChannelTestExcludeModels,
-			capabilityHints,
-		)
 		nowUnix := time.Now().Unix()
 		selected = filterChannelsByScheduledCooldown(selected, mode, monitorSetting.AutoTestChannelMinutes, nowUnix)
 		selected = filterChannelsByIdleTraffic(selected, mode, monitorSetting.ChannelTestIdleMinutes, nowUnix)
@@ -1488,7 +1581,7 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
 	recordRecoveryBackoff := !notify && monitorSetting.RecoveryBackoffMaxMinutes > 0
 	concurrency := monitorSetting.ChannelTestConcurrency
-	summary := performChannelTestsWithOptions(ctx, selected, testUserID, allowDisable, recordRecoveryBackoff, concurrency, automaticOnly, capabilityHints, report)
+	summary := performChannelTestsWithOptions(ctx, selected, testUserID, allowDisable, recordRecoveryBackoff, concurrency, true, capabilityHints, report)
 	if notify && (ctx == nil || ctx.Err() == nil) {
 		service.NotifyChannelWatchers(dto.NotifyTypeChannelTest, func(lang string) (string, string) {
 			return i18n.Translate(lang, i18n.MsgChannelTestCompletedSubject), i18n.Translate(lang, i18n.MsgChannelTestCompletedContent)

@@ -284,5 +284,44 @@ export function extractImageReferenceCountFromPayload(
         typeof item === 'string' && item.trim().length > 0
     ).length
   }
+  const contentsField = payload.contents
+  if (Array.isArray(contentsField)) {
+    let count = 0
+    for (const content of contentsField) {
+      if (!content || typeof content !== 'object' || Array.isArray(content)) {
+        continue
+      }
+      const parts = (content as Record<string, unknown>).parts
+      if (!Array.isArray(parts)) continue
+      for (const part of parts) {
+        if (!part || typeof part !== 'object' || Array.isArray(part)) continue
+        const entry = part as Record<string, unknown>
+        const inlineData = (entry.inlineData ?? entry.inline_data) as
+          | Record<string, unknown>
+          | undefined
+        if (
+          inlineData &&
+          typeof inlineData === 'object' &&
+          typeof inlineData.data === 'string' &&
+          inlineData.data.trim().length > 0
+        ) {
+          count += 1
+          continue
+        }
+        const fileData = (entry.fileData ?? entry.file_data) as
+          | Record<string, unknown>
+          | undefined
+        if (
+          fileData &&
+          typeof fileData === 'object' &&
+          typeof (fileData.fileUri ?? fileData.file_uri) === 'string' &&
+          String(fileData.fileUri ?? fileData.file_uri).trim().length > 0
+        ) {
+          count += 1
+        }
+      }
+    }
+    return count
+  }
   return 0
 }

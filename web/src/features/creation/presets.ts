@@ -247,8 +247,19 @@ export function supportsStudioTask(
       capability = task === 'edit' ? 'image-to-image' : 'text-to-image'
       compatible =
         task === 'edit'
-          ? ['image-edit', 'image-edits', '/v1/images/edits']
-          : ['image-generation', '/v1/images/generations']
+          ? [
+              'image-edit',
+              'image-edits',
+              '/v1/images/edits',
+              'gemini',
+              '/v1beta/models/{model}:generatecontent',
+            ]
+          : [
+              'image-generation',
+              '/v1/images/generations',
+              'gemini',
+              '/v1beta/models/{model}:generatecontent',
+            ]
       break
     case 'video':
       if (task === 'edit') return false

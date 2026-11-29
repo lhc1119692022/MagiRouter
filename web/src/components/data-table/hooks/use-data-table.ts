@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   type ColumnDef,
   type ColumnFiltersState,
+  type ColumnSizingInfoState,
   type ColumnSizingState,
   type ExpandedState,
   type OnChangeFn,
@@ -336,6 +337,15 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       resolvedInitialColumnVisibility,
       options.onColumnVisibilityChange
     )
+  const [columnSizingInfo, setColumnSizingInfo] =
+    React.useState<ColumnSizingInfoState>({
+      startOffset: null,
+      startSize: null,
+      deltaOffset: null,
+      deltaPercentage: null,
+      isResizingColumn: false,
+      columnSizingStart: [],
+    })
   const [columnSizing, onColumnSizingChange] = useControllableTableState(
     options.columnSizing,
     resolvedInitialColumnSizing,
@@ -386,6 +396,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       sorting,
       columnVisibility,
       columnSizing,
+      columnSizingInfo,
       rowSelection,
       expanded,
       columnFilters: options.columnFilters,
@@ -406,6 +417,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     onSortingChange,
     onColumnVisibilityChange,
     onColumnSizingChange,
+    onColumnSizingInfoChange: setColumnSizingInfo,
     onRowSelectionChange,
     onExpandedChange,
     onColumnFiltersChange: options.onColumnFiltersChange,

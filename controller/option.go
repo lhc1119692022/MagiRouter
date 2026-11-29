@@ -186,13 +186,15 @@ var groupSettingsAllowedKeys = map[string]bool{
 
 func UpdateGroupSettings(c *gin.Context) {
 	var request struct {
-		Options map[string]any `json:"options"`
+		Options map[string]any             `json:"options"`
+		Renames []model.GroupRenameMapping `json:"renames"`
+		DryRun  bool                       `json:"dry_run"`
 	}
-	if err := common.DecodeJsonBody(c.Request.Body, &request); err != nil || request.Options == nil {
+	if err := common.DecodeJsonBody(c.Request.Body, &request); err != nil || (request.Options == nil && len(request.Renames) == 0) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if len(request.Options) == 0 {
+	if len(request.Options) == 0 && len(request.Renames) == 0 && !request.DryRun {
 		common.ApiSuccess(c, nil)
 		return
 	}
@@ -280,14 +282,41 @@ func UpdateGroupSettings(c *gin.Context) {
 		keys = append(keys, key)
 	}
 
-	if err := model.UpdateOptionsBulk(normalized); err != nil {
+	if len(request.Renames) == 0 && !request.DryRun {
+		if err := model.UpdateOptionsBulk(normalized); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		slices.Sort(keys)
+		recordManageAudit(c, "option.update", map[string]any{"key": strings.Join(keys, ", ")})
+		common.ApiSuccess(c, nil)
+		return
+	}
+
+	impact, err := model.UpdateGroupSettingsWithRenames(normalized, request.Renames, request.DryRun)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 
-	slices.Sort(keys)
-	recordManageAudit(c, "option.update", map[string]any{"key": strings.Join(keys, ", ")})
-	common.ApiSuccess(c, nil)
+	if !request.DryRun {
+		for _, item := range impact.Renames {
+			recordManageAudit(c, "group.rename", map[string]any{
+				"old_name":           item.OldName,
+				"new_name":           item.NewName,
+				"channels":           item.Channels,
+				"users":              item.Users,
+				"tokens":             item.Tokens,
+				"subscriptions":      item.Subscriptions,
+				"model_group_prices": item.ModelGroupPrices,
+			})
+		}
+		if len(keys) > 0 {
+			slices.Sort(keys)
+			recordManageAudit(c, "option.update", map[string]any{"key": strings.Join(keys, ", ")})
+		}
+	}
+	common.ApiSuccess(c, impact)
 }
 
 func RenameGroup(c *gin.Context) {

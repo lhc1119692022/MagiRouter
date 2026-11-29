@@ -24,6 +24,18 @@ import { isContentSizedColumn } from './content-sized-columns'
 export function getTableSizeStyle<TData>(
   table: TanstackTable<TData>
 ): React.CSSProperties {
+  if (table.options.enableColumnResizing === true) {
+    const width = table
+      .getVisibleLeafColumns()
+      .reduce((total, column) => total + column.getSize(), 0)
+
+    return {
+      minWidth: '100%',
+      tableLayout: 'fixed',
+      width: `${width}px`,
+    }
+  }
+
   const width = table
     .getVisibleLeafColumns()
     .filter((column) => !isContentSizedColumn(column.id))

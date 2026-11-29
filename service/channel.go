@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -160,12 +159,23 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 			common.SysLog(common.LogText("channel %q (#%d) single key disabled while channel remains enabled, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
 		} else if !shouldNotifyChannelDisabled(channel, reason) {
 			common.SysLog(common.LogText("channel %q (#%d) disabled transiently with active backup channels, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
+		} else if monitorSetting := operation_setting.GetMonitorSetting(); monitorSetting.ChannelNotifyGraceMinutes > 0 {
+			common.SysLog(common.LogText("channel %q (#%d) disabled notification deferred to digest (%d min grace)", channelError.ChannelName, channelError.ChannelId, monitorSetting.ChannelNotifyGraceMinutes))
 		} else if !consumeChannelNotifyCooldown(channelError.ChannelId, operation_setting.GetMonitorSetting().ChannelNotifyCooldownMinutes) {
 			common.SysLog(common.LogText("channel %q (#%d) disabled notification suppressed by cooldown", channelError.ChannelName, channelError.ChannelId))
 		} else {
-			params := map[string]any{"Name": channelError.ChannelName, "Id": channelError.ChannelId, "Reason": reason}
-			NotifyChannelWatchers(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string) {
-				return i18n.Translate(lang, i18n.MsgChannelNotifyDisabledSubject, params), i18n.Translate(lang, i18n.MsgChannelNotifyDisabledContent, params)
+			item := ChannelAlertDigestItem{
+				ChannelID:   channelError.ChannelId,
+				ChannelName: channelError.ChannelName,
+				Reason:      reason,
+				DisabledAt:  channelNotifyNow().Unix(),
+			}
+			if channel != nil {
+				item.Groups = channel.GetGroups()
+				item.UncoveredModels = model.FindGroupModelsWithoutEnabledChannel(channel.GetGroups(), channel.GetModels(), channel.Id, 4)
+			}
+			NotifyChannelWatchersRich(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string, string) {
+				return RenderChannelDisabledEmail(lang, item, channelNotifyNow())
 			})
 		}
 		if common.IsMasterNode && channel != nil {
@@ -187,9 +197,8 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 			common.SysLog(common.LogText("channel %q (#%d) recovery notification suppressed by cooldown", channelName, channelId))
 			return
 		}
-		params := map[string]any{"Name": channelName, "Id": channelId}
-		NotifyChannelWatchers(formatNotifyType(channelId, common.ChannelStatusEnabled), func(lang string) (string, string) {
-			return i18n.Translate(lang, i18n.MsgChannelNotifyEnabledSubject, params), i18n.Translate(lang, i18n.MsgChannelNotifyEnabledContent, params)
+		NotifyChannelWatchersRich(formatNotifyType(channelId, common.ChannelStatusEnabled), func(lang string) (string, string, string) {
+			return RenderChannelEnabledEmail(lang, channelName, channelId, channelNotifyNow())
 		})
 	}
 }

@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   AudioLines,
+  Clock,
   Download,
   Image as ImageIcon,
   KeyRound,
@@ -12,6 +13,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   X,
 } from 'lucide-react'
 import {
@@ -49,11 +51,15 @@ import {
 import {
   buildImageRequestPayload,
   createDefaultImageParams,
+  extractPromptFromImagePayload,
   extractReferencesFromPayload,
+  formatPixelDisplay,
   getActiveImageSize,
+  getGeminiImageEndpointPath,
   parseEditedJsonPayload,
   resolveImageModelProfile,
   syncImageParamsFromJson,
+  usesGeminiNativeImageEndpoint,
   validateImagePixelSize,
   type ImageStudioParams,
 } from '../lib/image-model-params'
@@ -126,6 +132,74 @@ function formatClock(seconds: number): string {
   const minutes = Math.floor(safe / 60)
   const remainder = safe % 60
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
+}
+
+function formatElapsedDuration(elapsedMs: number): string {
+  const safeMs = Math.max(0, elapsedMs)
+  if (safeMs < 60_000) {
+    return `${(safeMs / 1000).toFixed(1)}s`
+  }
+  const totalSeconds = Math.floor(safeMs / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}m ${String(seconds).padStart(2, '0')}s`
+}
+
+function computeStageProgressPercent(options: {
+  elapsedMs: number
+  mode: MultimodalMode
+  layerDecomposition: boolean
+  sizeTier: string
+  partialPreviewCount: number
+  expectedPartialImages: number
+}): number {
+  if (options.partialPreviewCount > 0) {
+    const denominator = Math.max(
+      options.partialPreviewCount + 1,
+      options.expectedPartialImages + 1
+    )
+    return Math.min(
+      94,
+      Math.round(18 + (options.partialPreviewCount / denominator) * 76)
+    )
+  }
+  const elapsedSec = Math.max(0, options.elapsedMs / 1000)
+  let tauSeconds = 14
+  if (options.mode === 'video') {
+    tauSeconds = 28
+  } else if (
+    options.layerDecomposition ||
+    options.sizeTier === '4K' ||
+    options.sizeTier === '3K'
+  ) {
+    tauSeconds = 22
+  }
+  const curved = 1 - Math.exp(-elapsedSec / tauSeconds)
+  return Math.min(92, Math.max(8, Math.round(8 + curved * 84)))
+}
+
+function getStageProgressPhaseKey(options: {
+  elapsedMs: number
+  mode: MultimodalMode
+  layerDecomposition: boolean
+}): string {
+  const elapsedSec = options.elapsedMs / 1000
+  if (options.mode === 'video') {
+    if (elapsedSec < 3) return 'Submitting video generation request…'
+    if (elapsedSec < 12) return 'Synthesizing video frames and motion…'
+    return 'Encoding video output, please wait…'
+  }
+  if (options.layerDecomposition) {
+    if (elapsedSec < 3) return 'Uploading image and analyzing layout…'
+    if (elapsedSec < 12) {
+      return 'Segmenting subject, background, and text layers…'
+    }
+    return 'Exporting transparent RGBA layers…'
+  }
+  if (elapsedSec < 2.5) return 'Request sent to model gateway…'
+  if (elapsedSec < 8) return 'Composing layout and rendering image…'
+  if (elapsedSec < 20) return 'Refining lighting, texture, and pixel details…'
+  return 'Rendering high-resolution output, please wait…'
 }
 
 function extractShortLabel(url: string): string {
@@ -282,6 +356,47 @@ function extractGeneratedImagesFromPayload(
       textRecognition: parseTextRecognition(entry.text_recognition),
     })
   }
+  if (results.length > 0) return results
+
+  if (Array.isArray(record.candidates)) {
+    const finalImages: GeneratedImageItem[] = []
+    const thoughtImages: GeneratedImageItem[] = []
+    for (const candidate of record.candidates) {
+      if (!candidate || typeof candidate !== 'object') continue
+      const content = (candidate as Record<string, unknown>).content as
+        | Record<string, unknown>
+        | undefined
+      const parts = Array.isArray(content?.parts) ? content.parts : []
+      for (const part of parts) {
+        if (!part || typeof part !== 'object') continue
+        const entry = part as Record<string, unknown>
+        const inlineData = (entry.inlineData ?? entry.inline_data) as
+          | Record<string, unknown>
+          | undefined
+        if (
+          !inlineData ||
+          typeof inlineData !== 'object' ||
+          typeof inlineData.data !== 'string' ||
+          !inlineData.data.trim()
+        ) {
+          continue
+        }
+        const rawMime = inlineData.mimeType ?? inlineData.mime_type
+        const mimeType =
+          typeof rawMime === 'string' && rawMime.trim()
+            ? rawMime.trim()
+            : `image/${fallbackFormat.toLowerCase() === 'jpg' ? 'jpeg' : fallbackFormat.toLowerCase()}`
+        const url = `data:${mimeType};base64,${inlineData.data.trim()}`
+        const target = entry.thought === true ? thoughtImages : finalImages
+        target.push({
+          id: `gemini-img-${url.slice(0, 64)}-${target.length + 1}`,
+          url,
+        })
+      }
+    }
+    return finalImages.length > 0 ? finalImages : thoughtImages
+  }
+
   return results
 }
 
@@ -630,6 +745,15 @@ function MediaSession(
     () => resolveImageModelProfile(current?.model_name),
     [current?.model_name]
   )
+  const useGeminiNative = useMemo(
+    () =>
+      mode === 'image' &&
+      usesGeminiNativeImageEndpoint(
+        imageProfile,
+        current?.supported_endpoint_types
+      ),
+    [current?.supported_endpoint_types, imageProfile, mode]
+  )
   const imagePreset =
     props.preset?.mode === 'image' ? props.preset.parameters : undefined
   const videoPreset =
@@ -682,6 +806,10 @@ function MediaSession(
   const [runStatus, setRunStatus] = useState<
     'idle' | 'running' | 'done' | 'error'
   >('idle')
+  const [runElapsedMs, setRunElapsedMs] = useState(0)
+  const [partialPreviewImage, setPartialPreviewImage] =
+    useState<GeneratedImageItem | null>(null)
+  const [partialPreviewCount, setPartialPreviewCount] = useState(0)
   const { onRunningChange } = props
   const pendingRun = useRef<AbortController | null>(null)
   useEffect(() => () => pendingRun.current?.abort(), [])
@@ -689,6 +817,15 @@ function MediaSession(
     onRunningChange(runStatus === 'running')
     if (runStatus === 'running') return () => onRunningChange(false)
   }, [onRunningChange, runStatus])
+  useEffect(() => {
+    if (runStatus !== 'running') return
+    const startedAt = Date.now()
+    setRunElapsedMs(0)
+    const timer = window.setInterval(() => {
+      setRunElapsedMs(Date.now() - startedAt)
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [runStatus])
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [generatedImages, setGeneratedImages] = useState<GeneratedImageItem[]>(
     []
@@ -757,6 +894,7 @@ function MediaSession(
         references: references.map((item) => item.url),
         profile: imageProfile,
         params: imageParams,
+        useGeminiNative,
       })
     }
     return {
@@ -782,6 +920,7 @@ function MediaSession(
     references,
     resolution,
     speed,
+    useGeminiNative,
     videoTask,
     voice,
   ])
@@ -801,10 +940,7 @@ function MediaSession(
   const effectiveImageRoute = useMemo(() => {
     if (props.mode !== 'image') return formImageRoute
     if (props.inputView === 'json' && jsonDirty && parsedJson.ok) {
-      const jsonPrompt =
-        typeof parsedJson.value.prompt === 'string'
-          ? parsedJson.value.prompt
-          : ''
+      const jsonPrompt = extractPromptFromImagePayload(parsedJson.value) ?? ''
       const jsonRefCount = extractImageReferenceCountFromPayload(
         parsedJson.value
       )
@@ -827,9 +963,12 @@ function MediaSession(
     props.mode,
   ])
 
+  const resolvedImageEndpoint = useGeminiNative
+    ? getGeminiImageEndpointPath(activeModel.id)
+    : effectiveImageRoute.endpoint
   const endpointPath = getEndpointPath(
     props.mode,
-    props.mode === 'image' ? effectiveImageRoute.endpoint : undefined
+    props.mode === 'image' ? resolvedImageEndpoint : undefined
   )
 
   let activePayloadForSend: Record<string, unknown> | null = payloadObject
@@ -847,8 +986,9 @@ function MediaSession(
     }
     const record = parsedJson.value
     if (props.mode === 'image') {
-      if (typeof record.prompt === 'string') {
-        setPrompt(record.prompt)
+      const extractedPrompt = extractPromptFromImagePayload(record)
+      if (extractedPrompt !== undefined) {
+        setPrompt(extractedPrompt)
       }
       const extractedRefs = extractReferencesFromPayload(record)
       if (extractedRefs !== undefined) {
@@ -975,10 +1115,8 @@ function MediaSession(
     if (!parsedJson.ok) return false
     if (mode === 'image') {
       if (parsedJson.value.layer_decomposition === true) return true
-      return (
-        typeof parsedJson.value.prompt === 'string' &&
-        parsedJson.value.prompt.trim().length > 0
-      )
+      const extracted = extractPromptFromImagePayload(parsedJson.value)
+      return typeof extracted === 'string' && extracted.trim().length > 0
     }
     if (mode === 'audio') {
       return (
@@ -1046,11 +1184,12 @@ function MediaSession(
     blockingReason = t('Choose a key that allows this model and group.')
   }
 
-  const curlCommand = useMemo(
-    () =>
-      `curl ${baseUrl}${endpointPath} \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${activePayloadJson}'`,
-    [activePayloadJson, baseUrl, endpointPath]
-  )
+  const curlCommand = useMemo(() => {
+    const authHeaderLine = useGeminiNative
+      ? '  -H "x-goog-api-key: $MAGIROUTER_API_KEY"'
+      : '  -H "Authorization: Bearer $MAGIROUTER_API_KEY"'
+    return `curl ${baseUrl}${endpointPath} \\\n${authHeaderLine} \\\n  -H "Content-Type: application/json" \\\n  -d '${activePayloadJson}'`
+  }, [activePayloadJson, baseUrl, endpointPath, useGeminiNative])
 
   const copyWithFeedback = async (key: string, value: string) => {
     const copied = await copyToClipboard(value)
@@ -1180,29 +1319,86 @@ function MediaSession(
     const request = new AbortController()
     pendingRun.current = request
     setRunStatus('running')
+    setPartialPreviewImage(null)
+    setPartialPreviewCount(0)
     setErrorMessage(null)
+    const runStartedAt = Date.now()
 
     try {
-      const authHeader = `Bearer ${await resolveApiKeyValue(selectedKey)}`
+      const apiKeyValue = await resolveApiKeyValue(selectedKey)
+      const authHeader = `Bearer ${apiKeyValue}`
       if (request.signal.aborted) return
       if (props.mode === 'image') {
+        const requestHeaders: Record<string, string> = useGeminiNative
+          ? {
+              'x-goog-api-key': apiKeyValue,
+              'Content-Type': 'application/json',
+            }
+          : {
+              Authorization: authHeader,
+              'Content-Type': 'application/json',
+            }
         const response = await fetch(endpointPath, {
           signal: request.signal,
           redirect: 'error',
           credentials: 'omit',
           method: 'POST',
-          headers: {
-            Authorization: authHeader,
-            'Content-Type': 'application/json',
-          },
+          headers: requestHeaders,
           body: JSON.stringify(activePayloadForSend),
         })
         const contentType = response.headers.get('content-type') ?? ''
         let items: GeneratedImageItem[] = []
         if (response.ok && contentType.includes('text/event-stream')) {
-          const rawText = await response.text()
-          if (request.signal.aborted) return
-          items = parseSseGeneratedImages(rawText, imageParams.outputFormat)
+          if (response.body?.getReader) {
+            const reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            let fullText = ''
+            let lineBuffer = ''
+            while (true) {
+              const chunk = await reader.read()
+              if (request.signal.aborted) return
+              if (chunk.done) break
+              const decoded = decoder.decode(chunk.value, { stream: true })
+              fullText += decoded
+              lineBuffer += decoded
+              const lines = lineBuffer.split(/\r?\n/)
+              lineBuffer = lines.pop() ?? ''
+              for (const line of lines) {
+                const trimmed = line.trim()
+                if (!trimmed.startsWith('data:')) continue
+                const dataStr = trimmed.slice(5).trim()
+                if (!dataStr || dataStr === '[DONE]') continue
+                try {
+                  const parsed: unknown = JSON.parse(dataStr)
+                  if (parsed && typeof parsed === 'object') {
+                    const eventType = (parsed as Record<string, unknown>).type
+                    if (
+                      eventType === 'image_generation.partial_image' ||
+                      eventType === 'image_edit.partial_image'
+                    ) {
+                      const partialItems = extractGeneratedImagesFromPayload(
+                        { data: [parsed] },
+                        imageParams.outputFormat
+                      )
+                      if (partialItems[0]) {
+                        setPartialPreviewImage(partialItems[0])
+                        setPartialPreviewCount((prev) => prev + 1)
+                      }
+                    }
+                  }
+                } catch {
+                  // ignore incomplete or keepalive SSE lines
+                }
+              }
+            }
+            fullText += decoder.decode()
+            if (request.signal.aborted) return
+            items = parseSseGeneratedImages(fullText, imageParams.outputFormat)
+          } else {
+            const rawText = await response.text()
+            if (request.signal.aborted) return
+            items = parseSseGeneratedImages(rawText, imageParams.outputFormat)
+          }
         } else {
           const json = await response.json().catch(() => null)
           if (request.signal.aborted) return
@@ -1221,9 +1417,19 @@ function MediaSession(
         }
         setGeneratedImages(items)
         setSelectedImageIndex(0)
+        setPartialPreviewImage(null)
+        setPartialPreviewCount(0)
         setRunStatus('done')
+        const durationLabel = formatElapsedDuration(Date.now() - runStartedAt)
         const activeSize = getActiveImageSize(imageProfile, imageParams)
-        appendRunRecord('done', `生成 ${items.length} 张图像 · ${activeSize}`)
+        const sizeLabel =
+          activeSize === 'auto' && imageProfile.isGeminiImage
+            ? `${imageParams.sizeTier} · ${t('Auto')}`
+            : activeSize
+        appendRunRecord(
+          'done',
+          `生成 ${items.length} 张图像 · ${sizeLabel} · ${durationLabel}`
+        )
         return
       }
 
@@ -1313,6 +1519,19 @@ function MediaSession(
     }
   }
 
+  const handleCancelRun = () => {
+    if (!pendingRun.current) return
+    pendingRun.current.abort()
+    pendingRun.current = null
+    setPartialPreviewImage(null)
+    setPartialPreviewCount(0)
+    const hasExistingOutput =
+      (mode === 'image' && generatedImages.length > 0) ||
+      (mode === 'video' && Boolean(generatedVideoUrl || videoTaskInfo)) ||
+      (mode === 'audio' && Boolean(audioUrl))
+    setRunStatus(hasExistingOutput ? 'done' : 'idle')
+  }
+
   const handleToggleAudioPlay = () => {
     const audioEl = audioElementRef.current
     if (!audioEl || !audioUrl) return
@@ -1328,37 +1547,81 @@ function MediaSession(
   const showVideoReferenceZone = props.mode === 'video' && videoTask !== 't2v'
 
   const stageStatusLabel = getStageStatusLabel(runStatus)
+  const elapsedDisplay = formatElapsedDuration(runElapsedMs)
+  const expectedPartialImages =
+    mode === 'image' && imageProfile.supportsStream && imageParams.stream
+      ? imageParams.partialImages
+      : 0
+  const stageProgressPercent = computeStageProgressPercent({
+    elapsedMs: runElapsedMs,
+    mode,
+    layerDecomposition: layerDecompositionEnabled,
+    sizeTier: imageParams.sizeTier,
+    partialPreviewCount,
+    expectedPartialImages,
+  })
+  let stageProgressPhase = t(
+    getStageProgressPhaseKey({
+      elapsedMs: runElapsedMs,
+      mode,
+      layerDecomposition: layerDecompositionEnabled,
+    })
+  )
+  if (partialPreviewCount > 0) {
+    stageProgressPhase =
+      expectedPartialImages > 0
+        ? t('Rendering preview frame {{current}} / {{total}}…', {
+            current: partialPreviewCount,
+            total: Math.max(partialPreviewCount, expectedPartialImages),
+          })
+        : t('Received {{count}} streaming preview frame(s)…', {
+            count: partialPreviewCount,
+          })
+  }
+
   const activeImageSize = getActiveImageSize(imageProfile, imageParams)
   const imageIntentLabel = t(getImageIntentLabelKey(effectiveImageRoute.intent))
   const videoStageBadge = `VIDEO · ${getVideoTaskLabel(videoTask)} · ${resolution}`
-  const imageStageBadge = imageProfile.isSeedream
-    ? `IMAGE · ${imageIntentLabel} · ${imageProfile.family}`
-    : `IMAGE · ${imageIntentLabel} · ${imageParams.quality}`
+  const imageStageBadge =
+    imageProfile.isSeedream || imageProfile.isGeminiImage
+      ? `IMAGE · ${imageIntentLabel} · ${imageProfile.family}`
+      : `IMAGE · ${imageIntentLabel} · ${imageParams.quality}`
   const stageModeBadge = mode === 'video' ? videoStageBadge : imageStageBadge
-  const imageStageSpec = imageProfile.isSeedream
-    ? [
-        activeImageSize,
-        imageProfile.outputFormats.length > 0
-          ? imageParams.outputFormat.toUpperCase()
-          : null,
-        imageParams.responseFormat,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : [
-        activeImageSize,
-        imageProfile.maxImageCount > 1
-          ? t('{{count}} image(s)', {
-              count:
-                imageParams.outputFormat === 'svg' ? 1 : imageParams.imageCount,
-            })
-          : null,
-        imageProfile.outputFormats.length > 0
-          ? imageParams.outputFormat.toUpperCase()
-          : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
+  let imageStageSpec: string
+  if (imageProfile.isGeminiImage) {
+    const ratioDisplay =
+      imageParams.aspectRatio === 'auto'
+        ? t('Auto')
+        : `${imageParams.aspectRatio} · ${formatPixelDisplay(activeImageSize)}`
+    imageStageSpec = [imageParams.sizeTier, ratioDisplay]
+      .filter(Boolean)
+      .join(' · ')
+  } else if (imageProfile.isSeedream) {
+    imageStageSpec = [
+      activeImageSize,
+      imageProfile.outputFormats.length > 0
+        ? imageParams.outputFormat.toUpperCase()
+        : null,
+      imageParams.responseFormat,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  } else {
+    imageStageSpec = [
+      activeImageSize,
+      imageProfile.maxImageCount > 1
+        ? t('{{count}} image(s)', {
+            count:
+              imageParams.outputFormat === 'svg' ? 1 : imageParams.imageCount,
+          })
+        : null,
+      imageProfile.outputFormats.length > 0
+        ? imageParams.outputFormat.toUpperCase()
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
 
   const estSpeechSeconds = Math.max(
     3,
@@ -1826,6 +2089,7 @@ function MediaSession(
                 profile={imageProfile}
                 params={imageParams}
                 referenceCount={references.length}
+                useGeminiNative={useGeminiNative}
                 disabled={runStatus === 'running'}
                 onChange={handlePatchImageParams}
               />
@@ -1963,8 +2227,17 @@ function MediaSession(
                 预览输出
               </span>
               <span className='channel-status-pill'>
-                <span className='dash-gs-dot' />
-                <span>{stageStatusLabel}</span>
+                <span
+                  className={cn(
+                    'dash-gs-dot',
+                    runStatus === 'running' && 'is-running'
+                  )}
+                />
+                <span className='tabular-nums'>
+                  {runStatus === 'running'
+                    ? `${stageStatusLabel} · ${elapsedDisplay}`
+                    : stageStatusLabel}
+                </span>
               </span>
             </div>
             <div
@@ -2173,7 +2446,7 @@ function MediaSession(
                 </div>
               )
             }
-            if (isLayerOutput) {
+            if (isLayerOutput && runStatus !== 'running') {
               return (
                 <ImageLayerInspector
                   items={generatedImages}
@@ -2183,9 +2456,124 @@ function MediaSession(
                 />
               )
             }
+            const isStageRunning = runStatus === 'running'
+            const runningBackdropImage =
+              mode === 'image'
+                ? (partialPreviewImage ?? activePreviewImage ?? null)
+                : null
+            const runningStatusTitle = (() => {
+              if (mode === 'video') return t('Generating video…')
+              if (layerDecompositionEnabled) return t('Decomposing layers…')
+              return t('Generating image…')
+            })()
             return (
-              <div className='create-stage-box' id='create-stage-box'>
-                {mode === 'image' && activePreviewImage && (
+              <div
+                className={cn(
+                  'create-stage-box',
+                  isStageRunning && 'is-running'
+                )}
+                id='create-stage-box'
+              >
+                {isStageRunning && (
+                  <>
+                    {runningBackdropImage ? (
+                      <img
+                        src={runningBackdropImage.url}
+                        alt={runningBackdropImage.label || effectivePrompt}
+                        className={cn(
+                          'create-stage-art bg-black/80 object-contain',
+                          partialPreviewImage
+                            ? 'pg-stage-art-partial'
+                            : 'pg-stage-art-generating'
+                        )}
+                      />
+                    ) : (
+                      <StageArtwork mode={mode} />
+                    )}
+                    <div className='pg-stage-aurora' aria-hidden='true' />
+                    <div className='pg-stage-shimmer' aria-hidden='true' />
+                    <div className='create-stage-scrim pg-stage-running-scrim' />
+
+                    <div className='pg-stage-running-top'>
+                      <span className='sr-card-route-tag pg-stage-live-badge'>
+                        <span
+                          className='pg-stage-live-dot'
+                          aria-hidden='true'
+                        />
+                        <span>{stageModeBadge}</span>
+                      </span>
+                      <span
+                        className='sr-card-route-tag pg-stage-timer-pill tabular-nums'
+                        data-testid='pg-stage-elapsed-pill'
+                      >
+                        <Clock size={12} aria-hidden='true' />
+                        <span>
+                          {t('Elapsed {{time}}', { time: elapsedDisplay })}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div
+                      className='pg-stage-running-hud'
+                      data-testid='pg-stage-running-overlay'
+                      role='status'
+                      aria-live='polite'
+                    >
+                      <div className='pg-stage-orbit' aria-hidden='true'>
+                        <span className='pg-stage-orbit-ring' />
+                        <Sparkles size={18} className='pg-stage-orbit-icon' />
+                      </div>
+                      <div className='pg-stage-running-title'>
+                        {runningStatusTitle}
+                      </div>
+                      <div
+                        className='pg-stage-running-clock tabular-nums'
+                        data-testid='pg-stage-elapsed-clock'
+                      >
+                        {elapsedDisplay}
+                      </div>
+                      <p className='pg-stage-running-phase'>
+                        {stageProgressPhase}
+                      </p>
+                      <div className='pg-stage-progress-wrap'>
+                        <div
+                          className='pg-stage-progress-track'
+                          role='progressbar'
+                          aria-label={t('Task progress')}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={stageProgressPercent}
+                        >
+                          <div
+                            className='pg-stage-progress-fill'
+                            style={{ width: `${stageProgressPercent}%` }}
+                          />
+                        </div>
+                        <span className='pg-stage-progress-pct tabular-nums'>
+                          {stageProgressPercent}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className='pg-stage-running-foot'>
+                      <span className='pg-stage-running-spec tabular-nums'>
+                        {activeModel.id} ·{' '}
+                        {mode === 'video'
+                          ? `${resolution} · ${duration}s · ${aspectRatio}`
+                          : imageStageSpec}
+                      </span>
+                      <button
+                        type='button'
+                        onClick={handleCancelRun}
+                        className='sr-card-route-tag pg-stage-cancel-btn'
+                      >
+                        <X size={12} aria-hidden='true' />
+                        <span>{t('Cancel')}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+                {!isStageRunning && mode === 'image' && activePreviewImage && (
                   <>
                     <img
                       src={activePreviewImage.url}
@@ -2245,7 +2633,7 @@ function MediaSession(
                     )}
                   </>
                 )}
-                {mode === 'video' && generatedVideoUrl && (
+                {!isStageRunning && mode === 'video' && generatedVideoUrl && (
                   <>
                     <video
                       src={generatedVideoUrl}
@@ -2277,7 +2665,8 @@ function MediaSession(
                     <div />
                   </>
                 )}
-                {!(mode === 'image' && generatedImages.length > 0) &&
+                {!isStageRunning &&
+                  !(mode === 'image' && generatedImages.length > 0) &&
                   !(mode === 'video' && generatedVideoUrl) && (
                     <>
                       <StageArtwork mode={mode} />

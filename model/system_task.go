@@ -28,6 +28,7 @@ const (
 	SystemTaskTypeCleanup         = "system_task_cleanup"
 	SystemTaskTypeViolationAudit  = "violation_audit"
 	SystemTaskTypeUpstreamBalance = "upstream_balance"
+	SystemTaskTypeChannelAlertDigest = "channel_alert_digest"
 
 	systemTaskCleanupBatchSize = 500
 )

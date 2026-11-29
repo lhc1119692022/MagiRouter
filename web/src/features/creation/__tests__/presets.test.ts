@@ -45,4 +45,21 @@ it('requires both a supported operation and an actual compatible endpoint; never
   expect(
     supportsStudioTask({ ...model, supported_endpoint_types: [] }, 'audio')
   ).toBe(false)
+
+  const nanoBanana = {
+    model_name: 'nano-banana-2',
+    input_modalities: ['text', 'image'],
+    output_modalities: ['image'],
+    supported_endpoint_types: ['gemini'],
+  } as PricingModel
+  expect(supportsStudioTask(nanoBanana, 'image', 'generate')).toBe(true)
+  expect(supportsStudioTask(nanoBanana, 'image', 'edit')).toBe(true)
+
+  const geminiChatOnly = {
+    model_name: 'gemini-4-neon',
+    input_modalities: ['text'],
+    output_modalities: ['text'],
+    supported_endpoint_types: ['gemini'],
+  } as PricingModel
+  expect(supportsStudioTask(geminiChatOnly, 'image', 'generate')).toBe(false)
 })

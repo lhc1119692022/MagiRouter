@@ -388,6 +388,74 @@ func TestUpstreamBalanceNewAPIRetriesStatusWithChannelKeyAndFallsBackOnForbidden
 	assert.InDelta(t, 175.0, *site.Snapshot.BalanceCNY, 1e-6)
 }
 
+func TestUpstreamBalanceNewAPISendsNonGoUserAgentForWAFProtectedSites(t *testing.T) {
+	setupUpstreamBalanceServiceTest(t)
+
+	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userAgent := r.Header.Get("User-Agent")
+		if userAgent == "" || strings.HasPrefix(userAgent, "Go-http-client/") {
+			http.Error(w, "403 Forbidden", http.StatusForbidden)
+			return
+		}
+		assert.Equal(t, upstreamBalanceDefaultUserAgent, userAgent)
+		assert.Equal(t, "application/json", r.Header.Get("Accept"))
+		switch r.URL.Path {
+		case "/api/status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"quota_per_unit":1000000}}`))
+		case "/api/user/self":
+			assert.Equal(t, "Bearer valid-access-token", r.Header.Get("Authorization"))
+			assert.Equal(t, "2565", r.Header.Get("New-Api-User"))
+			_, _ = w.Write([]byte(`{"success":true,"data":{"quota":88500000,"used_quota":11500000}}`))
+		case "/api/usage/token/":
+			_, _ = w.Write([]byte(`{"code":true,"data":{"total_available":0,"total_granted":0,"total_used":220000,"unlimited_quota":true}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstreamServer.Close()
+
+	siteURL := upstreamServer.URL
+	ch := &model.Channel{
+		Name:    "WAF Protected New API",
+		Type:    constant.ChannelTypeNewAPI,
+		Status:  common.ChannelStatusEnabled,
+		BaseURL: &siteURL,
+		Key:     "sk-waf-key",
+		Group:   "default",
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+
+	saveTestUpstreamSetting(t, operation_setting.UpstreamBalanceSetting{
+		Enabled:              true,
+		CheckIntervalMinutes: 15,
+		AlertCooldownMinutes: 1440,
+		Sites: map[string]operation_setting.UpstreamBalanceSiteConfig{
+			upstreamServer.URL: {
+				Name:         "WAF Site",
+				ProviderType: operation_setting.UpstreamBalanceProviderNewAPI,
+				AccessToken:  "valid-access-token",
+				UserID:       "2565",
+			},
+		},
+		Channels: map[string]operation_setting.UpstreamBalanceChannelConfig{},
+	})
+
+	summary, err := RefreshUpstreamBalances(context.Background(), UpstreamBalanceRefreshOptions{SendAlerts: false})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.RefreshedSites)
+
+	overview, err := BuildUpstreamBalanceOverview()
+	require.NoError(t, err)
+	require.Len(t, overview.Sites, 1)
+	site := overview.Sites[0]
+	assert.Equal(t, UpstreamBalanceStatusOK, site.Snapshot.Status)
+	assert.Equal(t, UpstreamBalanceSourceUserSelf, site.Snapshot.BalanceSource)
+	require.NotNil(t, site.Snapshot.BalanceUSD)
+	assert.InDelta(t, 88.5, *site.Snapshot.BalanceUSD, 1e-6)
+	require.NotNil(t, site.Snapshot.UsedUSD)
+	assert.InDelta(t, 11.5, *site.Snapshot.UsedUSD, 1e-6)
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {

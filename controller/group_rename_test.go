@@ -81,6 +81,7 @@ func TestRenameGroupAndBillingGroupsEndpoint(t *testing.T) {
 	// GET /api/group/?scope=billing returns billing groups AND real admin group_ratio (including non-user-usable billing group alpha).
 	r := gin.New()
 	r.GET("/api/group/", GetGroups)
+	r.PUT("/api/option/group_settings", UpdateGroupSettings)
 	r.POST("/api/option/group_settings/rename", RenameGroup)
 
 	w := httptest.NewRecorder()
@@ -126,4 +127,50 @@ func TestRenameGroupAndBillingGroupsEndpoint(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &groupsResp))
 	assert.Equal(t, []string{"beta", "default"}, groupsResp.Data)
 	assert.InDelta(t, 0.75, groupsResp.GroupRatio["beta"], 1e-9)
+
+	// PUT /api/option/group_settings supports dry_run preview and atomic commit with renames + new ratio + new group.
+	savePayload := map[string]any{
+		"options": map[string]any{
+			model.GroupRatioOptionKey:       `{"default":1,"gamma":0.6,"gamma_alias":0.5}`,
+			model.UserUsableGroupsOptionKey: `{"default":"Default","gamma":"Gamma","gamma_alias":"Gamma Alias"}`,
+		},
+		"renames": []map[string]string{
+			{"old_name": "beta", "new_name": "gamma"},
+		},
+		"dry_run": true,
+	}
+	body, _ = json.Marshal(savePayload)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/option/group_settings", bytes.NewReader(body))
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var batchResp struct {
+		Success bool                          `json:"success"`
+		Data    model.GroupSettingsSaveImpact `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &batchResp))
+	assert.True(t, batchResp.Success)
+	assert.True(t, batchResp.Data.DryRun)
+	assert.Equal(t, 1, batchResp.Data.TotalChannels)
+	assert.Equal(t, 1, batchResp.Data.TotalModelGroupPrices)
+	assert.InDelta(t, 0.75, ratio_setting.GetGroupRatio("beta"), 1e-9)
+
+	savePayload["dry_run"] = false
+	body, _ = json.Marshal(savePayload)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/api/option/group_settings", bytes.NewReader(body))
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	batchResp = struct {
+		Success bool                          `json:"success"`
+		Data    model.GroupSettingsSaveImpact `json:"data"`
+	}{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &batchResp))
+	assert.True(t, batchResp.Success)
+	assert.False(t, batchResp.Data.DryRun)
+	assert.Equal(t, 1, batchResp.Data.TotalChannels)
+	assert.InDelta(t, 0.6, ratio_setting.GetGroupRatio("gamma"), 1e-9)
+	assert.InDelta(t, 0.5, ratio_setting.GetGroupRatio("gamma_alias"), 1e-9)
+	_, hasGammaExpr := billing_setting.GetGroupBillingExpr("gamma", "gpt-5")
+	assert.True(t, hasGammaExpr)
 }

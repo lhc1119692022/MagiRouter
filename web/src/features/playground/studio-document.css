@@ -1819,6 +1819,278 @@ html[data-theme='dark'] .pg-field-error,
   border-radius: 5px;
   display: block;
 }
+@keyframes pgStageAurora {
+  0% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(6%, 5%, 0) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.72;
+  }
+}
+@keyframes pgStageShimmer {
+  0% {
+    transform: translateX(-110%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(210%) skewX(-18deg);
+  }
+}
+@keyframes pgStageOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pgStagePulseDot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+@keyframes pgStageArtBreathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.025);
+  }
+}
+@keyframes pgStageProgressSheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+.dash-gs-dot.is-running {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.24);
+  animation: pgStagePulseDot 1.4s ease-in-out infinite;
+}
+.create-stage-box.is-running {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 186, 0.34),
+    0 12px 32px rgba(24, 16, 10, 0.16);
+}
+.create-stage-box.is-running > svg.create-stage-art {
+  animation: pgStageArtBreathe 3.4s ease-in-out infinite;
+}
+.pg-stage-art-generating {
+  filter: blur(10px) saturate(1.15);
+  opacity: 0.45;
+  transform: scale(1.03);
+  transition:
+    filter 280ms ease,
+    opacity 280ms ease,
+    transform 280ms ease;
+}
+.pg-stage-art-partial {
+  opacity: 0.92;
+  transition: opacity 280ms ease;
+}
+.create-stage-box > .pg-stage-aurora {
+  position: absolute;
+  inset: -18%;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 24% 32%,
+      rgba(255, 198, 134, 0.36) 0%,
+      transparent 52%
+    ),
+    radial-gradient(
+      circle at 76% 68%,
+      rgba(244, 140, 86, 0.3) 0%,
+      transparent 54%
+    ),
+    radial-gradient(
+      circle at 54% 18%,
+      rgba(255, 232, 200, 0.22) 0%,
+      transparent 44%
+    );
+  animation: pgStageAurora 5.6s ease-in-out infinite;
+}
+.create-stage-box > .pg-stage-shimmer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.create-stage-box > .pg-stage-shimmer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 244, 230, 0.16) 50%,
+    transparent 100%
+  );
+  animation: pgStageShimmer 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.pg-stage-running-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(12, 10, 9, 0.42) 0%,
+    rgba(12, 10, 9, 0.26) 48%,
+    rgba(12, 10, 9, 0.72) 100%
+  );
+}
+.pg-stage-running-top,
+.pg-stage-running-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pg-stage-live-badge,
+.pg-stage-timer-pill {
+  gap: 6px;
+}
+.pg-stage-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
+  animation: pgStagePulseDot 1.25s ease-in-out infinite;
+}
+.pg-stage-running-hud {
+  margin: auto;
+  width: min(100%, 340px);
+  padding: 20px 22px;
+  border-radius: 18px;
+  background: rgba(16, 13, 11, 0.56);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+.pg-stage-orbit {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+.pg-stage-orbit-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #fde68a;
+  border-right-color: rgba(251, 191, 36, 0.72);
+  animation: pgStageOrbitSpin 1.15s linear infinite;
+}
+.pg-stage-orbit-icon {
+  color: #fef3c7;
+}
+.pg-stage-running-title {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.94);
+}
+.pg-stage-running-clock {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  font-family: var(--font-mono);
+}
+.pg-stage-running-phase {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.78);
+}
+.pg-stage-progress-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.pg-stage-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+.pg-stage-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #fde68a 50%, #f59e0b 100%);
+  background-size: 200% 100%;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: pgStageProgressSheen 2s linear infinite;
+}
+.pg-stage-progress-pct {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+  min-width: 32px;
+  text-align: right;
+}
+.pg-stage-running-spec {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+  font-family: var(--font-mono);
+}
+.pg-stage-cancel-btn {
+  gap: 5px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+.pg-stage-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-gs-dot.is-running,
+  .create-stage-box.is-running > svg.create-stage-art,
+  .create-stage-box > .pg-stage-aurora,
+  .create-stage-box > .pg-stage-shimmer::after,
+  .pg-stage-live-dot,
+  .pg-stage-orbit-ring,
+  .pg-stage-progress-fill {
+    animation: none;
+  }
+}
 .pg-checkerboard {
   background-color: #f4f4f2;
   background-image:

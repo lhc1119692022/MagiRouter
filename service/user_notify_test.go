@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -124,6 +125,7 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	monitorSetting.ChannelNotifyOnlyCritical = false
 	monitorSetting.ChannelNotifyOnEnable = true
 	monitorSetting.ChannelNotifyCooldownMinutes = 0
+	monitorSetting.ChannelNotifyGraceMinutes = 0
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := database.DB()
@@ -213,6 +215,7 @@ func setupChannelNotifyFilterTest(t *testing.T) (*gorm.DB, func() []WebhookPaylo
 	monitorSetting := operation_setting.GetMonitorSetting()
 	previousMonitor := *monitorSetting
 	ResetChannelNotifyCooldownForTest()
+	ResetChannelAlertDigestStateForTest()
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
@@ -223,6 +226,7 @@ func setupChannelNotifyFilterTest(t *testing.T) (*gorm.DB, func() []WebhookPaylo
 		*fetch = previousFetch
 		*monitorSetting = previousMonitor
 		ResetChannelNotifyCooldownForTest()
+		ResetChannelAlertDigestStateForTest()
 	})
 
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -231,13 +235,14 @@ func setupChannelNotifyFilterTest(t *testing.T) (*gorm.DB, func() []WebhookPaylo
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}))
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Option{}))
 	model.DB = database
 	common.MemoryCacheEnabled, common.RedisEnabled = false, false
 	constant.NotifyLimitCount = 100
 	monitorSetting.ChannelNotifyOnlyCritical = true
 	monitorSetting.ChannelNotifyOnEnable = false
 	monitorSetting.ChannelNotifyCooldownMinutes = 0
+	monitorSetting.ChannelNotifyGraceMinutes = 0
 
 	var mutex sync.Mutex
 	var payloads []WebhookPayload
@@ -414,4 +419,111 @@ func TestChannelNotifyCooldownSuppressesRepeatedAlerts(t *testing.T) {
 	currentTime = currentTime.Add(30 * time.Minute)
 	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
 	require.Len(t, readPayloads(), 1)
+}
+
+func TestChannelAlertDigestFiltersTransientFlapsAndBatchesPersistentOutages(t *testing.T) {
+	database, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	monitorSetting := operation_setting.GetMonitorSetting()
+	monitorSetting.ChannelNotifyGraceMinutes = 20
+	monitorSetting.ChannelNotifyCooldownMinutes = 240
+
+	currentTime := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	channelNotifyNow = func() time.Time { return currentTime }
+
+	flapping := &model.Channel{Name: "flapping-ch", Key: "k1", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	persistentA := &model.Channel{Name: "persist-a", Key: "k2", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "claude-sonnet"}
+	persistentB := &model.Channel{Name: "persist-b", Key: "k3", Type: 1, Status: common.ChannelStatusEnabled, Group: "vip", Models: "grok-4"}
+	require.NoError(t, flapping.Insert())
+	require.NoError(t, persistentA.Insert())
+	require.NoError(t, persistentB.Insert())
+
+	// Disabling with grace > 0 must NOT fire immediate emails.
+	DisableChannel(types.ChannelError{ChannelId: flapping.Id, ChannelName: flapping.Name, AutoBan: true}, "status code: 401")
+	DisableChannel(types.ChannelError{ChannelId: persistentA.Id, ChannelName: persistentA.Name, AutoBan: true}, `{"error":{"message":"Insufficient balance in upstream account"}}`)
+	DisableChannel(types.ChannelError{ChannelId: persistentB.Id, ChannelName: persistentB.Name, AutoBan: true}, "<html><head><title>502 Bad Gateway</title></head><body>cloudflare</body></html>")
+	assert.Empty(t, readPayloads())
+
+	// Set status_time explicitly to currentTime for deterministic grace checking.
+	for _, chID := range []int{flapping.Id, persistentA.Id, persistentB.Id} {
+		_, err := model.UpdateChannelOtherInfo(chID, func(ch *model.Channel) (map[string]any, error) {
+			info := ch.GetOtherInfo()
+			info["status_time"] = currentTime.Unix()
+			ch.SetOtherInfo(info)
+			return map[string]any{}, nil
+		})
+		require.NoError(t, err)
+	}
+
+	// After 10 minutes (<20m grace): digest sends nothing.
+	currentTime = currentTime.Add(10 * time.Minute)
+	res, err := RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.PendingGrace)
+	assert.Equal(t, 0, res.Notified)
+	assert.Empty(t, readPayloads())
+
+	// Flapping channel recovers at 15 minutes.
+	currentTime = currentTime.Add(5 * time.Minute)
+	require.True(t, model.UpdateChannelStatus(flapping.Id, "", common.ChannelStatusEnabled, ""))
+
+	// At 25 minutes (>=20m grace): ONE consolidated digest email covers persistentA + persistentB only.
+	currentTime = currentTime.Add(10 * time.Minute)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Notified)
+	notices := readPayloads()
+	require.Len(t, notices, 1)
+	assert.Equal(t, dto.NotifyTypeChannelDigest, notices[0].Type)
+	assert.Contains(t, notices[0].Content, "persist-a")
+	assert.Contains(t, notices[0].Content, "persist-b")
+	assert.NotContains(t, notices[0].Content, "flapping-ch")
+
+	// Simulate container restart (clear in-memory digest map) 1 hour later: DB cooldown still suppresses.
+	clearPayloads()
+	ResetChannelAlertDigestStateForTest()
+	currentTime = currentTime.Add(60 * time.Minute)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Notified)
+	assert.Empty(t, readPayloads())
+
+	// 3 more hours later (total 4h since last digest): reminder digest fires once.
+	currentTime = currentTime.Add(180 * time.Minute)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Notified)
+	require.Len(t, readPayloads(), 1)
+	_ = database
+}
+
+func TestSummarizeChannelErrorAndAdminEmailTemplate(t *testing.T) {
+	jsonErr := `status code: 401, body: {"error":{"message":"Incorrect API key provided: sk-***","type":"invalid_request_error"}}`
+	sum := SummarizeChannelError(jsonErr, true)
+	assert.Contains(t, sum.Category, "鉴权")
+	assert.Contains(t, sum.Category, "401")
+	assert.Equal(t, "Incorrect API key provided: sk-***", sum.ShortCause)
+	assert.NotContains(t, sum.ShortCause, `{"error"`)
+
+	htmlErr := `<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>`
+	sumHTML := SummarizeChannelError(htmlErr, true)
+	assert.Contains(t, sumHTML.Category, "上游服务异常")
+	assert.NotContains(t, sumHTML.ShortCause, "<html")
+	assert.Contains(t, sumHTML.ShortCause, "502 Bad Gateway")
+
+	subject, plain, bodyHTML := RenderChannelAlertDigestEmail("zh-CN", []ChannelAlertDigestItem{
+		{
+			ChannelID:       42,
+			ChannelName:     "西宫-Grok",
+			Groups:          []string{"Grok Ultra"},
+			Reason:          jsonErr,
+			DisabledFor:     35 * time.Minute,
+			UncoveredModels: []string{"Grok Ultra/grok-4.6"},
+		},
+	}, 20, 240, time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC))
+	assert.Contains(t, subject, "1 个渠道持续自动禁用")
+	assert.Contains(t, plain, "西宫-Grok")
+	assert.Contains(t, bodyHTML, "magirouter-logo.png")
+	assert.Contains(t, bodyHTML, "西宫-Grok")
+	assert.Contains(t, bodyHTML, "无备用渠道")
+	assert.NotContains(t, bodyHTML, `{"error"`)
 }

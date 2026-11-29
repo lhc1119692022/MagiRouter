@@ -233,7 +233,11 @@ function getTableSizing<TData>(props: DataTableViewProps<TData>): {
     return { colgroup: props.colgroup }
   }
 
-  if (!props.splitHeader && !props.applyHeaderSize) {
+  if (
+    !props.splitHeader &&
+    !props.applyHeaderSize &&
+    props.table.options.enableColumnResizing !== true
+  ) {
     return {}
   }
 

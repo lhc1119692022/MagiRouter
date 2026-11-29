@@ -70,6 +70,8 @@ function DataTableRowInner<TData>({
     >
       {row.getVisibleCells().map((cell) => {
         const renderedCell = renderCellContent(cell)
+        const isResizableTable =
+          cell.getContext().table.options.enableColumnResizing === true
 
         return (
           <TableCell
@@ -77,7 +79,8 @@ function DataTableRowInner<TData>({
             data-column-id={cell.column.id}
             className={cn(
               'max-w-full min-w-0',
-              renderedCell.isPrimitive && 'overflow-hidden',
+              (renderedCell.isPrimitive || isResizableTable) &&
+                'overflow-hidden',
               getColumnClassName?.(cell.column.id, 'cell')
             )}
           >

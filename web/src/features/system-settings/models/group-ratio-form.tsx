@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Code2, Eye, HelpCircle } from 'lucide-react'
-import { memo, useCallback, useState, type ReactNode } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useWatch, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -59,54 +66,141 @@ import {
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageActionsPortal } from '../components/settings-page-context'
-import type { GroupRenameImpact } from '../types'
+import type { GroupRenameMapping, GroupSettingsSaveImpact } from '../types'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import {
+  DEFAULT_GROUP_NAME,
+  analyzeGroupRows,
+  buildGroupPricingRows,
+  extractGroupNamesFromValues,
+  groupPricingSignature,
+  serializeGroupPricingRows,
+  sourceGroupPricingSignature,
+  type GroupFormFieldValues,
+  type GroupPricingRow,
+} from './group-pricing-rows'
 import {
   GroupRatioVisualEditor,
   type GroupSettingsSection,
 } from './group-ratio-visual-editor'
+import { GroupSaveConfirmDialog } from './group-save-confirm-dialog'
 
-type GroupFormValues = {
-  GroupRatio: string
-  TopupGroupRatio: string
-  UserUsableGroups: string
-  GroupGroupRatio: string
-  AutoGroups: string
-  MaxTokenAutoGroups: number
-  DefaultUseAutoGroup: boolean
-  SmartRoutingConfig?: string
-  GroupSpecialUsableGroup: string
-  UserManagementGroups: string
-}
+type GroupFormValues = GroupFormFieldValues
 
 type GroupRatioFormProps = {
   form: UseFormReturn<GroupFormValues>
-  onSave: (values: GroupFormValues) => Promise<void>
+  onSave: (
+    values: GroupFormValues,
+    renames?: GroupRenameMapping[]
+  ) => Promise<void>
+  onPreviewSave?: (
+    values: GroupFormValues,
+    renames: GroupRenameMapping[]
+  ) => Promise<GroupSettingsSaveImpact>
   isSaving: boolean
   savedGroupNames?: ReadonlySet<string>
-  onPreviewRenameGroup?: (
-    oldName: string,
-    newName: string
-  ) => Promise<GroupRenameImpact>
-  onConfirmRenameGroup?: (
-    oldName: string,
-    newName: string
-  ) => Promise<GroupRenameImpact>
+  saveRevision?: number
 }
 
-export const GroupRatioForm = memo(function GroupRatioForm({
-  form,
-  onSave,
-  isSaving,
-  savedGroupNames,
-  onPreviewRenameGroup,
-  onConfirmRenameGroup,
-}: GroupRatioFormProps) {
+export const GroupRatioForm = memo(function GroupRatioForm(
+  props: GroupRatioFormProps
+) {
+  const form = props.form
+  const onSave = props.onSave
+  const onPreviewSave = props.onPreviewSave
+  const savedGroupNames = props.savedGroupNames
+  const saveRevision = props.saveRevision ?? 0
   const { t } = useTranslation()
   const values = useWatch({ control: form.control })
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const [guideOpen, setGuideOpen] = useState(false)
   const [section, setSection] = useState<GroupSettingsSection>('pricing')
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean
+    mode: 'visual' | 'json'
+    jsonRemovedGroups: string[]
+    jsonAddedGroups: string[]
+  }>({
+    open: false,
+    mode: 'visual',
+    jsonRemovedGroups: [],
+    jsonAddedGroups: [],
+  })
+
+  const [pricingRows, setPricingRows] = useState<GroupPricingRow[]>(() =>
+    buildGroupPricingRows(
+      values.GroupRatio ?? '',
+      values.UserUsableGroups ?? '',
+      values.TopupGroupRatio ?? '',
+      values.UserManagementGroups ?? '',
+      savedGroupNames
+    )
+  )
+
+  const lastSaveRevisionRef = useRef(saveRevision)
+
+  useEffect(() => {
+    const incomingSignature = sourceGroupPricingSignature(
+      values.GroupRatio ?? '',
+      values.UserUsableGroups ?? '',
+      values.TopupGroupRatio ?? '',
+      values.UserManagementGroups ?? ''
+    )
+    setPricingRows((currentRows) => {
+      if (groupPricingSignature(currentRows) === incomingSignature) {
+        return currentRows
+      }
+      return buildGroupPricingRows(
+        values.GroupRatio ?? '',
+        values.UserUsableGroups ?? '',
+        values.TopupGroupRatio ?? '',
+        values.UserManagementGroups ?? '',
+        savedGroupNames
+      )
+    })
+  }, [
+    values.GroupRatio,
+    values.UserUsableGroups,
+    values.TopupGroupRatio,
+    values.UserManagementGroups,
+    savedGroupNames,
+  ])
+
+  useEffect(() => {
+    if (saveRevision === lastSaveRevisionRef.current) return
+    lastSaveRevisionRef.current = saveRevision
+    const incomingSignature = sourceGroupPricingSignature(
+      values.GroupRatio ?? '',
+      values.UserUsableGroups ?? '',
+      values.TopupGroupRatio ?? '',
+      values.UserManagementGroups ?? ''
+    )
+    setPricingRows((currentRows) => {
+      if (groupPricingSignature(currentRows) !== incomingSignature) {
+        return buildGroupPricingRows(
+          values.GroupRatio ?? '',
+          values.UserUsableGroups ?? '',
+          values.TopupGroupRatio ?? '',
+          values.UserManagementGroups ?? '',
+          savedGroupNames
+        )
+      }
+      return currentRows.map((row) => {
+        const trimmed = row.name.trim()
+        return {
+          ...row,
+          originalName: savedGroupNames?.has(trimmed) ? trimmed : undefined,
+        }
+      })
+    })
+  }, [
+    saveRevision,
+    savedGroupNames,
+    values.GroupRatio,
+    values.UserUsableGroups,
+    values.TopupGroupRatio,
+    values.UserManagementGroups,
+  ])
 
   const handleFieldChange = useCallback(
     (field: keyof GroupFormValues, value: string) => {
@@ -118,9 +212,199 @@ export const GroupRatioForm = memo(function GroupRatioForm({
     [form]
   )
 
+  const handlePricingRowsChange = useCallback(
+    (nextRows: GroupPricingRow[]) => {
+      setPricingRows(nextRows)
+      const serialized = serializeGroupPricingRows(nextRows)
+      handleFieldChange('GroupRatio', serialized.GroupRatio)
+      handleFieldChange('UserUsableGroups', serialized.UserUsableGroups)
+      handleFieldChange('TopupGroupRatio', serialized.TopupGroupRatio)
+      handleFieldChange('UserManagementGroups', serialized.UserManagementGroups)
+    },
+    [handleFieldChange]
+  )
+
   const toggleEditMode = useCallback(() => {
     setEditMode((prev) => (prev === 'visual' ? 'json' : 'visual'))
   }, [])
+
+  const buildValuesFromResolvedRows = useCallback(
+    (resolvedRows: GroupPricingRow[] | null): GroupFormValues => {
+      const current = form.getValues()
+      if (!resolvedRows) return current
+      const serialized = serializeGroupPricingRows(resolvedRows)
+      return {
+        ...current,
+        GroupRatio: serialized.GroupRatio,
+        UserUsableGroups: serialized.UserUsableGroups,
+        TopupGroupRatio: serialized.TopupGroupRatio,
+        UserManagementGroups: serialized.UserManagementGroups,
+      }
+    },
+    [form]
+  )
+
+  const handleValidatedSubmit = useCallback(
+    async (submittedValues: GroupFormValues) => {
+      const visualAnalysis = analyzeGroupRows(pricingRows)
+      const incomingSignature = sourceGroupPricingSignature(
+        submittedValues.GroupRatio,
+        submittedValues.UserUsableGroups,
+        submittedValues.TopupGroupRatio,
+        submittedValues.UserManagementGroups
+      )
+      const rowsMatchForm =
+        groupPricingSignature(pricingRows) === incomingSignature
+
+      if (editMode === 'visual') {
+        if (visualAnalysis.needsConfirmation) {
+          setConfirmState({
+            open: true,
+            mode: 'visual',
+            jsonRemovedGroups: [],
+            jsonAddedGroups: [],
+          })
+          return
+        }
+        await onSave(submittedValues)
+        return
+      }
+
+      if (rowsMatchForm && visualAnalysis.needsConfirmation) {
+        setConfirmState({
+          open: true,
+          mode: 'visual',
+          jsonRemovedGroups: [],
+          jsonAddedGroups: [],
+        })
+        return
+      }
+
+      if (savedGroupNames && savedGroupNames.size > 0) {
+        const currentNames = extractGroupNamesFromValues(submittedValues)
+        const removed = [...savedGroupNames].filter(
+          (name) => name !== DEFAULT_GROUP_NAME && !currentNames.has(name)
+        )
+        const added = [...currentNames].filter(
+          (name) => name !== DEFAULT_GROUP_NAME && !savedGroupNames.has(name)
+        )
+        if (removed.length > 0 && added.length > 0) {
+          setConfirmState({
+            open: true,
+            mode: 'json',
+            jsonRemovedGroups: removed,
+            jsonAddedGroups: added,
+          })
+          return
+        }
+      }
+
+      await onSave(submittedValues)
+    },
+    [editMode, onSave, pricingRows, savedGroupNames]
+  )
+
+  const handleInvalidSubmit = useCallback(
+    (errors: Record<string, unknown>) => {
+      if (errors.MaxTokenAutoGroups) {
+        setEditMode('visual')
+        setSection('auto')
+        requestAnimationFrame(() => form.setFocus('MaxTokenAutoGroups'))
+        return
+      }
+      if (editMode === 'visual') {
+        const visualAnalysis = analyzeGroupRows(pricingRows)
+        const hasProtectedDefaultRow = pricingRows.some(
+          (row) => row.isProtectedDefault === true
+        )
+        if (visualAnalysis.hasIssues && hasProtectedDefaultRow) {
+          setConfirmState({
+            open: true,
+            mode: 'visual',
+            jsonRemovedGroups: [],
+            jsonAddedGroups: [],
+          })
+          return
+        }
+        if (errors.GroupRatio || errors.UserManagementGroups) {
+          setSection('pricing')
+        }
+      }
+    },
+    [editMode, form, pricingRows]
+  )
+
+  const handleSaveClick = form.handleSubmit(
+    handleValidatedSubmit,
+    handleInvalidSubmit
+  )
+
+  const handleDialogPreview = useCallback(
+    async (
+      resolvedRows: GroupPricingRow[] | null,
+      renames: GroupRenameMapping[]
+    ): Promise<GroupSettingsSaveImpact> => {
+      if (!onPreviewSave) {
+        return {
+          dry_run: true,
+          renames: [],
+          total_channels: 0,
+          total_users: 0,
+          total_tokens: 0,
+          total_subscriptions: 0,
+          total_model_group_prices: 0,
+          updated_options: [],
+        }
+      }
+      const candidateValues = buildValuesFromResolvedRows(resolvedRows)
+      return onPreviewSave(candidateValues, renames)
+    },
+    [buildValuesFromResolvedRows, onPreviewSave]
+  )
+
+  const handleDialogConfirm = useCallback(
+    async (
+      resolvedRows: GroupPricingRow[] | null,
+      renames: GroupRenameMapping[]
+    ) => {
+      const finalValues = buildValuesFromResolvedRows(resolvedRows)
+      await onSave(finalValues, renames)
+      if (resolvedRows) {
+        setPricingRows(
+          resolvedRows.map((row) => {
+            const trimmed = row.name.trim()
+            return {
+              ...row,
+              name: trimmed,
+              originalName: savedGroupNames
+                ? trimmed || undefined
+                : row.originalName,
+            }
+          })
+        )
+        const currentValues = form.getValues()
+        if (currentValues.GroupRatio !== finalValues.GroupRatio) {
+          form.setValue('GroupRatio', finalValues.GroupRatio)
+        }
+        if (currentValues.UserUsableGroups !== finalValues.UserUsableGroups) {
+          form.setValue('UserUsableGroups', finalValues.UserUsableGroups)
+        }
+        if (currentValues.TopupGroupRatio !== finalValues.TopupGroupRatio) {
+          form.setValue('TopupGroupRatio', finalValues.TopupGroupRatio)
+        }
+        if (
+          currentValues.UserManagementGroups !==
+          finalValues.UserManagementGroups
+        ) {
+          form.setValue(
+            'UserManagementGroups',
+            finalValues.UserManagementGroups
+          )
+        }
+      }
+    },
+    [buildValuesFromResolvedRows, form, onSave, savedGroupNames]
+  )
 
   return (
     <div className='space-y-6'>
@@ -166,21 +450,10 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <Button
             type='button'
             size='sm'
-            onClick={form.handleSubmit(onSave, (errors) => {
-              if (errors.MaxTokenAutoGroups) {
-                setEditMode('visual')
-                setSection('auto')
-                requestAnimationFrame(() => form.setFocus('MaxTokenAutoGroups'))
-              } else if (
-                editMode === 'visual' &&
-                (errors.GroupRatio || errors.UserManagementGroups)
-              ) {
-                setSection('pricing')
-              }
-            })}
-            disabled={isSaving}
+            onClick={handleSaveClick}
+            disabled={props.isSaving}
           >
-            {isSaving ? t('Saving...') : t('Save group settings')}
+            {props.isSaving ? t('Saving...') : t('Save group settings')}
           </Button>
         </SettingsPageActionsPortal>
         {editMode === 'visual' ? (
@@ -196,9 +469,8 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             autoGroups={values.AutoGroups ?? ''}
             smartRoutingConfig={values.SmartRoutingConfig ?? ''}
             savedGroupNames={savedGroupNames}
-            hasUnsavedGroupChanges={form.formState.isDirty}
-            onPreviewRenameGroup={onPreviewRenameGroup}
-            onConfirmRenameGroup={onConfirmRenameGroup}
+            pricingRows={pricingRows}
+            onPricingRowsChange={handlePricingRowsChange}
             maxTokenAutoGroupsField={
               <FormField
                 control={form.control}
@@ -257,7 +529,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             }
           />
         ) : (
-          <SettingsForm onSubmit={form.handleSubmit(onSave)}>
+          <SettingsForm onSubmit={handleSaveClick}>
             <FormField
               control={form.control}
               name='GroupRatio'
@@ -515,6 +787,19 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           </SettingsForm>
         )}
       </Form>
+
+      <GroupSaveConfirmDialog
+        open={confirmState.open}
+        mode={confirmState.mode}
+        initialRows={pricingRows}
+        jsonRemovedGroups={confirmState.jsonRemovedGroups}
+        jsonAddedGroups={confirmState.jsonAddedGroups}
+        onOpenChange={(open) =>
+          setConfirmState((current) => ({ ...current, open }))
+        }
+        onPreview={onPreviewSave ? handleDialogPreview : undefined}
+        onConfirm={handleDialogConfirm}
+      />
     </div>
   )
 })

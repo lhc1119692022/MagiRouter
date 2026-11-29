@@ -3,6 +3,9 @@ export type ImageModelFamily =
   | 'seedream-5.0-pro'
   | 'seedream-5.0-flash'
   | 'seedream-4'
+  | 'nano-banana-pro'
+  | 'nano-banana-2'
+  | 'nano-banana-2.1'
   | 'gpt-image-2.6'
   | 'gpt-image-2.5'
   | 'gpt-image-2'
@@ -11,13 +14,18 @@ export type ImageModelFamily =
   | 'openai-dall-e-3'
   | 'openai'
 
-export type ImageModelProtocol = 'seedream' | 'gpt-image' | 'openai-legacy'
+export type ImageModelProtocol =
+  | 'seedream'
+  | 'gpt-image'
+  | 'gemini-image'
+  | 'openai-legacy'
 export type ImageSizeMode = 'tier' | 'pixels'
 export type ImageSizeStrategy =
   | 'lookup_table'
   | 'computed_formula'
   | 'discrete_presets'
 export type ImageAspectRatio =
+  | 'auto'
   | '1:1'
   | '4:3'
   | '3:4'
@@ -25,12 +33,20 @@ export type ImageAspectRatio =
   | '9:16'
   | '3:2'
   | '2:3'
+  | '4:5'
+  | '5:4'
   | '21:9'
+  | '1:4'
+  | '4:1'
+  | '1:8'
+  | '8:1'
 export type ImageBackgroundMode = 'auto' | 'transparent' | 'opaque'
 export type ImageOutputFormat = 'png' | 'jpeg' | 'webp' | 'gif' | 'svg'
 export type ImageResponseFormat = 'url' | 'b64_json'
 export type ImageOptimizePromptMode = 'standard' | 'fast'
 export type ImageSequentialMode = 'disabled' | 'auto'
+export type GeminiResponseModalitiesMode = 'text-and-image' | 'image-only'
+export type GeminiThinkingLevel = 'minimal' | 'high'
 export type ImageQuality =
   | 'auto'
   | 'low'
@@ -89,6 +105,7 @@ export interface ImageModelProfile {
   protocol: ImageModelProtocol
   isSeedream: boolean
   isGptImage: boolean
+  isGeminiImage: boolean
   maxPromptLength: number
   maxReferences: number
   referenceRoutingMode: 'auto' | 'always-edits'
@@ -131,6 +148,13 @@ export interface ImageModelProfile {
   supportsSvgOutput: boolean
   supportsWatermark: boolean
   supportsSafetyIdentifier: boolean
+  supportsWebSearch: boolean
+  supportsImageSearch: boolean
+  supportsGeminiResponseModalities: boolean
+  defaultGeminiResponseModalities: GeminiResponseModalitiesMode
+  thinkingLevelOptions: readonly GeminiThinkingLevel[]
+  defaultThinkingLevel: GeminiThinkingLevel
+  supportsIncludeThoughts: boolean
 }
 
 export interface ImageStudioParams {
@@ -161,6 +185,11 @@ export interface ImageStudioParams {
   frameDurationMs: number
   watermark: boolean
   safetyIdentifier: string
+  webSearch: boolean
+  imageSearch: boolean
+  geminiResponseModalities: GeminiResponseModalitiesMode
+  thinkingLevel: GeminiThinkingLevel
+  includeThoughts: boolean
 }
 
 export interface ImagePresetSeed {
@@ -211,6 +240,109 @@ const SEEDREAM_5_PIXEL_TABLE: ImagePixelLookupTable = {
     '3:2': '2496x1664',
     '2:3': '1664x2496',
     '21:9': '3136x1344',
+  },
+}
+
+const SEEDREAM_50_PRO_PIXEL_TABLE: ImagePixelLookupTable = {
+  ...SEEDREAM_5_PIXEL_TABLE,
+  '3K': {
+    '1:1': '3072x3072',
+    '4:3': '3456x2592',
+    '3:4': '2592x3456',
+    '16:9': '4096x2304',
+    '9:16': '2304x4096',
+    '3:2': '3648x2432',
+    '2:3': '2432x3648',
+    '21:9': '4704x2016',
+  },
+}
+
+const NANO_BANANA_PRO_ASPECT_RATIOS: readonly ImageAspectRatio[] = [
+  'auto',
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '9:16',
+  '16:9',
+  '21:9',
+]
+
+const NANO_BANANA_2_ASPECT_RATIOS: readonly ImageAspectRatio[] = [
+  ...NANO_BANANA_PRO_ASPECT_RATIOS,
+  '1:4',
+  '4:1',
+  '1:8',
+  '8:1',
+]
+
+const NANO_BANANA_PIXEL_TABLE: ImagePixelLookupTable = {
+  '512px': {
+    '1:1': '512x512',
+    '2:3': '424x632',
+    '3:2': '632x424',
+    '3:4': '448x600',
+    '4:3': '600x448',
+    '4:5': '464x576',
+    '5:4': '576x464',
+    '9:16': '384x688',
+    '16:9': '688x384',
+    '21:9': '768x336',
+    '1:4': '256x1024',
+    '4:1': '1024x256',
+    '1:8': '192x1536',
+    '8:1': '1536x192',
+  },
+  '1K': {
+    '1:1': '1024x1024',
+    '2:3': '848x1264',
+    '3:2': '1264x848',
+    '3:4': '896x1200',
+    '4:3': '1200x896',
+    '4:5': '928x1152',
+    '5:4': '1152x928',
+    '9:16': '768x1376',
+    '16:9': '1376x768',
+    '21:9': '1584x672',
+    '1:4': '512x2048',
+    '4:1': '2048x512',
+    '1:8': '384x3072',
+    '8:1': '3072x384',
+  },
+  '2K': {
+    '1:1': '2048x2048',
+    '2:3': '1696x2528',
+    '3:2': '2528x1696',
+    '3:4': '1792x2400',
+    '4:3': '2400x1792',
+    '4:5': '1856x2304',
+    '5:4': '2304x1856',
+    '9:16': '1536x2752',
+    '16:9': '2752x1536',
+    '21:9': '3168x1344',
+    '1:4': '1024x4096',
+    '4:1': '4096x1024',
+    '1:8': '768x6144',
+    '8:1': '6144x768',
+  },
+  '4K': {
+    '1:1': '4096x4096',
+    '2:3': '3392x5056',
+    '3:2': '5056x3392',
+    '3:4': '3584x4800',
+    '4:3': '4800x3584',
+    '4:5': '3712x4608',
+    '5:4': '4608x3712',
+    '9:16': '3072x5504',
+    '16:9': '5504x3072',
+    '21:9': '6336x2688',
+    '1:4': '2048x8192',
+    '4:1': '8192x2048',
+    '1:8': '1536x12288',
+    '8:1': '12288x1536',
   },
 }
 
@@ -331,6 +463,24 @@ const SEEDREAM_50_PRESETS: readonly ImageSizePreset[] = [
   { value: '2496x1664', ratioLabel: '3:2' },
 ]
 
+const SEEDREAM_50_PRO_PRESETS: readonly ImageSizePreset[] = [
+  { value: '2048x2048', ratioLabel: '1:1' },
+  { value: '2816x1584', ratioLabel: '16:9' },
+  { value: '1584x2816', ratioLabel: '9:16' },
+  { value: '2368x1776', ratioLabel: '4:3' },
+  { value: '3072x3072', ratioLabel: '3K 1:1' },
+  { value: '4096x2304', ratioLabel: '3K 16:9' },
+]
+
+const NANO_BANANA_PRESETS: readonly ImageSizePreset[] = [
+  { value: '1024x1024', ratioLabel: '1:1' },
+  { value: '1376x768', ratioLabel: '16:9' },
+  { value: '768x1376', ratioLabel: '9:16' },
+  { value: '2048x2048', ratioLabel: '2K 1:1' },
+  { value: '2752x1536', ratioLabel: '2K 16:9' },
+  { value: '4096x4096', ratioLabel: '4K 1:1' },
+]
+
 const SEEDREAM_40_PRESETS: readonly ImageSizePreset[] = [
   { value: '2048x2048', ratioLabel: '1:1' },
   { value: '2848x1600', ratioLabel: '16:9' },
@@ -382,6 +532,13 @@ const SEEDREAM_50_PIXEL_RANGE: ImagePixelRange = {
   maxRatio: 16,
 }
 
+const SEEDREAM_50_PRO_PIXEL_RANGE: ImagePixelRange = {
+  minPixels: 1280 * 720,
+  maxPixels: 10404496,
+  minRatio: 1 / 16,
+  maxRatio: 16,
+}
+
 const SEEDREAM_40_PIXEL_RANGE: ImagePixelRange = {
   minPixels: 1280 * 720,
   maxPixels: 4096 * 4096,
@@ -425,6 +582,40 @@ const SEEDREAM_50_SIZE_SPEC: ImageSizeSpec = {
   pixelRange: SEEDREAM_50_PIXEL_RANGE,
   sizePresets: SEEDREAM_50_PRESETS,
   supportsCustomPixels: true,
+}
+
+const SEEDREAM_50_PRO_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'lookup_table',
+  resolutionTiers: ['1K', '1.5K', '2K', '3K'],
+  defaultTier: '2K',
+  aspectRatios: SEEDREAM_ASPECT_RATIOS,
+  defaultAspectRatio: '1:1',
+  pixelTable: SEEDREAM_50_PRO_PIXEL_TABLE,
+  pixelRange: SEEDREAM_50_PRO_PIXEL_RANGE,
+  sizePresets: SEEDREAM_50_PRO_PRESETS,
+  supportsCustomPixels: true,
+}
+
+const NANO_BANANA_PRO_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'lookup_table',
+  resolutionTiers: ['1K', '2K', '4K'],
+  defaultTier: '1K',
+  aspectRatios: NANO_BANANA_PRO_ASPECT_RATIOS,
+  defaultAspectRatio: 'auto',
+  pixelTable: NANO_BANANA_PIXEL_TABLE,
+  sizePresets: NANO_BANANA_PRESETS,
+  supportsCustomPixels: false,
+}
+
+const NANO_BANANA_2_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'lookup_table',
+  resolutionTiers: ['512px', '1K', '2K', '4K'],
+  defaultTier: '1K',
+  aspectRatios: NANO_BANANA_2_ASPECT_RATIOS,
+  defaultAspectRatio: 'auto',
+  pixelTable: NANO_BANANA_PIXEL_TABLE,
+  sizePresets: NANO_BANANA_PRESETS,
+  supportsCustomPixels: false,
 }
 
 const SEEDREAM_40_SIZE_SPEC: ImageSizeSpec = {
@@ -578,7 +769,7 @@ export function resolveSizeFromSpec(
     ? aspectRatio
     : spec.defaultAspectRatio
 
-  if (safeTier === 'auto') {
+  if (safeTier === 'auto' || safeRatio === 'auto') {
     return 'auto'
   }
 
@@ -664,8 +855,20 @@ const GPT_IMAGE_EXTENDED_QUALITIES: readonly ImageQuality[] = [
   'max',
 ]
 
+const DEFAULT_EXTENDED_CAPABILITIES = {
+  isGeminiImage: false,
+  supportsWebSearch: false,
+  supportsImageSearch: false,
+  supportsGeminiResponseModalities: false,
+  defaultGeminiResponseModalities: 'text-and-image' as const,
+  thinkingLevelOptions: [] as readonly GeminiThinkingLevel[],
+  defaultThinkingLevel: 'minimal' as const,
+  supportsIncludeThoughts: false,
+}
+
 const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
   'seedream-5.5': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'seedream-5.5',
     protocol: 'seedream',
     isSeedream: true,
@@ -714,26 +917,27 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'seedream-5.0-pro': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'seedream-5.0-pro',
     protocol: 'seedream',
     isSeedream: true,
     isGptImage: false,
     maxPromptLength: 2000,
-    maxReferences: 10,
+    maxReferences: 14,
     referenceRoutingMode: 'auto',
     supportsLayerDecomposition: true,
     maxLayers: 16,
     supportsLayerDecompositionOptions: false,
-    sizeSpec: SEEDREAM_50_SIZE_SPEC,
-    resolutionTiers: SEEDREAM_50_SIZE_SPEC.resolutionTiers,
+    sizeSpec: SEEDREAM_50_PRO_SIZE_SPEC,
+    resolutionTiers: SEEDREAM_50_PRO_SIZE_SPEC.resolutionTiers,
     layerResolutionTiers: ['auto', '1K', '1.5K', '2K'],
     defaultSizeMode: 'tier',
-    defaultSizeTier: SEEDREAM_50_SIZE_SPEC.defaultTier,
-    defaultAspectRatio: SEEDREAM_50_SIZE_SPEC.defaultAspectRatio,
+    defaultSizeTier: SEEDREAM_50_PRO_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: SEEDREAM_50_PRO_SIZE_SPEC.defaultAspectRatio,
     defaultPixelSize: '2048x2048',
     defaultLayerSizeTier: 'auto',
-    sizePresets: SEEDREAM_50_SIZE_SPEC.sizePresets,
-    pixelRange: SEEDREAM_50_PIXEL_RANGE,
+    sizePresets: SEEDREAM_50_PRO_SIZE_SPEC.sizePresets,
+    pixelRange: SEEDREAM_50_PRO_PIXEL_RANGE,
     qualityOptions: [],
     defaultQuality: 'auto',
     maxImageCount: 1,
@@ -753,15 +957,17 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     defaultStyle: 'vivid',
     optimizePromptModes: ['standard', 'fast'],
     supportsResponseFormat: true,
-    supportsSequentialGeneration: false,
-    supportsStream: false,
+    supportsSequentialGeneration: true,
+    supportsStream: true,
     maxPartialImages: 0,
     supportsGifOptions: false,
     supportsSvgOutput: false,
     supportsWatermark: true,
     supportsSafetyIdentifier: false,
+    supportsWebSearch: true,
   },
   'seedream-5.0-flash': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'seedream-5.0-flash',
     protocol: 'seedream',
     isSeedream: true,
@@ -810,6 +1016,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'seedream-4': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'seedream-4',
     protocol: 'seedream',
     isSeedream: true,
@@ -857,7 +1064,176 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsWatermark: true,
     supportsSafetyIdentifier: false,
   },
+  'nano-banana-pro': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'nano-banana-pro',
+    protocol: 'gemini-image',
+    isSeedream: false,
+    isGptImage: false,
+    isGeminiImage: true,
+    maxPromptLength: 32000,
+    maxReferences: 14,
+    referenceRoutingMode: 'auto',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: NANO_BANANA_PRO_SIZE_SPEC,
+    resolutionTiers: NANO_BANANA_PRO_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: NANO_BANANA_PRO_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: NANO_BANANA_PRO_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '1024x1024',
+    defaultLayerSizeTier: '',
+    sizePresets: NANO_BANANA_PRO_SIZE_SPEC.sizePresets,
+    qualityOptions: [],
+    defaultQuality: 'auto',
+    maxImageCount: 1,
+    imageCountPresets: [],
+    outputFormats: [],
+    defaultOutputFormat: 'png',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: false,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+    supportsWebSearch: true,
+    supportsImageSearch: false,
+    supportsGeminiResponseModalities: true,
+    defaultGeminiResponseModalities: 'text-and-image',
+    thinkingLevelOptions: [],
+    defaultThinkingLevel: 'minimal',
+    supportsIncludeThoughts: true,
+  },
+  'nano-banana-2': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'nano-banana-2',
+    protocol: 'gemini-image',
+    isSeedream: false,
+    isGptImage: false,
+    isGeminiImage: true,
+    maxPromptLength: 32000,
+    maxReferences: 14,
+    referenceRoutingMode: 'auto',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: NANO_BANANA_2_SIZE_SPEC,
+    resolutionTiers: NANO_BANANA_2_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: NANO_BANANA_2_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: NANO_BANANA_2_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '1024x1024',
+    defaultLayerSizeTier: '',
+    sizePresets: NANO_BANANA_2_SIZE_SPEC.sizePresets,
+    qualityOptions: [],
+    defaultQuality: 'auto',
+    maxImageCount: 1,
+    imageCountPresets: [],
+    outputFormats: [],
+    defaultOutputFormat: 'png',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: false,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+    supportsWebSearch: true,
+    supportsImageSearch: true,
+    supportsGeminiResponseModalities: true,
+    defaultGeminiResponseModalities: 'text-and-image',
+    thinkingLevelOptions: ['minimal', 'high'],
+    defaultThinkingLevel: 'minimal',
+    supportsIncludeThoughts: true,
+  },
+  'nano-banana-2.1': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'nano-banana-2.1',
+    protocol: 'gemini-image',
+    isSeedream: false,
+    isGptImage: false,
+    isGeminiImage: true,
+    maxPromptLength: 32000,
+    maxReferences: 14,
+    referenceRoutingMode: 'auto',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: NANO_BANANA_2_SIZE_SPEC,
+    resolutionTiers: NANO_BANANA_2_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: NANO_BANANA_2_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: NANO_BANANA_2_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '1024x1024',
+    defaultLayerSizeTier: '',
+    sizePresets: NANO_BANANA_2_SIZE_SPEC.sizePresets,
+    qualityOptions: [],
+    defaultQuality: 'auto',
+    maxImageCount: 1,
+    imageCountPresets: [],
+    outputFormats: [],
+    defaultOutputFormat: 'png',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: false,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+    supportsWebSearch: true,
+    supportsImageSearch: true,
+    supportsGeminiResponseModalities: true,
+    defaultGeminiResponseModalities: 'text-and-image',
+    thinkingLevelOptions: ['minimal', 'high'],
+    defaultThinkingLevel: 'minimal',
+    supportsIncludeThoughts: true,
+  },
   'gpt-image-2.6': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'gpt-image-2.6',
     protocol: 'gpt-image',
     isSeedream: false,
@@ -906,6 +1282,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'gpt-image-2.5': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'gpt-image-2.5',
     protocol: 'gpt-image',
     isSeedream: false,
@@ -954,6 +1331,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'gpt-image-2': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'gpt-image-2',
     protocol: 'gpt-image',
     isSeedream: false,
@@ -1002,6 +1380,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'gpt-image-1.5': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'gpt-image-1.5',
     protocol: 'gpt-image',
     isSeedream: false,
@@ -1049,6 +1428,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'gpt-image-1-mini': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'gpt-image-1-mini',
     protocol: 'gpt-image',
     isSeedream: false,
@@ -1096,6 +1476,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   'openai-dall-e-3': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'openai-dall-e-3',
     protocol: 'openai-legacy',
     isSeedream: false,
@@ -1143,6 +1524,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
   },
   openai: {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'openai',
     protocol: 'openai-legacy',
     isSeedream: false,
@@ -1207,6 +1589,27 @@ export function resolveImageModelProfile(
   if (/seedream/.test(normalized)) {
     return PROFILES['seedream-4']
   }
+  if (
+    /nano[-_.\s]*banana[-_.\s]*2[._-]1/.test(normalized) ||
+    /gemini[-_.\s]*3[._-]2[-_.\s]*flash[-_.\s]*image/.test(normalized) ||
+    /gemini[-_.\s]*3[._-]1[-_.\s]*flash[-_.\s]*image[-_.\s]*2[._-]1/.test(
+      normalized
+    )
+  ) {
+    return PROFILES['nano-banana-2.1']
+  }
+  if (
+    /nano[-_.\s]*banana[-_.\s]*2(?:$|[-_.\s])/.test(normalized) ||
+    /gemini[-_.\s]*3[._-]1[-_.\s]*flash[-_.\s]*image/.test(normalized)
+  ) {
+    return PROFILES['nano-banana-2']
+  }
+  if (
+    /nano[-_.\s]*banana[-_.\s]*pro/.test(normalized) ||
+    /gemini[-_.\s]*3[-_.\s]*pro[-_.\s]*image/.test(normalized)
+  ) {
+    return PROFILES['nano-banana-pro']
+  }
   if (/gpt[-_.\s]*image[-_.\s]*2[._-][6-9]/.test(normalized)) {
     return PROFILES['gpt-image-2.6']
   }
@@ -1226,6 +1629,28 @@ export function resolveImageModelProfile(
     return PROFILES['openai-dall-e-3']
   }
   return PROFILES.openai
+}
+
+export function usesGeminiNativeImageEndpoint(
+  profile: ImageModelProfile,
+  supportedEndpointTypes?: readonly string[]
+): boolean {
+  if (profile.protocol !== 'gemini-image') return false
+  if (!supportedEndpointTypes || supportedEndpointTypes.length === 0) {
+    return true
+  }
+  const normalized = supportedEndpointTypes.map((item) =>
+    item.trim().toLowerCase()
+  )
+  return normalized.some(
+    (item) =>
+      item === 'gemini' || item === '/v1beta/models/{model}:generatecontent'
+  )
+}
+
+export function getGeminiImageEndpointPath(modelName: string): string {
+  const encoded = encodeURIComponent(modelName.trim())
+  return `/v1beta/models/${encoded}:generateContent`
 }
 
 export function createDefaultImageParams(
@@ -1326,6 +1751,11 @@ export function createDefaultImageParams(
     frameDurationMs: 200,
     watermark: false,
     safetyIdentifier: '',
+    webSearch: false,
+    imageSearch: false,
+    geminiResponseModalities: profile.defaultGeminiResponseModalities,
+    thinkingLevel: profile.defaultThinkingLevel,
+    includeThoughts: false,
   }
 }
 
@@ -1438,15 +1868,139 @@ function formatImageReferenceField(
   return [...references]
 }
 
+function inferMimeTypeFromUrl(url: string): string {
+  const cleanPath = url.split('?')[0]?.split('#')[0]?.toLowerCase() ?? ''
+  if (cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')) {
+    return 'image/jpeg'
+  }
+  if (cleanPath.endsWith('.webp')) {
+    return 'image/webp'
+  }
+  if (cleanPath.endsWith('.gif')) {
+    return 'image/gif'
+  }
+  return 'image/png'
+}
+
+function buildGeminiReferencePart(reference: string): Record<string, unknown> {
+  const dataUrlMatch = /^data:([^;,]+);base64,(.+)$/i.exec(reference.trim())
+  if (dataUrlMatch) {
+    return {
+      inlineData: {
+        mimeType: dataUrlMatch[1],
+        data: dataUrlMatch[2],
+      },
+    }
+  }
+  return {
+    fileData: {
+      mimeType: inferMimeTypeFromUrl(reference),
+      fileUri: reference.trim(),
+    },
+  }
+}
+
 export function buildImageRequestPayload(options: {
   model: string
   prompt: string
   references: readonly string[]
   profile: ImageModelProfile
   params: ImageStudioParams
+  useGeminiNative?: boolean
 }): Record<string, unknown> {
-  const { model, prompt, references, profile, params } = options
+  const { model, prompt, references, profile, params, useGeminiNative } =
+    options
   const trimmedPrompt = prompt.trim()
+
+  if (profile.protocol === 'gemini-image') {
+    const nativeMode = useGeminiNative ?? true
+    if (!nativeMode) {
+      const imageField = formatImageReferenceField(references)
+      const resolvedSize = getActiveImageSize(profile, params)
+      return {
+        model,
+        prompt: trimmedPrompt,
+        size: resolvedSize === 'auto' ? profile.defaultPixelSize : resolvedSize,
+        n: 1,
+        ...(imageField !== undefined ? { image: imageField } : {}),
+      }
+    }
+
+    const parts: Record<string, unknown>[] = []
+    if (trimmedPrompt) {
+      parts.push({ text: trimmedPrompt })
+    }
+    for (const reference of references) {
+      if (reference.trim()) {
+        parts.push(buildGeminiReferencePart(reference))
+      }
+    }
+
+    const safeTier = profile.resolutionTiers.includes(params.sizeTier)
+      ? params.sizeTier
+      : profile.defaultSizeTier
+    const safeRatio = profile.sizeSpec.aspectRatios.includes(params.aspectRatio)
+      ? params.aspectRatio
+      : profile.defaultAspectRatio
+
+    const imageConfig: Record<string, unknown> = {
+      imageSize: safeTier,
+    }
+    if (safeRatio !== 'auto') {
+      imageConfig.aspectRatio = safeRatio
+    }
+
+    const responseModalities =
+      params.geminiResponseModalities === 'image-only'
+        ? ['IMAGE']
+        : ['TEXT', 'IMAGE']
+
+    const generationConfig: Record<string, unknown> = {
+      responseModalities,
+      imageConfig,
+    }
+
+    const thinkingConfig: Record<string, unknown> = {}
+    if (profile.thinkingLevelOptions.length > 0) {
+      thinkingConfig.thinkingLevel = profile.thinkingLevelOptions.includes(
+        params.thinkingLevel
+      )
+        ? params.thinkingLevel
+        : profile.defaultThinkingLevel
+    }
+    if (profile.supportsIncludeThoughts && params.includeThoughts) {
+      thinkingConfig.includeThoughts = true
+    }
+    if (Object.keys(thinkingConfig).length > 0) {
+      generationConfig.thinkingConfig = thinkingConfig
+    }
+
+    const payload: Record<string, unknown> = {
+      contents: [
+        {
+          role: 'user',
+          parts,
+        },
+      ],
+      generationConfig,
+    }
+
+    const webSearchOn = profile.supportsWebSearch && params.webSearch
+    const imageSearchOn = profile.supportsImageSearch && params.imageSearch
+    if (imageSearchOn) {
+      const searchTypes: Record<string, Record<string, never>> = {
+        imageSearch: {},
+      }
+      if (webSearchOn) {
+        searchTypes.webSearch = {}
+      }
+      payload.tools = [{ googleSearch: { searchTypes } }]
+    } else if (webSearchOn) {
+      payload.tools = [{ googleSearch: {} }]
+    }
+
+    return payload
+  }
 
   if (profile.protocol === 'gpt-image') {
     let effectiveFormat: ImageOutputFormat = profile.defaultOutputFormat
@@ -1599,7 +2153,7 @@ export function buildImageRequestPayload(options: {
     payload.background = params.background
   }
 
-  if (profile.optimizePromptModes.length > 1) {
+  if (profile.optimizePromptModes.length > 1 && !layerMode) {
     payload.optimize_prompt_options = {
       mode: params.optimizePromptMode,
     }
@@ -1609,7 +2163,7 @@ export function buildImageRequestPayload(options: {
     payload.response_format = params.responseFormat
   }
 
-  if (profile.supportsSequentialGeneration) {
+  if (profile.supportsSequentialGeneration && !layerMode) {
     payload.sequential_image_generation = params.sequentialGeneration
     if (params.sequentialGeneration === 'auto') {
       const maxAllowed = Math.max(1, 15 - references.length)
@@ -1619,8 +2173,12 @@ export function buildImageRequestPayload(options: {
     }
   }
 
-  if (profile.supportsStream) {
+  if (profile.supportsStream && !layerMode) {
     payload.stream = params.stream
+  }
+
+  if (profile.supportsWebSearch && params.webSearch && !layerMode) {
+    payload.tools = [{ type: 'web_search' }]
   }
 
   if (profile.supportsWatermark) {
@@ -1662,6 +2220,47 @@ export function parseEditedJsonPayload(
 export function extractReferencesFromPayload(
   payload: Record<string, unknown>
 ): string[] | undefined {
+  if (Array.isArray(payload.contents)) {
+    const urls: string[] = []
+    for (const content of payload.contents) {
+      if (!content || typeof content !== 'object' || Array.isArray(content)) {
+        continue
+      }
+      const parts = (content as Record<string, unknown>).parts
+      if (!Array.isArray(parts)) continue
+      for (const part of parts) {
+        if (!part || typeof part !== 'object' || Array.isArray(part)) continue
+        const entry = part as Record<string, unknown>
+        const inlineData = (entry.inlineData ?? entry.inline_data) as
+          | Record<string, unknown>
+          | undefined
+        if (
+          inlineData &&
+          typeof inlineData === 'object' &&
+          typeof inlineData.data === 'string' &&
+          inlineData.data.trim()
+        ) {
+          const mimeType =
+            typeof (inlineData.mimeType ?? inlineData.mime_type) === 'string' &&
+            String(inlineData.mimeType ?? inlineData.mime_type).trim()
+              ? String(inlineData.mimeType ?? inlineData.mime_type).trim()
+              : 'image/png'
+          urls.push(`data:${mimeType};base64,${inlineData.data.trim()}`)
+          continue
+        }
+        const fileData = (entry.fileData ?? entry.file_data) as
+          | Record<string, unknown>
+          | undefined
+        if (fileData && typeof fileData === 'object') {
+          const fileUri = fileData.fileUri ?? fileData.file_uri
+          if (typeof fileUri === 'string' && fileUri.trim()) {
+            urls.push(fileUri.trim())
+          }
+        }
+      }
+    }
+    return urls
+  }
   if ('images' in payload) {
     const imagesField = payload.images
     if (Array.isArray(imagesField)) {
@@ -1695,12 +2294,174 @@ export function extractReferencesFromPayload(
   return []
 }
 
+export function extractPromptFromImagePayload(
+  payload: Record<string, unknown>
+): string | undefined {
+  if (typeof payload.prompt === 'string') {
+    return payload.prompt
+  }
+  if (Array.isArray(payload.contents)) {
+    const texts: string[] = []
+    for (const content of payload.contents) {
+      if (!content || typeof content !== 'object' || Array.isArray(content)) {
+        continue
+      }
+      const parts = (content as Record<string, unknown>).parts
+      if (!Array.isArray(parts)) continue
+      for (const part of parts) {
+        if (!part || typeof part !== 'object' || Array.isArray(part)) continue
+        const text = (part as Record<string, unknown>).text
+        if (typeof text === 'string' && text.trim()) {
+          texts.push(text)
+        }
+      }
+    }
+    return texts.join('\n')
+  }
+  return undefined
+}
+
 export function syncImageParamsFromJson(
   payload: Record<string, unknown>,
   profile: ImageModelProfile,
   current: ImageStudioParams
 ): ImageStudioParams {
   const next: ImageStudioParams = { ...current }
+
+  if (profile.protocol === 'gemini-image') {
+    const rawGenConfig = (payload.generationConfig ??
+      payload.generation_config) as Record<string, unknown> | undefined
+    if (
+      rawGenConfig &&
+      typeof rawGenConfig === 'object' &&
+      !Array.isArray(rawGenConfig)
+    ) {
+      const rawModalities =
+        rawGenConfig.responseModalities ?? rawGenConfig.response_modalities
+      if (Array.isArray(rawModalities)) {
+        const normalized = new Set(
+          rawModalities
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.toUpperCase())
+        )
+        next.geminiResponseModalities =
+          normalized.has('IMAGE') && !normalized.has('TEXT')
+            ? 'image-only'
+            : 'text-and-image'
+      }
+      const rawImageConfig = (rawGenConfig.imageConfig ??
+        rawGenConfig.image_config) as Record<string, unknown> | undefined
+      if (
+        rawImageConfig &&
+        typeof rawImageConfig === 'object' &&
+        !Array.isArray(rawImageConfig)
+      ) {
+        const rawTier = rawImageConfig.imageSize ?? rawImageConfig.image_size
+        if (
+          typeof rawTier === 'string' &&
+          profile.resolutionTiers.includes(rawTier)
+        ) {
+          next.sizeMode = 'tier'
+          next.sizeTier = rawTier
+        }
+        const rawRatio =
+          rawImageConfig.aspectRatio ?? rawImageConfig.aspect_ratio
+        if (
+          typeof rawRatio === 'string' &&
+          profile.sizeSpec.aspectRatios.includes(rawRatio as ImageAspectRatio)
+        ) {
+          next.aspectRatio = rawRatio as ImageAspectRatio
+        } else if (
+          !('aspectRatio' in rawImageConfig) &&
+          !('aspect_ratio' in rawImageConfig)
+        ) {
+          next.aspectRatio = 'auto'
+        }
+      }
+      const rawThinking = (rawGenConfig.thinkingConfig ??
+        rawGenConfig.thinking_config) as Record<string, unknown> | undefined
+      if (
+        rawThinking &&
+        typeof rawThinking === 'object' &&
+        !Array.isArray(rawThinking)
+      ) {
+        const rawLevel = rawThinking.thinkingLevel ?? rawThinking.thinking_level
+        if (
+          typeof rawLevel === 'string' &&
+          profile.thinkingLevelOptions.includes(
+            rawLevel.toLowerCase() as GeminiThinkingLevel
+          )
+        ) {
+          next.thinkingLevel = rawLevel.toLowerCase() as GeminiThinkingLevel
+        }
+        const rawInclude =
+          rawThinking.includeThoughts ?? rawThinking.include_thoughts
+        if (typeof rawInclude === 'boolean') {
+          next.includeThoughts = rawInclude
+        }
+      }
+    }
+    if (Array.isArray(payload.tools)) {
+      let hasWebSearch = false
+      let hasImageSearch = false
+      for (const tool of payload.tools) {
+        if (!tool || typeof tool !== 'object' || Array.isArray(tool)) continue
+        const entry = tool as Record<string, unknown>
+        const googleSearch = entry.googleSearch ?? entry.google_search
+        if (googleSearch !== undefined) {
+          if (
+            googleSearch &&
+            typeof googleSearch === 'object' &&
+            !Array.isArray(googleSearch)
+          ) {
+            const searchTypes = ((googleSearch as Record<string, unknown>)
+              .searchTypes ??
+              (googleSearch as Record<string, unknown>).search_types) as
+              | Record<string, unknown>
+              | undefined
+            if (
+              searchTypes &&
+              typeof searchTypes === 'object' &&
+              !Array.isArray(searchTypes)
+            ) {
+              if ('webSearch' in searchTypes || 'web_search' in searchTypes) {
+                hasWebSearch = true
+              }
+              if (
+                'imageSearch' in searchTypes ||
+                'image_search' in searchTypes
+              ) {
+                hasImageSearch = true
+              }
+            } else {
+              hasWebSearch = true
+            }
+          } else {
+            hasWebSearch = true
+          }
+        }
+      }
+      next.webSearch = profile.supportsWebSearch && hasWebSearch
+      next.imageSearch = profile.supportsImageSearch && hasImageSearch
+    } else if ('tools' in payload || 'generationConfig' in payload) {
+      next.webSearch = false
+      next.imageSearch = false
+    }
+  }
+
+  if (profile.protocol === 'seedream' && profile.supportsWebSearch) {
+    if (Array.isArray(payload.tools)) {
+      next.webSearch = payload.tools.some(
+        (tool) =>
+          tool &&
+          typeof tool === 'object' &&
+          !Array.isArray(tool) &&
+          (tool as Record<string, unknown>).type === 'web_search'
+      )
+    } else {
+      next.webSearch = false
+    }
+  }
 
   if (
     profile.supportsLayerDecomposition &&

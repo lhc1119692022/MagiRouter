@@ -27,6 +27,17 @@ func NotifyChannelWatchers(notifyType string, render func(lang string) (subject 
 	}, render)
 }
 
+// NotifyChannelWatchersRich sends a channel notice with both plain text (for
+// webhooks/push channels) and structured HTML (for email) to subscribed admins.
+func NotifyChannelWatchersRich(notifyType string, render func(lang string) (subject string, plainText string, htmlContent string)) int {
+	return notifyAdminsRich(notifyType, func(role int, setting dto.UserSetting) bool {
+		if setting.ChannelNotifyEnabled != nil {
+			return *setting.ChannelNotifyEnabled
+		}
+		return role == common.RoleRootUser
+	}, render)
+}
+
 // NotifyUpstreamModelUpdateWatchers sends the upstream model update notice to
 // every administrator who enabled it. render builds the subject and content in
 // the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
@@ -37,9 +48,23 @@ func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string,
 	common.SysLog(common.LogText("upstream model update notifications sent: %d", sentCount))
 }
 
+func NotifyUpstreamModelUpdateWatchersRich(render func(lang string) (subject string, plainText string, htmlContent string)) {
+	sentCount := notifyAdminsRich(dto.NotifyTypeChannelUpdate, func(_ int, setting dto.UserSetting) bool {
+		return setting.UpstreamModelUpdateNotifyEnabled
+	}, render)
+	common.SysLog(common.LogText("upstream model update notifications sent: %d", sentCount))
+}
+
 // notifyAdmins sends a notice to each enabled administrator for whom receives
 // returns true, and returns how many notices it sent.
 func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string)) int {
+	return notifyAdminsRich(notifyType, receives, func(lang string) (string, string, string) {
+		subject, content := render(lang)
+		return subject, content, ""
+	})
+}
+
+func notifyAdminsRich(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, plainText string, htmlContent string)) int {
 	var users []model.User
 	if err := model.DB.
 		Select("id", "email", "role", "status", "setting").
@@ -55,8 +80,10 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 		if !receives(user.Role, userSetting) {
 			continue
 		}
-		subject, content := render(userSetting.Language)
-		if err := NotifyUser(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil)); err != nil {
+		subject, content, htmlContent := render(userSetting.Language)
+		payload := dto.NewNotify(notifyType, subject, content, nil)
+		payload.HTMLContent = htmlContent
+		if err := NotifyUser(user.Id, user.Email, userSetting, payload); err != nil {
 			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notifyType, user.Id, err.Error()))
 			continue
 		}
@@ -123,9 +150,10 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 }
 
 func sendEmailNotify(userEmail string, data dto.Notify) error {
-	// make email content
 	content := data.Content
-	// 处理占位符
+	if data.HTMLContent != "" {
+		content = data.HTMLContent
+	}
 	for _, value := range data.Values {
 		content = strings.Replace(content, dto.ContentValueParam, fmt.Sprintf("%v", value), 1)
 	}

@@ -86,7 +86,12 @@ describe('channel health layout', () => {
       screen.getByRole('spinbutton', {
         name: 'Channel notification cooldown (minutes)',
       })
-    ).toHaveValue(60)
+    ).toHaveValue(240)
+    expect(
+      screen.getByRole('spinbutton', {
+        name: 'Transient outage grace window (minutes)',
+      })
+    ).toHaveValue(20)
   })
 
   it('lays out the auto-disable switch, inputs and keyword list in one shared grid', () => {

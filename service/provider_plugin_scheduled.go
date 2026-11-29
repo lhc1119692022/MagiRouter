@@ -388,6 +388,9 @@ func runScheduledPlugin(ctx context.Context, channel *model.Channel, plugin *jsp
 			} else if !shouldNotifyChannelDisabled(stored, statusReason) {
 				common.SysLog(common.LogText("scheduled plugin disabled channel %q (#%d) transiently with active backup channels, skipping disabled notification", stored.Name, stored.Id))
 				shouldNotify = false
+			} else if monitorSetting.ChannelNotifyGraceMinutes > 0 {
+				common.SysLog(common.LogText("scheduled plugin disabled notification for channel %q (#%d) deferred to digest (%d min grace)", stored.Name, stored.Id, monitorSetting.ChannelNotifyGraceMinutes))
+				shouldNotify = false
 			}
 		}
 		if shouldNotify && !consumeChannelNotifyCooldown(stored.Id, monitorSetting.ChannelNotifyCooldownMinutes) {
@@ -395,14 +398,23 @@ func runScheduledPlugin(ctx context.Context, channel *model.Channel, plugin *jsp
 			shouldNotify = false
 		}
 		if shouldNotify {
-			params := map[string]any{"Name": stored.Name, "Id": stored.Id, "Reason": statusReason}
-			subject, content := i18n.MsgChannelNotifyEnabledSubject, i18n.MsgChannelNotifyEnabledContent
 			if status == common.ChannelStatusAutoDisabled {
-				subject, content = i18n.MsgChannelNotifyDisabledSubject, i18n.MsgChannelNotifyDisabledContent
+				item := ChannelAlertDigestItem{
+					ChannelID:       stored.Id,
+					ChannelName:     stored.Name,
+					Groups:          stored.GetGroups(),
+					Reason:          statusReason,
+					DisabledAt:      channelNotifyNow().Unix(),
+					UncoveredModels: model.FindGroupModelsWithoutEnabledChannel(stored.GetGroups(), stored.GetModels(), stored.Id, 4),
+				}
+				NotifyChannelWatchersRich(formatNotifyType(stored.Id, status), func(lang string) (string, string, string) {
+					return RenderChannelDisabledEmail(lang, item, channelNotifyNow())
+				})
+			} else {
+				NotifyChannelWatchersRich(formatNotifyType(stored.Id, status), func(lang string) (string, string, string) {
+					return RenderChannelEnabledEmail(lang, stored.Name, stored.Id, channelNotifyNow())
+				})
 			}
-			NotifyChannelWatchers(formatNotifyType(stored.Id, status), func(lang string) (string, string) {
-				return i18n.Translate(lang, subject, params), i18n.Translate(lang, content, params)
-			})
 		}
 	}
 	if len(result.Notify) > 0 {

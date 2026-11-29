@@ -25,10 +25,11 @@ import (
 )
 
 const (
-	upstreamBalanceRequestTimeout = 20 * time.Second
-	upstreamBalanceMaxResponse    = 512 << 10
-	upstreamBalanceConcurrency    = 4
-	upstreamBalanceMaxErrorRunes  = 320
+	upstreamBalanceRequestTimeout   = 20 * time.Second
+	upstreamBalanceMaxResponse      = 512 << 10
+	upstreamBalanceConcurrency      = 4
+	upstreamBalanceMaxErrorRunes    = 320
+	upstreamBalanceDefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 	UpstreamBalanceStatusOK           = "ok"
 	UpstreamBalanceStatusLow          = "low"
@@ -498,6 +499,12 @@ func doUpstreamBalanceGET(ctx context.Context, targetURL string, channel *model.
 		for _, value := range values {
 			req.Header.Add(name, value)
 		}
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", upstreamBalanceDefaultUserAgent)
+	}
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
 	}
 
 	var client *http.Client
@@ -2009,37 +2016,12 @@ func renderUpstreamAlertEmail(lang string, items []upstreamAlertItem, checkedAt 
 	}
 
 	var b strings.Builder
-	b.WriteString(`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:680px;margin:0 auto;color:#111827;line-height:1.6;">`)
-	if zh {
-		title := "上游余额低额预警"
-		if isTest {
-			title = "上游余额预警测试邮件"
-		}
-		b.WriteString(fmt.Sprintf(`<h2 style="margin:0 0 8px;">%s</h2>`, html.EscapeString(title)))
-		if isTest {
-			b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">这是一封测试邮件，说明您的邮件发送配置和接收地址均可正常工作。</p>`)
-		} else {
-			b.WriteString(fmt.Sprintf(`<p style="margin:0 0 16px;color:#4b5563;">系统在 <strong>%s</strong> 检查上游余额时，发现以下站点或渠道已低于您设置的预警阈值：</p>`, html.EscapeString(timeText)))
-		}
-	} else {
-		title := "Upstream Low Balance Alert"
-		if isTest {
-			title = "Upstream Balance Alert Test Email"
-		}
-		b.WriteString(fmt.Sprintf(`<h2 style="margin:0 0 8px;">%s</h2>`, html.EscapeString(title)))
-		if isTest {
-			b.WriteString(`<p style="margin:0 0 16px;color:#4b5563;">This is a test email confirming your email delivery configuration works properly.</p>`)
-		} else {
-			b.WriteString(fmt.Sprintf(`<p style="margin:0 0 16px;color:#4b5563;">Checked at <strong>%s</strong>. The following upstream sites or channels are below your configured thresholds:</p>`, html.EscapeString(timeText)))
-		}
-	}
-
 	if len(items) > 0 {
-		b.WriteString(`<table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;">`)
+		b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;border:1px solid #E5E7EB;font-size:13px;">`)
 		if zh {
-			b.WriteString(`<thead><tr style="background:#f3f4f6;text-align:left;"><th style="padding:8px 10px;border:1px solid #e5e7eb;">对象</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">类型</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">当前余额</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">剩余比例</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">触发条件</th></tr></thead>`)
+			b.WriteString(`<thead><tr style="background:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">对象</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">类型</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">当前余额</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">剩余比例</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">触发条件</th></tr></thead>`)
 		} else {
-			b.WriteString(`<thead><tr style="background:#f3f4f6;text-align:left;"><th style="padding:8px 10px;border:1px solid #e5e7eb;">Target</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">Type</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">Balance</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">Remaining</th><th style="padding:8px 10px;border:1px solid #e5e7eb;">Rule</th></tr></thead>`)
+			b.WriteString(`<thead><tr style="background:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Target</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Type</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Balance</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Remaining</th><th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Rule</th></tr></thead>`)
 		}
 		b.WriteString(`<tbody>`)
 		for _, item := range items {
@@ -2068,7 +2050,7 @@ func renderUpstreamAlertEmail(lang string, items []upstreamAlertItem, checkedAt 
 			}
 			reasonText := formatAlertReasonsText(item, zh)
 			b.WriteString(fmt.Sprintf(
-				`<tr><td style="padding:8px 10px;border:1px solid #e5e7eb;">%s</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">%s</td><td style="padding:8px 10px;border:1px solid #e5e7eb;color:#dc2626;font-weight:600;">%s</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">%s</td><td style="padding:8px 10px;border:1px solid #e5e7eb;">%s</td></tr>`,
+				`<tr><td style="padding:9px 10px;border-bottom:1px solid #F3F4F6;font-weight:600;color:#111827;">%s</td><td style="padding:9px 10px;border-bottom:1px solid #F3F4F6;color:#6B7280;">%s</td><td style="padding:9px 10px;border-bottom:1px solid #F3F4F6;color:#DC2626;font-weight:700;">%s</td><td style="padding:9px 10px;border-bottom:1px solid #F3F4F6;">%s</td><td style="padding:9px 10px;border-bottom:1px solid #F3F4F6;color:#4B5563;">%s</td></tr>`,
 				html.EscapeString(targetLabel),
 				html.EscapeString(kindLabel),
 				html.EscapeString(balText),
@@ -2078,17 +2060,60 @@ func renderUpstreamAlertEmail(lang string, items []upstreamAlertItem, checkedAt 
 		}
 		b.WriteString(`</tbody></table>`)
 	}
+	_ = serverAddress
+	_ = timeText
 
-	if serverAddress != "" {
-		link := serverAddress + "/upstream-balance"
-		if zh {
-			b.WriteString(fmt.Sprintf(`<p style="margin:0;color:#4b5563;">查看详情：<a href="%s">%s</a></p>`, html.EscapeString(link), html.EscapeString(link)))
-		} else {
-			b.WriteString(fmt.Sprintf(`<p style="margin:0;color:#4b5563;">View details: <a href="%s">%s</a></p>`, html.EscapeString(link), html.EscapeString(link)))
+	tone := AdminEmailToneWarning
+	if !isTest && len(items) > 0 {
+		tone = AdminEmailToneCritical
+	}
+	var spec AdminMonitorEmailSpec
+	if zh {
+		title := "上游余额低额预警"
+		badge := "余额预警"
+		lead := fmt.Sprintf("检测到 %d 个上游站点或渠道余额低于预警阈值，请及时核查续费。", len(items))
+		if isTest {
+			title = "上游余额预警测试邮件"
+			badge = "测试邮件"
+			lead = "这是一封测试邮件，说明您的邮件发送配置和接收地址均可正常工作。"
+			tone = AdminEmailToneInfo
+		}
+		spec = AdminMonitorEmailSpec{
+			Lang:       lang,
+			Tone:       tone,
+			Badge:      badge,
+			Title:      title,
+			Lead:       lead,
+			CheckedAt:  time.Unix(checkedAt, 0),
+			KPIs:       []AdminEmailKPI{{Label: "预警对象", Value: fmt.Sprintf("%d", len(items)), Tone: tone}},
+			BodyHTML:   b.String(),
+			ActionText: "查看上游余额",
+			ActionPath: "/upstream-balance",
+		}
+	} else {
+		title := "Upstream Low Balance Alert"
+		badge := "Balance Alert"
+		lead := fmt.Sprintf("%d upstream site(s) or channel(s) dropped below configured thresholds.", len(items))
+		if isTest {
+			title = "Upstream Balance Alert Test Email"
+			badge = "Test Email"
+			lead = "This is a test email confirming your email delivery configuration works properly."
+			tone = AdminEmailToneInfo
+		}
+		spec = AdminMonitorEmailSpec{
+			Lang:       lang,
+			Tone:       tone,
+			Badge:      badge,
+			Title:      title,
+			Lead:       lead,
+			CheckedAt:  time.Unix(checkedAt, 0),
+			KPIs:       []AdminEmailKPI{{Label: "Alert Items", Value: fmt.Sprintf("%d", len(items)), Tone: tone}},
+			BodyHTML:   b.String(),
+			ActionText: "View Upstream Balance",
+			ActionPath: "/upstream-balance",
 		}
 	}
-	b.WriteString(`</div>`)
-	return subject, b.String()
+	return subject, RenderAdminMonitorEmail(spec)
 }
 
 func sendUpstreamBalanceAlertEmail(cfg operation_setting.UpstreamBalanceSetting, items []upstreamAlertItem, now int64) error {

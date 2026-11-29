@@ -25,7 +25,11 @@ const clients: QueryClient[] = []
 
 async function renderImagePlayground(
   modelName: string,
-  options?: { role?: number; autoSelectKey?: boolean }
+  options?: {
+    role?: number
+    autoSelectKey?: boolean
+    supportedEndpointTypes?: string[]
+  }
 ) {
   useAuthStore.getState().auth.setUser({
     id: 37,
@@ -74,7 +78,10 @@ async function renderImagePlayground(
               model_price: 0.01,
               input_modalities: ['text', 'image'],
               output_modalities: ['image'],
-              supported_endpoint_types: ['image-generation', 'image-edits'],
+              supported_endpoint_types: options?.supportedEndpointTypes ?? [
+                'image-generation',
+                'image-edits',
+              ],
               enable_groups: ['default'],
             },
           ],
@@ -670,5 +677,309 @@ describe('Image Playground Studio', () => {
     expect(
       within(formatGroup).getByRole('button', { name: 'SVG' })
     ).toBeDisabled()
+  })
+
+  it('exposes 3K tier, 14 references, web search, sequential group, and stream output for seedream-5.0-pro', async () => {
+    const user = await renderImagePlayground('seedream-5.0-pro')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'ark-50-pro-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [{ url: 'https://cdn.example.test/seedream-50-pro.png' }],
+        })
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    expect(screen.getByText('0 / 14')).toBeVisible()
+    const tierGroup = screen.getByRole('group', { name: 'Resolution tier' })
+    await user.click(within(tierGroup).getByRole('button', { name: '3K' }))
+    await user.click(screen.getByRole('combobox', { name: 'Aspect ratio' }))
+    await user.click(await screen.findByRole('option', { name: '16:9' }))
+    expect(screen.getByTestId('pg-resolved-pixel-size')).toHaveTextContent(
+      '4096 × 2304 px'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Auto group' }))
+    await user.click(screen.getByRole('switch', { name: 'Web search' }))
+    await user.click(screen.getByRole('switch', { name: 'Stream output' }))
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Shanghai skyline live weather graphic'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        '/v1/images/generations',
+        expect.objectContaining({ method: 'POST' })
+      )
+    )
+    const sentPayload = JSON.parse(
+      String(gateway.mock.calls[0]?.[1]?.body ?? '{}')
+    ) as Record<string, unknown>
+    expect(sentPayload.size).toBe('4096x2304')
+    expect(sentPayload.tools).toEqual([{ type: 'web_search' }])
+    expect(sentPayload.sequential_image_generation).toBe('auto')
+    expect(sentPayload.stream).toBe(true)
+  })
+
+  it('supports Nano Banana Pro with Gemini native endpoint, 1K/2K/4K tiers, thoughts, web search, and Gemini candidate image decoding', async () => {
+    const user = await renderImagePlayground('nano-banana-pro', {
+      supportedEndpointTypes: ['gemini'],
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'gemini-nb-pro-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  { text: 'Generated studio render.' },
+                  {
+                    inlineData: {
+                      mimeType: 'image/png',
+                      data: 'iVBORw0KGgo=',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    expect(
+      screen.getByText('POST /v1beta/models/nano-banana-pro:generateContent')
+    ).toBeVisible()
+    expect(screen.getByText('0 / 14')).toBeVisible()
+
+    const tierGroup = screen.getByRole('group', { name: 'Resolution tier' })
+    expect(
+      within(tierGroup).queryByRole('button', { name: '512px' })
+    ).toBeNull()
+    await user.click(within(tierGroup).getByRole('button', { name: '2K' }))
+    expect(screen.getByTestId('pg-resolved-pixel-size')).toHaveTextContent(
+      '2K · Auto'
+    )
+
+    expect(screen.queryByRole('group', { name: 'Thinking level' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Image search' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Image only' }))
+    await user.click(screen.getByRole('switch', { name: 'Include thoughts' }))
+    await user.click(screen.getByRole('switch', { name: 'Web search' }))
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Ceramic teapot under morning sunlight'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        '/v1beta/models/nano-banana-pro:generateContent',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'x-goog-api-key': 'sk-gemini-nb-pro-key',
+          }),
+        })
+      )
+    )
+    const sentPayload = JSON.parse(
+      String(gateway.mock.calls[0]?.[1]?.body ?? '{}')
+    ) as Record<string, unknown>
+    expect(sentPayload).toEqual({
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: 'Ceramic teapot under morning sunlight' }],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        imageConfig: {
+          imageSize: '2K',
+        },
+        thinkingConfig: {
+          includeThoughts: true,
+        },
+      },
+      tools: [{ googleSearch: {} }],
+    })
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('img', {
+          name: 'Ceramic teapot under morning sunlight',
+        })
+      ).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=')
+    )
+  })
+
+  it('supports Nano Banana 2.1 with 512px tier, panoramic aspect ratios, thinking level, and web+image search grounding', async () => {
+    const user = await renderImagePlayground('nano-banana-2.1', {
+      supportedEndpointTypes: ['gemini'],
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'gemini-nb21-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'image/png',
+                      data: 'iVBORw0KGgo=',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    expect(
+      screen.getByText('POST /v1beta/models/nano-banana-2.1:generateContent')
+    ).toBeVisible()
+    const tierGroup = screen.getByRole('group', { name: 'Resolution tier' })
+    await user.click(within(tierGroup).getByRole('button', { name: '512px' }))
+    await user.click(screen.getByRole('combobox', { name: 'Aspect ratio' }))
+    await user.click(await screen.findByRole('option', { name: '8:1' }))
+    expect(screen.getByTestId('pg-resolved-pixel-size')).toHaveTextContent(
+      '1536 × 192 px'
+    )
+
+    const thinkingGroup = screen.getByRole('group', { name: 'Thinking level' })
+    expect(
+      within(thinkingGroup).getByRole('button', { name: 'minimal' })
+    ).toHaveClass('is-active')
+    await user.click(
+      within(thinkingGroup).getByRole('button', { name: 'high' })
+    )
+    await user.click(screen.getByRole('switch', { name: 'Web search' }))
+    await user.click(screen.getByRole('switch', { name: 'Image search' }))
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Panoramic banner of Kyoto autumn street'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        '/v1beta/models/nano-banana-2.1:generateContent',
+        expect.objectContaining({ method: 'POST' })
+      )
+    )
+    const sentPayload = JSON.parse(
+      String(gateway.mock.calls[0]?.[1]?.body ?? '{}')
+    ) as Record<string, unknown>
+    expect(sentPayload).toEqual({
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: 'Panoramic banner of Kyoto autumn street' }],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: {
+          imageSize: '512px',
+          aspectRatio: '8:1',
+        },
+        thinkingConfig: {
+          thinkingLevel: 'high',
+        },
+      },
+      tools: [
+        {
+          googleSearch: {
+            searchTypes: {
+              webSearch: {},
+              imageSearch: {},
+            },
+          },
+        },
+      ],
+    })
+  })
+
+  it('animates the preview stage with live elapsed wait timer, task progress bar, and cancel action while running', async () => {
+    const user = await renderImagePlayground('gpt-image-2.5-flare')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'live-stage-key' } },
+    })
+    let resolveFetch: ((response: Response) => void) | null = null
+    const gateway = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Warm sunset lighthouse illustration'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    const runningOverlay = await screen.findByTestId('pg-stage-running-overlay')
+    expect(runningOverlay).toBeVisible()
+    expect(runningOverlay.closest('#create-stage-box')).toHaveClass(
+      'is-running'
+    )
+    expect(
+      within(runningOverlay).getByRole('progressbar', { name: 'Task progress' })
+    ).toBeVisible()
+    expect(screen.getByTestId('pg-stage-elapsed-pill')).toHaveTextContent(
+      /Elapsed \d+\.\ds/
+    )
+    const clockEl = screen.getByTestId('pg-stage-elapsed-clock')
+    expect(clockEl).toHaveTextContent(/^\d+\.\ds$/)
+
+    await waitFor(
+      () => {
+        expect(Number.parseFloat(clockEl.textContent ?? '0')).toBeGreaterThan(0)
+      },
+      { timeout: 1500 }
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('pg-stage-running-overlay')).toBeNull()
+    )
+
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+    await screen.findByTestId('pg-stage-running-overlay')
+    resolveFetch?.(
+      new Response(
+        JSON.stringify({
+          data: [{ url: 'https://cdn.example.test/lighthouse.png' }],
+        })
+      )
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('pg-stage-running-overlay')).toBeNull()
+    )
+    expect(
+      screen.getByRole('img', { name: 'Warm sunset lighthouse illustration' })
+    ).toHaveAttribute('src', 'https://cdn.example.test/lighthouse.png')
   })
 })

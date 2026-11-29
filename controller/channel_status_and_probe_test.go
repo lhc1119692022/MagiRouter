@@ -93,6 +93,47 @@ func TestSelectAutomaticChannelTestModelSkipsNonTextModelsAndChannels(t *testing
 	assert.Equal(t, 65, filtered[0].Id)
 }
 
+func TestNormalizeChannelTestEndpointPrefersNativeProtocols(t *testing.T) {
+	tests := []struct {
+		name        string
+		channelType int
+		modelName   string
+		explicit    string
+		want        string
+		wantStream  bool
+	}{
+		{name: "anthropic prefers messages", channelType: constant.ChannelTypeAnthropic, modelName: "claude-sonnet-5-5", want: string(constant.EndpointTypeAnthropic), wantStream: false},
+		{name: "aws prefers messages", channelType: constant.ChannelTypeAws, modelName: "claude-opus-5-5", want: string(constant.EndpointTypeAnthropic), wantStream: false},
+		{name: "gemini channel prefers native gemini", channelType: constant.ChannelTypeGemini, modelName: "gemini-3.8-flash", want: string(constant.EndpointTypeGemini), wantStream: false},
+		{name: "vertex channel prefers native gemini", channelType: constant.ChannelTypeVertexAi, modelName: "gemini-4-neon", want: string(constant.EndpointTypeGemini), wantStream: false},
+		{name: "newapi gemini prefers native gemini", channelType: constant.ChannelTypeNewAPI, modelName: "gemini-3.8-flash", want: string(constant.EndpointTypeGemini), wantStream: false},
+		{name: "sub2api gemini prefers native gemini", channelType: constant.ChannelTypeSub2API, modelName: "gemini-4-hydrogen", want: string(constant.EndpointTypeGemini), wantStream: false},
+		{name: "newapi claude prefers messages", channelType: constant.ChannelTypeNewAPI, modelName: "claude-sonnet-5-5", want: string(constant.EndpointTypeAnthropic), wantStream: false},
+		{name: "sub2api gpt6 prefers responses", channelType: constant.ChannelTypeSub2API, modelName: "gpt-6-astra", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "sub2api glm stays chat", channelType: constant.ChannelTypeSub2API, modelName: "glm-5.3", want: "", wantStream: false},
+		{name: "openai gpt6 prefers responses", channelType: constant.ChannelTypeOpenAI, modelName: "gpt-6.1-terra", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "openai gpt5 prefers responses", channelType: constant.ChannelTypeOpenAI, modelName: "gpt-5.6-sol", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "openai o3 prefers responses", channelType: constant.ChannelTypeOpenAI, modelName: "o3-mini", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "openai grok4 prefers responses", channelType: constant.ChannelTypeOpenAI, modelName: "grok-4.7", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "openai gpt4 stays chat", channelType: constant.ChannelTypeOpenAI, modelName: "gpt-4o-mini", want: "", wantStream: false},
+		{name: "openai gemini proxy stays chat", channelType: constant.ChannelTypeOpenAI, modelName: "gemini-3.8-flash", want: "", wantStream: false},
+		{name: "openai embedding keeps auto detect", channelType: constant.ChannelTypeOpenAI, modelName: "text-embedding-3-large", want: "", wantStream: false},
+		{name: "deepseek official stays chat", channelType: constant.ChannelTypeDeepSeek, modelName: "deepseek-v4.1-flash", want: "", wantStream: false},
+		{name: "codex prefers responses", channelType: constant.ChannelTypeCodex, modelName: "gpt-5.1-codex", want: string(constant.EndpointTypeOpenAIResponse), wantStream: true},
+		{name: "explicit endpoint overrides preference", channelType: constant.ChannelTypeAnthropic, modelName: "claude-sonnet-5-5", explicit: string(constant.EndpointTypeOpenAI), want: string(constant.EndpointTypeOpenAI), wantStream: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			channel := &model.Channel{Type: tt.channelType}
+			assert.Equal(t, tt.want, normalizeChannelTestEndpoint(channel, tt.modelName, tt.explicit))
+			if tt.explicit == "" {
+				assert.Equal(t, tt.wantStream, shouldUseStreamForAutomaticChannelTest(channel, tt.modelName))
+			}
+		})
+	}
+}
+
 func TestSampleChannelsForScheduledTest(t *testing.T) {
 	channels := make([]*model.Channel, 10)
 	for i := range 10 {

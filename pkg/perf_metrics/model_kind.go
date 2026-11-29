@@ -224,11 +224,11 @@ func ClassifyModelCapabilities(modelName string, tags string, endpoints []string
 		switch strings.ToLower(strings.TrimSpace(ep)) {
 		case "image-generation", "image-edit", "image-edits", "/v1/images/generations", "/v1/images/edits":
 			seen[ModelKindImage] = true
-		case "openai-video", "video-generation", "/v1/videos":
+		case "openai-video", "video-generation", "text-to-video", "image-to-video", "/v1/videos", "/v1/video/generations":
 			seen[ModelKindVideo] = true
 		case "audio-transcription", "audio-transcriptions", "/v1/audio/transcriptions":
 			seen[ModelKindTranscription] = true
-		case "audio-speech", "text-to-speech", "/v1/audio/speech":
+		case "audio-speech", "text-to-speech", "tts", "speech", "audio-generation", "music-generation", "/v1/audio/speech":
 			seen[ModelKindAudio] = true
 		case "embeddings", "jina-rerank", "/v1/embeddings", "/v1/rerank":
 			seen[ModelKindOther] = true

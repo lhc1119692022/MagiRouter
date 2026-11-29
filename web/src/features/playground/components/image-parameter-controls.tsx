@@ -17,6 +17,8 @@ import {
   resolveSizeFromSpec,
   resolveTierRatioFromPixelSize,
   validateImagePixelSize,
+  type GeminiResponseModalitiesMode,
+  type GeminiThinkingLevel,
   type ImageAspectRatio,
   type ImageBackgroundMode,
   type ImageComplexity,
@@ -32,6 +34,7 @@ interface ImageParameterControlsProps {
   profile: ImageModelProfile
   params: ImageStudioParams
   referenceCount: number
+  useGeminiNative?: boolean
   disabled?: boolean
   onChange: (patch: Partial<ImageStudioParams>) => void
 }
@@ -48,6 +51,7 @@ function formatSupportsTransparency(fmt: ImageOutputFormat): boolean {
 
 export function ImageParameterControls(props: ImageParameterControlsProps) {
   const { t } = useTranslation()
+  const isGeminiNative = props.useGeminiNative ?? props.profile.isGeminiImage
   const layerMode =
     props.profile.supportsLayerDecomposition && props.params.layerDecomposition
   const sizeSpec = props.profile.sizeSpec
@@ -87,7 +91,19 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
       props.params.outputFormat === 'webp')
   const showGifControls = props.profile.supportsGifOptions && isGifFormat
   const showStreamControl =
-    props.profile.supportsStream && !isGifFormat && !isSvgFormat
+    props.profile.supportsStream && !layerMode && !isGifFormat && !isSvgFormat
+  const showWebSearchControl =
+    props.profile.supportsWebSearch &&
+    !layerMode &&
+    (!props.profile.isGeminiImage || isGeminiNative)
+  const showImageSearchControl =
+    props.profile.supportsImageSearch && isGeminiNative
+  const showGeminiModalitiesControl =
+    props.profile.supportsGeminiResponseModalities && isGeminiNative
+  const showThinkingLevelControl =
+    props.profile.thinkingLevelOptions.length > 0 && isGeminiNative
+  const showIncludeThoughtsControl =
+    props.profile.supportsIncludeThoughts && isGeminiNative
 
   const handleSizeModeSwitch = (nextMode: 'tier' | 'pixels') => {
     if (nextMode === props.params.sizeMode) return
@@ -287,7 +303,9 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
                         {t('Aspect ratio')}
                       </span>
                       <span className='tabular-nums'>
-                        {props.params.aspectRatio}
+                        {props.params.aspectRatio === 'auto'
+                          ? t('Auto')
+                          : props.params.aspectRatio}
                       </span>
                     </span>
                   </SelectValue>
@@ -299,14 +317,23 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
                       props.params.sizeTier,
                       ratio
                     )
+                    const ratioLabel = ratio === 'auto' ? t('Auto') : ratio
+                    const ratioSubtext =
+                      ratio === 'auto'
+                        ? t('Automatic')
+                        : formatPixelDisplay(ratioPixels)
                     return (
-                      <SelectItem key={ratio} value={ratio} aria-label={ratio}>
+                      <SelectItem
+                        key={ratio}
+                        value={ratio}
+                        aria-label={ratioLabel}
+                      >
                         <span className='pg-ratio-option'>
                           <span className='pg-ratio-option-code tabular-nums'>
-                            {ratio}
+                            {ratioLabel}
                           </span>
                           <span className='pg-ratio-option-px tabular-nums'>
-                            {formatPixelDisplay(ratioPixels)}
+                            {ratioSubtext}
                           </span>
                         </span>
                       </SelectItem>
@@ -320,7 +347,9 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
                 data-testid='pg-resolved-pixel-size'
                 title={t('Resolved width and height sent to the API')}
               >
-                {formatPixelDisplay(resolvedTierPixels)} px
+                {resolvedTierPixels === 'auto'
+                  ? `${props.params.sizeTier} · ${t('Auto')}`
+                  : `${formatPixelDisplay(resolvedTierPixels)} px`}
               </span>
             </div>
           )}
@@ -802,7 +831,7 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
           </div>
         )}
 
-      {props.profile.optimizePromptModes.length > 1 && (
+      {props.profile.optimizePromptModes.length > 1 && !layerMode && (
         <div className='pg-field'>
           <span className='pg-field-label'>{t('Prompt optimization')}</span>
           <div className='pg-seg-row'>
@@ -824,7 +853,7 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
         </div>
       )}
 
-      {props.profile.supportsSequentialGeneration && (
+      {props.profile.supportsSequentialGeneration && !layerMode && (
         <div className='pg-field'>
           <span className='pg-field-label'>
             {t('Sequential image generation')}
@@ -882,6 +911,148 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {showGeminiModalitiesControl && (
+        <div className='pg-field'>
+          <span className='pg-field-label'>{t('Output modalities')}</span>
+          <div
+            className='pg-seg-row'
+            role='group'
+            aria-label={t('Output modalities')}
+          >
+            {(
+              [
+                'text-and-image',
+                'image-only',
+              ] as readonly GeminiResponseModalitiesMode[]
+            ).map((modalityMode) => (
+              <button
+                key={modalityMode}
+                type='button'
+                disabled={props.disabled}
+                onClick={() =>
+                  props.onChange({ geminiResponseModalities: modalityMode })
+                }
+                className={cn(
+                  'pg-seg-btn',
+                  props.params.geminiResponseModalities === modalityMode &&
+                    'is-active'
+                )}
+              >
+                {modalityMode === 'text-and-image'
+                  ? t('Text + Image')
+                  : t('Image only')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showThinkingLevelControl && (
+        <div className='pg-field'>
+          <span className='pg-field-label'>{t('Thinking level')}</span>
+          <div
+            className='pg-seg-row'
+            role='group'
+            aria-label={t('Thinking level')}
+          >
+            {props.profile.thinkingLevelOptions.map(
+              (level: GeminiThinkingLevel) => (
+                <button
+                  key={level}
+                  type='button'
+                  disabled={props.disabled}
+                  onClick={() => props.onChange({ thinkingLevel: level })}
+                  className={cn(
+                    'pg-seg-btn',
+                    props.params.thinkingLevel === level && 'is-active'
+                  )}
+                >
+                  {level}
+                </button>
+              )
+            )}
+          </div>
+          <span className='pg-field-hint'>
+            {t(
+              'Higher thinking level improves complex layout, text rendering, and multi-reference consistency.'
+            )}
+          </span>
+        </div>
+      )}
+
+      {showIncludeThoughtsControl && (
+        <div className='pg-field'>
+          <div className='pg-toggle-item'>
+            <div className='pg-toggle-copy'>
+              <span className='pg-field-label'>{t('Include thoughts')}</span>
+              <span className='pg-field-hint'>
+                {t(
+                  'Return intermediate reasoning notes alongside the generated image.'
+                )}
+              </span>
+            </div>
+            <Switch
+              size='sm'
+              checked={props.params.includeThoughts}
+              disabled={props.disabled}
+              aria-label={t('Include thoughts')}
+              onCheckedChange={(checked) =>
+                props.onChange({ includeThoughts: checked })
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {(showWebSearchControl || showImageSearchControl) && (
+        <div className='pg-field'>
+          <div className='pg-toggle-grid'>
+            {showWebSearchControl && (
+              <div className='pg-toggle-item'>
+                <div className='pg-toggle-copy'>
+                  <span className='pg-field-label'>{t('Web search')}</span>
+                  <span className='pg-field-hint'>
+                    {t(
+                      'Retrieve live web information for timely or real-world subjects.'
+                    )}
+                  </span>
+                </div>
+                <Switch
+                  size='sm'
+                  checked={props.params.webSearch}
+                  disabled={props.disabled}
+                  aria-label={t('Web search')}
+                  onCheckedChange={(checked) =>
+                    props.onChange({ webSearch: checked })
+                  }
+                />
+              </div>
+            )}
+            {showImageSearchControl && (
+              <div className='pg-toggle-item'>
+                <div className='pg-toggle-copy'>
+                  <span className='pg-field-label'>{t('Image search')}</span>
+                  <span className='pg-field-hint'>
+                    {t(
+                      'Ground visual details using Google Image Search results.'
+                    )}
+                  </span>
+                </div>
+                <Switch
+                  size='sm'
+                  checked={props.params.imageSearch}
+                  disabled={props.disabled}
+                  aria-label={t('Image search')}
+                  onCheckedChange={(checked) =>
+                    props.onChange({ imageSearch: checked })
+                  }
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
 

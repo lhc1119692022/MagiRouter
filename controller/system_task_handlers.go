@@ -25,6 +25,7 @@ func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(systemTaskCleanupHandler{})
 	service.RegisterSystemTaskHandler(violationAuditHandler{})
 	service.RegisterSystemTaskHandler(upstreamBalanceHandler{})
+	service.RegisterSystemTaskHandler(channelAlertDigestHandler{})
 }
 
 // systemTaskCleanupHandler deletes, once a day, the finished system tasks
@@ -244,6 +245,29 @@ func (violationAuditHandler) Run(ctx context.Context, task *model.SystemTask, ru
 		return
 	}
 	summary, err := service.RunViolationAuditBatch(ctx, model.DB, settings, service.NewSystemTaskProgressReporter(task, runnerID))
+	status := model.SystemTaskStatusSucceeded
+	if err != nil {
+		status = model.SystemTaskStatusFailed
+	}
+	finishSystemTaskHandler(task, runnerID, status, summary, err)
+}
+
+// channelAlertDigestHandler batches persistent auto-disabled channels into a
+// periodic visual summary email once they outlast the flapping grace window.
+type channelAlertDigestHandler struct{}
+
+func (channelAlertDigestHandler) Type() string { return model.SystemTaskTypeChannelAlertDigest }
+
+func (channelAlertDigestHandler) Enabled() bool {
+	return operation_setting.GetMonitorSetting().ChannelNotifyGraceMinutes > 0
+}
+
+func (channelAlertDigestHandler) Interval() time.Duration { return 15 * time.Minute }
+
+func (channelAlertDigestHandler) NewPayload() any { return nil }
+
+func (channelAlertDigestHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	summary, err := service.RunChannelAlertDigest(ctx)
 	status := model.SystemTaskStatusSucceeded
 	if err != nil {
 		status = model.SystemTaskStatusFailed

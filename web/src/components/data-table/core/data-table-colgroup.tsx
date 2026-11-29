@@ -53,12 +53,12 @@ function getColumnWidth<TData>(
   columnSize: number,
   totalSize: number
 ) {
-  if (isContentSizedColumn(columnId)) {
-    return '1%'
-  }
-
   if (table.options.enableColumnResizing === true) {
     return `${columnSize}px`
+  }
+
+  if (isContentSizedColumn(columnId)) {
+    return '1%'
   }
 
   if (totalSize <= 0) {
