@@ -66,7 +66,11 @@ export function GroupPricingEditor(props: GroupPricingEditorProps) {
     .sort((left, right) => left.localeCompare(right))
 
   const handleAddGroup = (group: string) => {
-    if (!group || group === ADD_GROUP_VALUE || !isValidBillingGroupName(group)) {
+    if (
+      !group ||
+      group === ADD_GROUP_VALUE ||
+      !isValidBillingGroupName(group)
+    ) {
       return
     }
     const initialExpression =
@@ -147,15 +151,26 @@ export function GroupPricingEditor(props: GroupPricingEditorProps) {
               <Plus className='size-3.5 shrink-0' />
               <SelectValue />
             </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
+            <SelectContent
+              align='end'
+              alignItemWithTrigger={false}
+              className='w-max max-w-[min(28rem,calc(100vw-2rem))] min-w-[max(16rem,var(--anchor-width))]'
+            >
               <SelectGroup>
                 {addableGroups.map((group) => {
                   const ratio = props.groupRatio[group]
+                  const label =
+                    typeof ratio === 'number' && Number.isFinite(ratio)
+                      ? `${group} (${ratio}x)`
+                      : group
                   return (
-                    <SelectItem key={group} value={group}>
-                      {typeof ratio === 'number' && Number.isFinite(ratio)
-                        ? `${group} (${ratio}x)`
-                        : group}
+                    <SelectItem
+                      key={group}
+                      value={group}
+                      title={label}
+                      className='[&_[data-slot=select-item-text]]:min-w-0 [&_[data-slot=select-item-text]]:shrink'
+                    >
+                      <span className='truncate'>{label}</span>
                     </SelectItem>
                   )
                 })}
