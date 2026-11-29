@@ -261,3 +261,116 @@ func TestFormatUserLogsRedactsChannelAndUpstreamRequestId(t *testing.T) {
 	assert.Empty(t, logs[0].UpstreamRequestId)
 	assert.NotContains(t, logs[0].Other, "admin_info")
 }
+
+func TestFormatUserLogsSanitizesResponseModelAndMapping(t *testing.T) {
+	t.Run("user mismatch strips upstream and mapping metadata", func(t *testing.T) {
+		other := common.MapToJsonStr(map[string]any{
+			"is_model_mapped":     true,
+			"upstream_model_name": "real-upstream-model",
+			"response_model": map[string]any{
+				"requested_model": "alias-model",
+				"upstream_model":  "real-upstream-model",
+				"returned_model":  "unexpected-model",
+			},
+		})
+		logs := []*Log{{Other: other}}
+
+		formatUserLogs(logs, 0)
+
+		parsed, err := common.StrToMap(logs[0].Other)
+		require.NoError(t, err)
+		assert.NotContains(t, parsed, "is_model_mapped")
+		assert.NotContains(t, parsed, "upstream_model_name")
+		responseModel, ok := parsed["response_model"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "alias-model", responseModel["requested_model"])
+		assert.Equal(t, "unexpected-model", responseModel["returned_model"])
+		assert.NotContains(t, responseModel, "upstream_model")
+		assert.NotContains(t, responseModel, "mismatch")
+	})
+
+	t.Run("user intentional mapping sets mismatch false", func(t *testing.T) {
+		other := common.MapToJsonStr(map[string]any{
+			"is_model_mapped":     true,
+			"upstream_model_name": "real",
+			"response_model": map[string]any{
+				"requested_model": "alias",
+				"upstream_model":  "real",
+				"returned_model":  "real",
+			},
+		})
+		logs := []*Log{{Other: other}}
+
+		formatUserLogs(logs, 0)
+
+		parsed, err := common.StrToMap(logs[0].Other)
+		require.NoError(t, err)
+		assert.NotContains(t, parsed, "is_model_mapped")
+		assert.NotContains(t, parsed, "upstream_model_name")
+		responseModel, ok := parsed["response_model"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "alias", responseModel["requested_model"])
+		assert.Equal(t, "real", responseModel["returned_model"])
+		assert.NotContains(t, responseModel, "upstream_model")
+		assert.Equal(t, false, responseModel["mismatch"])
+	})
+
+	t.Run("user mapping with returned equal to requested deletes response_model", func(t *testing.T) {
+		other := common.MapToJsonStr(map[string]any{
+			"is_model_mapped":     true,
+			"upstream_model_name": "real",
+			"response_model": map[string]any{
+				"requested_model": "alias",
+				"upstream_model":  "real",
+				"returned_model":  "alias",
+			},
+		})
+		logs := []*Log{{Other: other}}
+
+		formatUserLogs(logs, 0)
+
+		parsed, err := common.StrToMap(logs[0].Other)
+		require.NoError(t, err)
+		assert.NotContains(t, parsed, "is_model_mapped")
+		assert.NotContains(t, parsed, "upstream_model_name")
+		assert.NotContains(t, parsed, "response_model")
+	})
+
+	t.Run("admin and root retain full response_model and mapping metadata", func(t *testing.T) {
+		other := common.MapToJsonStr(map[string]any{
+			"is_model_mapped":     true,
+			"upstream_model_name": "real-upstream-model",
+			"response_model": map[string]any{
+				"requested_model": "alias-model",
+				"upstream_model":  "real-upstream-model",
+				"returned_model":  "unexpected-model",
+			},
+		})
+
+		adminLogs := []*Log{{Other: other}}
+		FormatAdminLogs(adminLogs)
+		adminParsed, err := common.StrToMap(adminLogs[0].Other)
+		require.NoError(t, err)
+		assert.Equal(t, true, adminParsed["is_model_mapped"])
+		assert.Equal(t, "real-upstream-model", adminParsed["upstream_model_name"])
+		adminResponseModel, ok := adminParsed["response_model"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "alias-model", adminResponseModel["requested_model"])
+		assert.Equal(t, "real-upstream-model", adminResponseModel["upstream_model"])
+		assert.Equal(t, "unexpected-model", adminResponseModel["returned_model"])
+		assert.NotContains(t, adminResponseModel, "mismatch")
+
+		rootLogs := []*Log{{Other: other}}
+		FormatRootLogs(rootLogs)
+		rootParsed, err := common.StrToMap(rootLogs[0].Other)
+		require.NoError(t, err)
+		assert.Equal(t, true, rootParsed["is_model_mapped"])
+		assert.Equal(t, "real-upstream-model", rootParsed["upstream_model_name"])
+		rootResponseModel, ok := rootParsed["response_model"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "alias-model", rootResponseModel["requested_model"])
+		assert.Equal(t, "real-upstream-model", rootResponseModel["upstream_model"])
+		assert.Equal(t, "unexpected-model", rootResponseModel["returned_model"])
+		assert.NotContains(t, rootResponseModel, "mismatch")
+	})
+}

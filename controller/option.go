@@ -402,11 +402,26 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model square filter order configuration."))
 			return
 		}
-		if _, err := console_setting.ParsePricingFilterOrder(raw); err != nil {
+		parsed, err := console_setting.ParsePricingFilterOrder(raw)
+		if err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := model.UpdateOptionsBulk(map[string]string{option.Key: raw}); err != nil {
+		if activeGroups := model.ActiveBillingGroupSet(); len(activeGroups) > 0 && len(parsed.Groups) > 0 {
+			filteredGroups := make([]string, 0, len(parsed.Groups))
+			for _, group := range parsed.Groups {
+				if _, exists := activeGroups[group]; exists {
+					filteredGroups = append(filteredGroups, group)
+				}
+			}
+			parsed.Groups = filteredGroups
+		}
+		encoded, err := common.Marshal(parsed)
+		if err != nil {
+			common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to save configuration"))
+			return
+		}
+		if err := model.UpdateOptionsBulk(map[string]string{option.Key: string(encoded)}); err != nil {
 			common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to save configuration"))
 			return
 		}

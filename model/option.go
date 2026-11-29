@@ -326,12 +326,8 @@ func UpdateOption(key string, value string) error {
 	if IsModelPricingOption(key) {
 		return UpdateModelPricingOptions(map[string]string{key: value})
 	}
-	if IsGroupSettingsOption(key) {
-		groupSettingsOptionMutex.Lock()
-		defer groupSettingsOptionMutex.Unlock()
-		if err := validateGroupSettingsOptions(map[string]string{key: value}); err != nil {
-			return err
-		}
+	if IsGroupSettingsOption(key) || key == UserUsableGroupsOptionKey {
+		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if err := validateOptionValue(key, value); err != nil {
 		return err
@@ -391,16 +387,36 @@ func UpdateOptionsBulk(values map[string]string) error {
 			break
 		}
 	}
-	if hasGroupSettingsOption(values) {
+	groupMembershipUpdate := hasGroupMembershipOption(values)
+	if groupMembershipUpdate {
 		groupSettingsOptionMutex.Lock()
 		defer groupSettingsOptionMutex.Unlock()
+		modelPricingMutationMu.Lock()
+		defer modelPricingMutationMu.Unlock()
 		if err := validateGroupSettingsOptions(values); err != nil {
 			return err
 		}
 	}
 
+	persistedValues := maps.Clone(values)
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		for k, v := range values {
+		if groupMembershipUpdate {
+			prevGroups, nextGroups, err := computeEffectiveBillingGroupSets(tx, values)
+			if err != nil {
+				return err
+			}
+			if err := validateRemovedBillingGroupsUnusedTx(tx, prevGroups, nextGroups); err != nil {
+				return err
+			}
+			syncedUpdates, err := syncGroupDependentOptionsTx(tx, values, nextGroups)
+			if err != nil {
+				return err
+			}
+			for k, v := range syncedUpdates {
+				persistedValues[k] = v
+			}
+		}
+		for k, v := range persistedValues {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
 				return err
@@ -416,7 +432,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)
-	for k, v := range values {
+	for k, v := range persistedValues {
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}

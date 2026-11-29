@@ -91,6 +91,23 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 360, operation_setting.GetMonitorSetting().RecoveryBackoffMaxMinutes)
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.consecutive_failure_disable_threshold": "51"}))
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.recovery_backoff_max_minutes": "1441"}))
+			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{
+				"monitor_setting.channel_notify_only_critical":    "false",
+				"monitor_setting.channel_notify_on_enable":        "true",
+				"monitor_setting.channel_notify_cooldown_minutes": "15",
+			}))
+			assert.Equal(t, "false", CurrentRequestPolicy().Options["monitor_setting.channel_notify_only_critical"])
+			assert.Equal(t, "true", CurrentRequestPolicy().Options["monitor_setting.channel_notify_on_enable"])
+			assert.Equal(t, "15", CurrentRequestPolicy().Options["monitor_setting.channel_notify_cooldown_minutes"])
+			assert.False(t, operation_setting.GetMonitorSetting().ChannelNotifyOnlyCritical)
+			assert.True(t, operation_setting.GetMonitorSetting().ChannelNotifyOnEnable)
+			assert.Equal(t, 15, operation_setting.GetMonitorSetting().ChannelNotifyCooldownMinutes)
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_only_critical": "invalid"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_on_enable": "notabool"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_cooldown_minutes": "-1"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_cooldown_minutes": "1441"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_cooldown_minutes": "1.5"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_cooldown_minutes": "bad"}))
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"request_policy_setting.mode": "off"}), "the removed mode switch is not a policy option")
 			assert.False(t, CurrentRequestPolicy().Affinity.Rules[0].SkipRetryOnFailure)
 			assert.Equal(t, rules, CurrentRequestPolicy().Options["channel_affinity_setting.rules"])

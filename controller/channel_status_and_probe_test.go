@@ -51,6 +51,48 @@ func TestSelectChannelTestModelFixedAndRandom(t *testing.T) {
 	assert.Equal(t, "sora-2", selectChannelTestModel(mediaOnly, "", operation_setting.ChannelTestModelStrategyRandom, ""))
 }
 
+func TestSelectAutomaticChannelTestModelSkipsNonTextModelsAndChannels(t *testing.T) {
+	imageTestModel := "gpt-image-2.6-sunburst"
+	imageOnly := &model.Channel{
+		Id:        64,
+		TestModel: &imageTestModel,
+		Models:    "gpt-image-2.6-sunburst,gpt-image-2.5-sunburst,gpt-image-2.6-flare-备用",
+	}
+	mixedWithImagePinned := &model.Channel{
+		Id:        65,
+		TestModel: &imageTestModel,
+		Models:    "gpt-image-2.6-sunburst,deepseek-v4.1-flash-1017",
+	}
+	taggedImageOnly := &model.Channel{
+		Id:     66,
+		Models: "studio-render-v1",
+	}
+	hints := map[string]model.ModelCapabilityHint{
+		"studio-render-v1": {Tags: "@mr:catalog:v1=image"},
+	}
+
+	_, ok := selectAutomaticChannelTestModel(imageOnly, operation_setting.ChannelTestModelStrategyFixed, "", hints)
+	assert.False(t, ok, "image-only channel must be skipped in fixed automatic mode")
+	_, ok = selectAutomaticChannelTestModel(imageOnly, operation_setting.ChannelTestModelStrategyRandom, "", hints)
+	assert.False(t, ok, "image-only channel must be skipped in random automatic mode")
+
+	chosen, ok := selectAutomaticChannelTestModel(mixedWithImagePinned, operation_setting.ChannelTestModelStrategyFixed, "", hints)
+	assert.True(t, ok)
+	assert.Equal(t, "deepseek-v4.1-flash-1017", chosen, "fixed automatic mode must fall over from non-text TestModel to text candidate")
+
+	_, ok = selectAutomaticChannelTestModel(taggedImageOnly, operation_setting.ChannelTestModelStrategyFixed, "", hints)
+	assert.False(t, ok, "model explicitly tagged as image capability must be skipped")
+
+	filtered := filterChannelsWithAutomaticTestModel(
+		[]*model.Channel{imageOnly, mixedWithImagePinned, taggedImageOnly},
+		operation_setting.ChannelTestModelStrategyFixed,
+		"",
+		hints,
+	)
+	require.Len(t, filtered, 1)
+	assert.Equal(t, 65, filtered[0].Id)
+}
+
 func TestSampleChannelsForScheduledTest(t *testing.T) {
 	channels := make([]*model.Channel, 10)
 	for i := range 10 {

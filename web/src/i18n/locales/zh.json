@@ -10159,6 +10159,17 @@
     "Select models to exclude or add custom ones": "选择要排除的模型或添加自定义模型",
     "Except models: {{models}}": "排除模型：{{models}}",
     "Request plugin instance {{name}} cannot both include and exclude groups": "请求处理实例 {{name}} 不能同时指定包含分组和排除分组",
-    "Request plugin instance {{name}} cannot both include and exclude models": "请求处理实例 {{name}} 不能同时指定包含模型和排除模型"
+    "Request plugin instance {{name}} cannot both include and exclude models": "请求处理实例 {{name}} 不能同时指定包含模型和排除模型",
+    "Critical channel alerts only": "仅发送重要渠道告警",
+    "Only alert on auth, quota, balance, or keyword failures, or when disabling a channel leaves a group and model with no other enabled channel.": "仅在认证、额度、余额、关键词匹配等严重故障，或禁用该渠道后导致某个分组下的模型无其他可用渠道时发送告警；存在备用渠道的临时故障将静默跳过。",
+    "Notify on channel auto-recovery": "渠道自动恢复时发送通知",
+    "Send a notification when an automatically disabled channel recovers and is re-enabled.": "当被自动禁用的渠道恢复正常并重新启用时发送通知。",
+    "Channel notification cooldown (minutes)": "单渠道通知冷却时间（分钟）",
+    "Notification cooldown must be between 0 and 1440 minutes": "通知冷却时间必须在 0 到 1440 分钟之间",
+    "Minimum interval between notifications for the same channel (0-1440). Set to 0 to disable per-channel cooldown.": "同一渠道两次通知之间的最短间隔时间（0-1440）；设为 0 表示关闭冷却限制。",
+    "Cannot remove billing groups still used by enabled channels: {{groups}}": "以下分组仍有已启用的渠道在使用，无法直接删除：{{groups}}",
+    "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.": "已自动移除 {{count}} 个已失效的旧筛选项，点击保存即可同步清理。",
+    "Groups not visible in model square": "所属分组未在模型广场开放",
+    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "已启用渠道所属的分组均不在用户可用分组中，当前不会在模型广场展示。"
   }
 }

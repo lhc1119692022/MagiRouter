@@ -664,10 +664,16 @@ func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, f
 	defer channelUpstreamModelUpdateNotifyState.Unlock()
 
 	if channelUpstreamModelUpdateNotifyState.lastNotifiedAt > 0 &&
-		now-channelUpstreamModelUpdateNotifyState.lastNotifiedAt < channelUpstreamModelUpdateNotifySuppressWindowSeconds &&
-		channelUpstreamModelUpdateNotifyState.lastChangedChannels == changedChannels &&
-		channelUpstreamModelUpdateNotifyState.lastFailedChannels == failedChannels {
-		return false
+		now-channelUpstreamModelUpdateNotifyState.lastNotifiedAt < channelUpstreamModelUpdateNotifySuppressWindowSeconds {
+		sameCounts := channelUpstreamModelUpdateNotifyState.lastChangedChannels == changedChannels &&
+			channelUpstreamModelUpdateNotifyState.lastFailedChannels == failedChannels
+		repeatedFailureOnly := changedChannels == 0 &&
+			channelUpstreamModelUpdateNotifyState.lastChangedChannels == 0 &&
+			failedChannels > 0 &&
+			channelUpstreamModelUpdateNotifyState.lastFailedChannels > 0
+		if sameCounts || repeatedFailureOnly {
+			return false
+		}
 	}
 
 	channelUpstreamModelUpdateNotifyState.lastNotifiedAt = now

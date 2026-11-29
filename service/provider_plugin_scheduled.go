@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 const pluginScheduledFailureDelay = 15 * time.Minute
@@ -370,17 +371,39 @@ func runScheduledPlugin(ctx context.Context, channel *model.Channel, plugin *jsp
 		_, balanceErr = UpdatePluginKeyBalances(stored, map[int]model.ChannelBalanceDetail{keyIndex: {BalanceResult: *result.Balance}})
 	}
 	if statusChanged {
-		params := map[string]any{"Name": stored.Name, "Id": stored.Id, "Reason": statusReason}
-		subject, content := i18n.MsgChannelNotifyEnabledSubject, i18n.MsgChannelNotifyEnabledContent
-		if status == common.ChannelStatusAutoDisabled {
-			subject, content = i18n.MsgChannelNotifyDisabledSubject, i18n.MsgChannelNotifyDisabledContent
-			if stored.Status == common.ChannelStatusAutoDisabled {
-				CloseActiveWebSocketsForChannel(stored.Id, ChannelDisabledCloseReason)
+		if status == common.ChannelStatusAutoDisabled && stored.Status == common.ChannelStatusAutoDisabled {
+			CloseActiveWebSocketsForChannel(stored.Id, ChannelDisabledCloseReason)
+		}
+		monitorSetting := operation_setting.GetMonitorSetting()
+		shouldNotify := true
+		if status == common.ChannelStatusEnabled {
+			if !monitorSetting.ChannelNotifyOnEnable {
+				common.SysLog(common.LogText("scheduled plugin re-enabled channel %q (#%d), skipping recovery notification", stored.Name, stored.Id))
+				shouldNotify = false
+			}
+		} else if status == common.ChannelStatusAutoDisabled {
+			if stored.ChannelInfo.IsMultiKey && stored.Status == common.ChannelStatusEnabled {
+				common.SysLog(common.LogText("scheduled plugin disabled single key on channel %q (#%d) while channel remains enabled, skipping disabled notification", stored.Name, stored.Id))
+				shouldNotify = false
+			} else if !shouldNotifyChannelDisabled(stored, statusReason) {
+				common.SysLog(common.LogText("scheduled plugin disabled channel %q (#%d) transiently with active backup channels, skipping disabled notification", stored.Name, stored.Id))
+				shouldNotify = false
 			}
 		}
-		NotifyChannelWatchers(formatNotifyType(stored.Id, status), func(lang string) (string, string) {
-			return i18n.Translate(lang, subject, params), i18n.Translate(lang, content, params)
-		})
+		if shouldNotify && !consumeChannelNotifyCooldown(stored.Id, monitorSetting.ChannelNotifyCooldownMinutes) {
+			common.SysLog(common.LogText("scheduled plugin status notification for channel %q (#%d) suppressed by cooldown", stored.Name, stored.Id))
+			shouldNotify = false
+		}
+		if shouldNotify {
+			params := map[string]any{"Name": stored.Name, "Id": stored.Id, "Reason": statusReason}
+			subject, content := i18n.MsgChannelNotifyEnabledSubject, i18n.MsgChannelNotifyEnabledContent
+			if status == common.ChannelStatusAutoDisabled {
+				subject, content = i18n.MsgChannelNotifyDisabledSubject, i18n.MsgChannelNotifyDisabledContent
+			}
+			NotifyChannelWatchers(formatNotifyType(stored.Id, status), func(lang string) (string, string) {
+				return i18n.Translate(lang, subject, params), i18n.Translate(lang, content, params)
+			})
+		}
 	}
 	if len(result.Notify) > 0 {
 		NotifyChannelWatchers(formatNotifyType(stored.Id, 0), func(lang string) (string, string) {

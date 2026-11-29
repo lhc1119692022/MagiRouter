@@ -168,12 +168,16 @@ export function evaluateModelHealth(
   }
 
   if (model.square_state === 'unavailable') {
+    const hasUnexposedChannels = (model.bound_channels?.length ?? 0) > 0
     issues.push({
       code: 'no_available_channel',
       severity: 'warning',
-      titleKey: 'No available channel',
-      descriptionKey:
-        'No enabled channel currently serves this model, so it will not appear in the model square.',
+      titleKey: hasUnexposedChannels
+        ? 'Groups not visible in model square'
+        : 'No available channel',
+      descriptionKey: hasUnexposedChannels
+        ? 'Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.'
+        : 'No enabled channel currently serves this model, so it will not appear in the model square.',
       action: 'metadata',
     })
   } else if (model.square_state === 'partial') {

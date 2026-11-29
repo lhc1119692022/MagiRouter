@@ -61,11 +61,13 @@ type LogField = {
 export function CommonLogMobileCard<TData>(props: {
   log: UsageLog
   cells: Map<string, Cell<TData, unknown>>
+  isAdmin?: boolean
 }) {
   const { t } = useTranslation()
   const context = useUsageLogsContext()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
   const log = props.log
+  const isAdmin = props.isAdmin ?? props.cells.has('channel')
   const other = parseLogOther(log.other)
   const displayable = isDisplayableLogType(log.type)
   const timing = isTimingLogType(log.type)
@@ -155,8 +157,9 @@ export function CommonLogMobileCard<TData>(props: {
           <div className='min-w-0 flex-[1_1_10rem]'>
             <ModelBadge
               modelName={model.name}
-              actualModel={model.actualModel}
+              actualModel={isAdmin ? model.actualModel : undefined}
               responseModel={model.responseModel}
+              showUpstreamDetails={isAdmin}
               wrapText
               onInspect={() => setSelectedField('model')}
             />
@@ -359,9 +362,13 @@ export function CommonLogMobileCard<TData>(props: {
               {activeField.value}
             </p>
             {selectedField === 'model' && model.responseModel && (
-              <ResponseModelDetails observation={model.responseModel} />
+              <ResponseModelDetails
+                observation={model.responseModel}
+                showUpstreamDetails={isAdmin}
+              />
             )}
             {selectedField === 'model' &&
+              isAdmin &&
               !model.responseModel &&
               model.actualModel && (
                 <div className='space-y-2'>

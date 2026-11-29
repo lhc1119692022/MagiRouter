@@ -171,6 +171,12 @@ export function useUpdateGroupSettings() {
           queryKey: ['model-pricing-preview'],
         })
         void queryClient.invalidateQueries({ queryKey: ['models'] })
+        void queryClient.invalidateQueries({ queryKey: ['status'] })
+        try {
+          window.localStorage.removeItem('status')
+        } catch {
+          /* empty */
+        }
         toast.success(i18next.t('Setting updated successfully'))
       } else {
         handleServerError(data, i18next.t('Failed to update setting'))
@@ -204,6 +210,12 @@ export function useRenameGroup() {
       void queryClient.invalidateQueries({ queryKey: ['channels'] })
       void queryClient.invalidateQueries({ queryKey: ['users'] })
       void queryClient.invalidateQueries({ queryKey: ['tokens'] })
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+      try {
+        window.localStorage.removeItem('status')
+      } catch {
+        /* empty */
+      }
     },
   })
 }

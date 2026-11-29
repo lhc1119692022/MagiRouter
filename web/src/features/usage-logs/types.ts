@@ -298,8 +298,9 @@ export interface LogOtherData {
   // isResponseModelMismatch so old rows follow the current comparison rule.
   response_model?: {
     requested_model: string
-    upstream_model: string
+    upstream_model?: string
     returned_model: string
+    mismatch?: boolean
   }
   audio_ratio?: number
   audio_completion_ratio?: number

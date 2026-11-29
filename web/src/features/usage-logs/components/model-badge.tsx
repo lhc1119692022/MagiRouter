@@ -39,6 +39,7 @@ interface ModelBadgeProps {
   modelName: string
   actualModel?: string
   responseModel?: LogOtherData['response_model']
+  showUpstreamDetails?: boolean
   className?: string
   wrapText?: boolean
   compactMismatchIcon?: boolean
@@ -93,6 +94,8 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
 
 export function ModelBadge(props: ModelBadgeProps) {
   const { t } = useTranslation()
+  const showUpstreamDetails = props.showUpstreamDetails ?? true
+  const actualModel = showUpstreamDetails ? props.actualModel : undefined
   const mismatch = isResponseModelMismatch(props.responseModel)
   const responseModelLabel =
     mismatch && props.responseModel
@@ -102,13 +105,14 @@ export function ModelBadge(props: ModelBadgeProps) {
       : ''
   const modelLabel = `${t('Model')}: ${props.modelName}${responseModelLabel ? `, ${responseModelLabel}` : ''}`
   const hasDetails =
-    !!props.actualModel ||
+    !!actualModel ||
     !!(
       props.responseModel &&
       (mismatch ||
         props.responseModel.returned_model !==
           props.responseModel.requested_model ||
-        (props.responseModel.upstream_model &&
+        (showUpstreamDetails &&
+          props.responseModel.upstream_model &&
           props.responseModel.upstream_model !==
             props.responseModel.requested_model))
     )
@@ -149,7 +153,7 @@ export function ModelBadge(props: ModelBadgeProps) {
             copyable={false}
           />
         ))}
-      {!mismatch && props.actualModel && (
+      {!mismatch && actualModel && (
         <Route
           className='text-muted-foreground size-3 shrink-0'
           aria-hidden='true'
@@ -186,9 +190,13 @@ export function ModelBadge(props: ModelBadgeProps) {
         {content}
       </PopoverTrigger>
       <PopoverContent className='w-96 max-w-[calc(100vw-2rem)]'>
-        {props.responseModel ? (
-          <ResponseModelDetails observation={props.responseModel} />
-        ) : (
+        {props.responseModel && (
+          <ResponseModelDetails
+            observation={props.responseModel}
+            showUpstreamDetails={showUpstreamDetails}
+          />
+        )}
+        {!props.responseModel && showUpstreamDetails && actualModel && (
           <div className='space-y-2'>
             <div className='flex items-start justify-between gap-3'>
               <span className='text-muted-foreground text-xs'>
@@ -203,7 +211,7 @@ export function ModelBadge(props: ModelBadgeProps) {
                 {t('Actual Model:')}
               </span>
               <span className='truncate font-mono text-xs font-medium'>
-                {props.actualModel}
+                {actualModel}
               </span>
             </div>
           </div>
@@ -215,9 +223,31 @@ export function ModelBadge(props: ModelBadgeProps) {
 
 export function ResponseModelDetails(props: {
   observation: NonNullable<LogOtherData['response_model']>
+  showUpstreamDetails?: boolean
 }) {
   const { t } = useTranslation()
+  const showUpstreamDetails = props.showUpstreamDetails ?? true
   const mismatch = isResponseModelMismatch(props.observation)
+  const rows = [
+    {
+      label: t('Request Model'),
+      value: props.observation.requested_model,
+    },
+    ...(showUpstreamDetails
+      ? [
+          {
+            label: t('Upstream Model'),
+            value:
+              props.observation.upstream_model ||
+              props.observation.requested_model,
+          },
+        ]
+      : []),
+    {
+      label: t('Response Model'),
+      value: props.observation.returned_model,
+    },
+  ]
 
   return (
     <div className='min-w-0 space-y-2'>
@@ -232,22 +262,7 @@ export function ResponseModelDetails(props: {
           className='h-auto whitespace-normal'
         />
       )}
-      {[
-        {
-          label: t('Request Model'),
-          value: props.observation.requested_model,
-        },
-        {
-          label: t('Upstream Model'),
-          value:
-            props.observation.upstream_model ||
-            props.observation.requested_model,
-        },
-        {
-          label: t('Response Model'),
-          value: props.observation.returned_model,
-        },
-      ].map((model) => (
+      {rows.map((model) => (
         <DetailRow
           key={model.label}
           label={model.label}
@@ -267,7 +282,7 @@ export function ResponseModelDetails(props: {
           mono
         />
       ))}
-      {mismatch && (
+      {showUpstreamDetails && mismatch && (
         <p className='text-muted-foreground text-xs'>
           {t(
             'The upstream returned a model name different from both the requested and upstream models. Aliases or dated versions may also cause this; this warning alone does not prove model substitution.'

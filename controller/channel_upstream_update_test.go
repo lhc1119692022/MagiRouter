@@ -674,9 +674,12 @@ func TestShouldSendUpstreamModelUpdateNotification(t *testing.T) {
 	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+7200, 7, 0))
 	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000, 0, 3))
 	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+9000, 0, 3))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+10000, 0, 4))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90000, 7, 0))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90001, 0, 0))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+10000, 0, 4))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+11000, 0, 1))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000+channelUpstreamModelUpdateNotifySuppressWindowSeconds, 0, 2))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000+channelUpstreamModelUpdateNotifySuppressWindowSeconds+600, 1, 2))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000+channelUpstreamModelUpdateNotifySuppressWindowSeconds+1200, 7, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000+channelUpstreamModelUpdateNotifySuppressWindowSeconds+1201, 0, 0))
 }
 
 func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testing.T) {

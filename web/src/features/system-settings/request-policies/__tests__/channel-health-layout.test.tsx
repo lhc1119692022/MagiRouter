@@ -74,12 +74,19 @@ describe('channel health layout', () => {
       'Scheduled channel tests',
       'Re-enable on success',
       'Disable on failure',
+      'Critical channel alerts only',
+      'Notify on channel auto-recovery',
     ]) {
       expect(formItemOf(screen.getByRole('switch', { name }))).toHaveAttribute(
         'data-settings-form-span',
         'full'
       )
     }
+    expect(
+      screen.getByRole('spinbutton', {
+        name: 'Channel notification cooldown (minutes)',
+      })
+    ).toHaveValue(60)
   })
 
   it('lays out the auto-disable switch, inputs and keyword list in one shared grid', () => {

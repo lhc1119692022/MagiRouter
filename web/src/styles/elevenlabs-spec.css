@@ -1613,18 +1613,6 @@ html[data-theme='dark'] .billing-toggle-btn.is-active .billing-toggle-chip {
   align-items: stretch;
   gap: 10px;
 }
-.billing-group-nav-end {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.billing-group-page-indicator {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  white-space: nowrap;
-}
 .billing-group-nav-btn {
   flex-shrink: 0;
   width: 32px;

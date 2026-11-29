@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -12,6 +13,113 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
+
+type channelNotifyCooldownKey struct {
+	db        any
+	channelId int
+}
+
+var (
+	channelNotifyCooldownMu sync.Mutex
+	channelNotifyLastSent   = make(map[channelNotifyCooldownKey]time.Time)
+	channelNotifyNow        = time.Now
+)
+
+var criticalChannelDisableKeywords = []string{
+	strings.ToLower(model.ChannelStatusReasonAllKeysDisabled),
+	"all_keys_disabled",
+	strings.ToLower(model.ChannelStatusReasonPluginNeedsLogin),
+	strings.ToLower(model.ChannelStatusReasonPluginLoginRequired),
+	"plugin_needs_login",
+	"insufficient balance",
+	"invalid_api_key",
+	"invalid api key",
+	"unauthorized",
+	"authentication",
+	"forbidden",
+	"permission",
+	"account_deactivated",
+	"account_disabled",
+	"billing",
+	"quota",
+	"balance",
+	"credit",
+	"revoked",
+	"expired",
+	"suspended",
+	"banned",
+	"status code: 401",
+	"status code: 403",
+	"http 401",
+	"http 403",
+	"code 401",
+	"code 403",
+	"(401)",
+	"(403)",
+}
+
+func ResetChannelNotifyCooldownForTest() {
+	channelNotifyCooldownMu.Lock()
+	defer channelNotifyCooldownMu.Unlock()
+	channelNotifyLastSent = make(map[channelNotifyCooldownKey]time.Time)
+}
+
+func consumeChannelNotifyCooldown(channelId int, cooldownMinutes int) bool {
+	if channelId <= 0 || cooldownMinutes <= 0 {
+		return true
+	}
+	now := channelNotifyNow()
+	window := time.Duration(cooldownMinutes) * time.Minute
+	key := channelNotifyCooldownKey{db: model.DB, channelId: channelId}
+
+	channelNotifyCooldownMu.Lock()
+	defer channelNotifyCooldownMu.Unlock()
+
+	if lastSent, ok := channelNotifyLastSent[key]; ok {
+		elapsed := now.Sub(lastSent)
+		if elapsed >= 0 && elapsed < window {
+			return false
+		}
+	}
+	channelNotifyLastSent[key] = now
+	return true
+}
+
+func isCriticalChannelDisableReason(reason string) bool {
+	lowerReason := strings.ToLower(strings.TrimSpace(reason))
+	if lowerReason == "" {
+		return false
+	}
+	for _, keyword := range criticalChannelDisableKeywords {
+		if keyword != "" && strings.Contains(lowerReason, keyword) {
+			return true
+		}
+	}
+	matched, _ := AcSearch(lowerReason, operation_setting.AutomaticDisableKeywords, true)
+	return matched
+}
+
+func shouldNotifyChannelDisabled(channel *model.Channel, reason string) bool {
+	monitorSetting := operation_setting.GetMonitorSetting()
+	if !monitorSetting.ChannelNotifyOnlyCritical {
+		return true
+	}
+	if isCriticalChannelDisableReason(reason) {
+		return true
+	}
+	if channel != nil && channel.ChannelInfo.IsMultiKey && channel.Status == common.ChannelStatusAutoDisabled {
+		if storedReason, ok := channel.GetOtherInfo()["status_reason"].(string); ok && isCriticalChannelDisableReason(storedReason) {
+			return true
+		}
+	}
+	if channel != nil {
+		uncovered := model.FindGroupModelsWithoutEnabledChannel(channel.GetGroups(), channel.GetModels(), channel.Id, 1)
+		if len(uncovered) > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func formatNotifyType(channelId int, status int) string {
 	return fmt.Sprintf("%s_%d_%d", dto.NotifyTypeChannelUpdate, channelId, status)
@@ -48,10 +156,18 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 		if closeWebSockets {
 			CloseActiveWebSocketsForChannel(channelError.ChannelId, ChannelDisabledCloseReason)
 		}
-		params := map[string]any{"Name": channelError.ChannelName, "Id": channelError.ChannelId, "Reason": reason}
-		NotifyChannelWatchers(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string) {
-			return i18n.Translate(lang, i18n.MsgChannelNotifyDisabledSubject, params), i18n.Translate(lang, i18n.MsgChannelNotifyDisabledContent, params)
-		})
+		if channelError.IsMultiKey && channel != nil && channel.Status == common.ChannelStatusEnabled && reason != model.ChannelStatusReasonPluginNeedsLogin {
+			common.SysLog(common.LogText("channel %q (#%d) single key disabled while channel remains enabled, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
+		} else if !shouldNotifyChannelDisabled(channel, reason) {
+			common.SysLog(common.LogText("channel %q (#%d) disabled transiently with active backup channels, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
+		} else if !consumeChannelNotifyCooldown(channelError.ChannelId, operation_setting.GetMonitorSetting().ChannelNotifyCooldownMinutes) {
+			common.SysLog(common.LogText("channel %q (#%d) disabled notification suppressed by cooldown", channelError.ChannelName, channelError.ChannelId))
+		} else {
+			params := map[string]any{"Name": channelError.ChannelName, "Id": channelError.ChannelId, "Reason": reason}
+			NotifyChannelWatchers(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string) {
+				return i18n.Translate(lang, i18n.MsgChannelNotifyDisabledSubject, params), i18n.Translate(lang, i18n.MsgChannelNotifyDisabledContent, params)
+			})
+		}
 		if common.IsMasterNode && channel != nil {
 			scheduledPlugins.disabled(channel, channelError.UsingKey, time.Now())
 		}
@@ -62,6 +178,15 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 	ResetChannelFailureCount(channelId, usingKey)
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
+		monitorSetting := operation_setting.GetMonitorSetting()
+		if !monitorSetting.ChannelNotifyOnEnable {
+			common.SysLog(common.LogText("channel %q (#%d) re-enabled, skipping recovery notification", channelName, channelId))
+			return
+		}
+		if !consumeChannelNotifyCooldown(channelId, monitorSetting.ChannelNotifyCooldownMinutes) {
+			common.SysLog(common.LogText("channel %q (#%d) recovery notification suppressed by cooldown", channelName, channelId))
+			return
+		}
 		params := map[string]any{"Name": channelName, "Id": channelId}
 		NotifyChannelWatchers(formatNotifyType(channelId, common.ChannelStatusEnabled), func(lang string) (string, string) {
 			return i18n.Translate(lang, i18n.MsgChannelNotifyEnabledSubject, params), i18n.Translate(lang, i18n.MsgChannelNotifyEnabledContent, params)

@@ -20,6 +20,9 @@ type MonitorSetting struct {
 	ChannelTestIdleMinutes             int     `json:"channel_test_idle_minutes"`
 	ConsecutiveFailureDisableThreshold int     `json:"consecutive_failure_disable_threshold"`
 	RecoveryBackoffMaxMinutes          int     `json:"recovery_backoff_max_minutes"`
+	ChannelNotifyOnlyCritical          bool    `json:"channel_notify_only_critical"`
+	ChannelNotifyOnEnable              bool    `json:"channel_notify_on_enable"`
+	ChannelNotifyCooldownMinutes       int     `json:"channel_notify_cooldown_minutes"`
 }
 
 const (
@@ -49,6 +52,10 @@ const (
 	DefaultRecoveryBackoffMaxMinutes = 240
 	MinRecoveryBackoffMaxMinutes     = 0
 	MaxRecoveryBackoffMaxMinutes     = 1440
+
+	DefaultChannelNotifyCooldownMinutes = 60
+	MinChannelNotifyCooldownMinutes     = 0
+	MaxChannelNotifyCooldownMinutes     = 1440
 )
 
 // 默认配置
@@ -63,6 +70,9 @@ var monitorSetting = MonitorSetting{
 	ChannelTestIdleMinutes:             DefaultChannelTestIdleMinutes,
 	ConsecutiveFailureDisableThreshold: DefaultConsecutiveFailureDisableThreshold,
 	RecoveryBackoffMaxMinutes:          DefaultRecoveryBackoffMaxMinutes,
+	ChannelNotifyOnlyCritical:          true,
+	ChannelNotifyOnEnable:              false,
+	ChannelNotifyCooldownMinutes:       DefaultChannelNotifyCooldownMinutes,
 }
 
 func init() {
@@ -96,6 +106,7 @@ func GetMonitorSetting() *MonitorSetting {
 	monitorSetting.ChannelTestIdleMinutes = NormalizeChannelTestIdleMinutes(monitorSetting.ChannelTestIdleMinutes)
 	monitorSetting.ConsecutiveFailureDisableThreshold = NormalizeConsecutiveFailureDisableThreshold(monitorSetting.ConsecutiveFailureDisableThreshold)
 	monitorSetting.RecoveryBackoffMaxMinutes = NormalizeRecoveryBackoffMaxMinutes(monitorSetting.RecoveryBackoffMaxMinutes)
+	monitorSetting.ChannelNotifyCooldownMinutes = NormalizeChannelNotifyCooldownMinutes(monitorSetting.ChannelNotifyCooldownMinutes)
 	return &monitorSetting
 }
 
@@ -203,6 +214,24 @@ func ValidateRecoveryBackoffMaxMinutes(value string) error {
 	minutes, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || minutes < MinRecoveryBackoffMaxMinutes || minutes > MaxRecoveryBackoffMaxMinutes {
 		return fmt.Errorf("recovery backoff max minutes must be between %d and %d", MinRecoveryBackoffMaxMinutes, MaxRecoveryBackoffMaxMinutes)
+	}
+	return nil
+}
+
+func NormalizeChannelNotifyCooldownMinutes(minutes int) int {
+	if minutes < MinChannelNotifyCooldownMinutes {
+		return MinChannelNotifyCooldownMinutes
+	}
+	if minutes > MaxChannelNotifyCooldownMinutes {
+		return MaxChannelNotifyCooldownMinutes
+	}
+	return minutes
+}
+
+func ValidateChannelNotifyCooldownMinutes(value string) error {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || minutes < MinChannelNotifyCooldownMinutes || minutes > MaxChannelNotifyCooldownMinutes {
+		return fmt.Errorf("channel notify cooldown minutes must be between %d and %d", MinChannelNotifyCooldownMinutes, MaxChannelNotifyCooldownMinutes)
 	}
 	return nil
 }

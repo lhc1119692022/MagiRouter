@@ -36,7 +36,7 @@ function makeLog(): UsageLog {
   }
 }
 
-function renderDialog(isAdmin: boolean) {
+function renderDialog(isAdmin: boolean, overrides: Partial<UsageLog> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -45,7 +45,7 @@ function renderDialog(isAdmin: boolean) {
       <DetailsDialog
         open
         onOpenChange={() => undefined}
-        log={makeLog()}
+        log={{ ...makeLog(), ...overrides }}
         isAdmin={isAdmin}
         isRoot={false}
       />
@@ -66,6 +66,85 @@ test('DetailsDialog shows upstream_request_id and channel for admin users', () =
 
   expect(screen.getByText('local-req-123')).toBeTruthy()
   expect(screen.getByText('upstream-req-secret-999')).toBeTruthy()
+})
+
+test('DetailsDialog hides upstream model and disclaimer for non-admin users', () => {
+  renderDialog(false, {
+    other: JSON.stringify({
+      status_code: 200,
+      is_model_mapped: true,
+      upstream_model_name: 'internal-mapped-model',
+      response_model: {
+        requested_model: 'gpt-5',
+        upstream_model: 'internal-mapped-model',
+        returned_model: 'unexpected-returned-model',
+      },
+    }),
+  })
+
+  expect(screen.getByText('Request Model')).toBeTruthy()
+  expect(screen.getAllByText('Response Model').length).toBeGreaterThan(0)
+  expect(screen.getByText('unexpected-returned-model')).toBeTruthy()
+  expect(
+    screen.getByText('Response model: unexpected-returned-model')
+  ).toBeTruthy()
+  expect(screen.queryByText('Upstream Model')).toBeNull()
+  expect(screen.queryByText('internal-mapped-model')).toBeNull()
+  expect(screen.queryByText('Actual Model')).toBeNull()
+  expect(
+    screen.queryByText(/this warning alone does not prove model substitution/)
+  ).toBeNull()
+})
+
+test('DetailsDialog shows upstream model and disclaimer for admin users', () => {
+  renderDialog(true, {
+    other: JSON.stringify({
+      status_code: 200,
+      is_model_mapped: true,
+      upstream_model_name: 'internal-mapped-model',
+      response_model: {
+        requested_model: 'gpt-5',
+        upstream_model: 'internal-mapped-model',
+        returned_model: 'unexpected-returned-model',
+      },
+    }),
+  })
+
+  expect(screen.getByText('Request Model')).toBeTruthy()
+  expect(screen.getByText('Upstream Model')).toBeTruthy()
+  expect(screen.getByText('internal-mapped-model')).toBeTruthy()
+  expect(screen.getByText('unexpected-returned-model')).toBeTruthy()
+  expect(
+    screen.getByText(/this warning alone does not prove model substitution/)
+  ).toBeTruthy()
+})
+
+test('DetailsDialog hides fallback Model Mapping section for non-admin users', () => {
+  renderDialog(false, {
+    other: JSON.stringify({
+      status_code: 200,
+      is_model_mapped: true,
+      upstream_model_name: 'internal-mapped-model',
+    }),
+  })
+
+  expect(screen.queryByText('Model Mapping')).toBeNull()
+  expect(screen.queryByText('Actual Model')).toBeNull()
+  expect(screen.queryByText('internal-mapped-model')).toBeNull()
+})
+
+test('DetailsDialog shows fallback Model Mapping section for admin users', () => {
+  renderDialog(true, {
+    other: JSON.stringify({
+      status_code: 200,
+      is_model_mapped: true,
+      upstream_model_name: 'internal-mapped-model',
+    }),
+  })
+
+  expect(screen.getByText('Model Mapping')).toBeTruthy()
+  expect(screen.getByText('Actual Model')).toBeTruthy()
+  expect(screen.getByText('internal-mapped-model')).toBeTruthy()
 })
 
 test('buildApiParams strips upstream_request_id and channel for non-admin users', () => {

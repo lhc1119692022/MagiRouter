@@ -1,6 +1,9 @@
 package perfmetrics
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	ModelKindText          = "text"
@@ -53,6 +56,7 @@ var imageModelKeywords = []string{
 	"mj_",
 	"dall-e",
 	"gpt-image",
+	"chatgpt-image",
 	"imagen",
 	"flux",
 	"sdxl",
@@ -62,6 +66,14 @@ var imageModelKeywords = []string{
 	"seedream",
 	"cogview",
 	"kolors",
+	"nano-banana",
+	"grok-imagine-image",
+	"qwen-image",
+	"z-image",
+	"wanx",
+	"-image-preview",
+	"-image-generation",
+	"image-edit",
 }
 
 var videoModelKeywords = []string{
@@ -75,13 +87,17 @@ var videoModelKeywords = []string{
 	"pika",
 	"hailuo",
 	"wan-",
+	"wan2.",
+	"wan_",
 	"seedance",
 	"cogvideo",
+	"grok-imagine-video",
 }
 
 var audioModelKeywords = []string{
 	"suno",
 	"tts-",
+	"-tts",
 	"realtime",
 	"audio-preview",
 	"cosyvoice",
@@ -225,17 +241,23 @@ func ClassifyModelCapabilities(modelName string, tags string, endpoints []string
 	return orderedCapabilities(seen)
 }
 
+// IsTextCapabilityModel reports whether a model supports text/reasoning
+// generation according to Model Plaza tags, declared endpoints, and name rules.
+func IsTextCapabilityModel(modelName string, tags string, endpoints []string) bool {
+	trimmed := strings.TrimSpace(modelName)
+	if trimmed == "" {
+		return false
+	}
+	return slices.Contains(ClassifyModelCapabilities(trimmed, tags, endpoints), ModelKindText)
+}
+
 // IsRandomTestExcludedByDefault reports whether a model belongs to non-chat
-// media or moderation families that should be skipped by default when randomly
+// media, embedding, rerank, or moderation families that should be skipped by default when
 // sampling a channel's models for active health checks.
 func IsRandomTestExcludedByDefault(modelName string) bool {
 	lower := strings.ToLower(strings.TrimSpace(modelName))
 	if lower == "" {
 		return true
 	}
-	kind := ClassifyModelKind(lower)
-	if kind == ModelKindImage || kind == ModelKindVideo || kind == ModelKindAudio || kind == ModelKindTranscription {
-		return true
-	}
-	return strings.Contains(lower, "moderation")
+	return ClassifyModelKind(lower) != ModelKindText
 }

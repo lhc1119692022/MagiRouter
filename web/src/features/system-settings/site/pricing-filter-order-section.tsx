@@ -274,65 +274,113 @@ function PricingFilterOrderEditor(props: {
     () => serializePricingFilterOrderConfig(props.initialConfig),
     [props.initialConfig]
   )
-  const draftSerialized = useMemo(
-    () => serializePricingFilterOrderConfig(draft),
-    [draft]
-  )
-  const isDirty = draftSerialized !== initialSerialized
 
-  const vendorItems = useMemo<FilterOrderItem[]>(() => {
+  const catalogVendors = useMemo(() => {
     const visibleVendorIds = new Set(
       pricing.models.map((model) => model.vendor_id)
     )
-    const catalogVendors =
-      visibleVendorIds.size > 0
-        ? pricing.vendors.filter((vendor) => visibleVendorIds.has(vendor.id))
-        : pricing.vendors
-    const mergedVendors = [...catalogVendors]
-    const seenNames = new Set(
-      mergedVendors.map((vendor) => vendor.name.toLowerCase())
-    )
-    let syntheticId = -1
-    for (const savedName of draft.vendors) {
-      if (seenNames.has(savedName.toLowerCase())) continue
-      seenNames.add(savedName.toLowerCase())
-      mergedVendors.push({ id: syntheticId--, name: savedName })
-    }
-    return sortCatalogVendors(mergedVendors, draft.vendors).map((vendor) => ({
-      id: vendor.name,
-      label: vendor.name,
-      iconKey: vendor.icon,
-    }))
-  }, [draft.vendors, pricing.models, pricing.vendors])
+    return visibleVendorIds.size > 0
+      ? pricing.vendors.filter((vendor) => visibleVendorIds.has(vendor.id))
+      : pricing.vendors
+  }, [pricing.models, pricing.vendors])
 
-  const groupItems = useMemo<FilterOrderItem[]>(() => {
-    const activeVendors = sortCatalogVendors(pricing.vendors, draft.vendors)
-    const rawGroupSet = new Set<string>()
+  const { effectiveVendors, staleVendorCount } = useMemo(() => {
+    if (!pricing.catalogReady || catalogVendors.length === 0) {
+      return { effectiveVendors: draft.vendors, staleVendorCount: 0 }
+    }
+    const canonicalByLower = new Map<string, string>()
+    for (const vendor of catalogVendors) {
+      canonicalByLower.set(vendor.name.toLowerCase(), vendor.name)
+    }
+    const next: string[] = []
+    const seen = new Set<string>()
+    let staleCount = 0
+    for (const savedName of draft.vendors) {
+      const canonical = canonicalByLower.get(savedName.toLowerCase())
+      if (!canonical) {
+        staleCount += 1
+        continue
+      }
+      const lower = canonical.toLowerCase()
+      if (seen.has(lower)) continue
+      seen.add(lower)
+      next.push(canonical)
+    }
+    return { effectiveVendors: next, staleVendorCount: staleCount }
+  }, [catalogVendors, draft.vendors, pricing.catalogReady])
+
+  const validGroups = useMemo(() => {
+    const groupSet = new Set<string>()
+    for (const group of Object.keys(pricing.usableGroup)) {
+      if (!EXCLUDED_GROUPS.includes(group)) {
+        groupSet.add(group)
+      }
+    }
     for (const model of pricing.models) {
       for (const group of model.enable_groups ?? []) {
         if (
           !EXCLUDED_GROUPS.includes(group) &&
           Object.hasOwn(pricing.usableGroup, group)
         ) {
-          rawGroupSet.add(group)
+          groupSet.add(group)
         }
       }
     }
-    if (rawGroupSet.size === 0) {
-      for (const group of Object.keys(pricing.usableGroup)) {
-        if (!EXCLUDED_GROUPS.includes(group)) rawGroupSet.add(group)
-      }
+    return groupSet
+  }, [pricing.models, pricing.usableGroup])
+
+  const { effectiveGroups, staleGroupCount } = useMemo(() => {
+    if (!pricing.catalogReady || validGroups.size === 0) {
+      return { effectiveGroups: draft.groups, staleGroupCount: 0 }
     }
+    const next: string[] = []
+    const seen = new Set<string>()
+    let staleCount = 0
     for (const savedGroup of draft.groups) {
-      if (!EXCLUDED_GROUPS.includes(savedGroup)) {
-        rawGroupSet.add(savedGroup)
+      if (!validGroups.has(savedGroup)) {
+        staleCount += 1
+        continue
       }
+      if (seen.has(savedGroup)) continue
+      seen.add(savedGroup)
+      next.push(savedGroup)
     }
-    const defaultGroups = sortCatalogGroups([...rawGroupSet], pricing.models, {
+    return { effectiveGroups: next, staleGroupCount: staleCount }
+  }, [draft.groups, pricing.catalogReady, validGroups])
+
+  const effectiveDraft = useMemo<PricingFilterOrderConfig>(
+    () => ({
+      ...draft,
+      vendors: effectiveVendors,
+      groups: effectiveGroups,
+    }),
+    [draft, effectiveGroups, effectiveVendors]
+  )
+
+  const draftSerialized = useMemo(
+    () => serializePricingFilterOrderConfig(effectiveDraft),
+    [effectiveDraft]
+  )
+  const isDirty = draftSerialized !== initialSerialized
+  const staleEntryCount = staleVendorCount + staleGroupCount
+
+  const vendorItems = useMemo<FilterOrderItem[]>(() => {
+    return sortCatalogVendors(catalogVendors, effectiveVendors).map(
+      (vendor) => ({
+        id: vendor.name,
+        label: vendor.name,
+        iconKey: vendor.icon,
+      })
+    )
+  }, [catalogVendors, effectiveVendors])
+
+  const groupItems = useMemo<FilterOrderItem[]>(() => {
+    const activeVendors = sortCatalogVendors(pricing.vendors, effectiveVendors)
+    const defaultGroups = sortCatalogGroups([...validGroups], pricing.models, {
       groupRatio: pricing.groupRatio,
       vendors: activeVendors,
     })
-    const orderedGroups = applyManualOrder(defaultGroups, draft.groups)
+    const orderedGroups = applyManualOrder(defaultGroups, effectiveGroups)
     return orderedGroups.map((groupName) => {
       const ratio = pricing.groupRatio[groupName]
       return {
@@ -342,12 +390,12 @@ function PricingFilterOrderEditor(props: {
       }
     })
   }, [
-    draft.groups,
-    draft.vendors,
+    effectiveGroups,
+    effectiveVendors,
     pricing.groupRatio,
     pricing.models,
-    pricing.usableGroup,
     pricing.vendors,
+    validGroups,
   ])
 
   const capabilityItems = useMemo<FilterOrderItem[]>(() => {
@@ -396,6 +444,14 @@ function PricingFilterOrderEditor(props: {
             'Control the display order of filter rows on Model Square. Drag items or use the arrows to customize; leave a section on default order to keep automatic sorting.'
           )}
         </p>
+        {staleEntryCount > 0 ? (
+          <p className='text-xs text-amber-600 dark:text-amber-400'>
+            {t(
+              'Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.',
+              { count: staleEntryCount }
+            )}
+          </p>
+        ) : null}
       </div>
 
       <div className='grid min-w-0 gap-4'>
@@ -405,7 +461,7 @@ function PricingFilterOrderEditor(props: {
             'Default: sorted alphabetically (A–Z). Any new manufacturers not pinned here follow automatically in alphabetical order.'
           )}
           items={vendorItems}
-          isManual={draft.vendors.length > 0}
+          isManual={effectiveVendors.length > 0}
           disabled={save.isPending}
           onReorder={(nextIds) =>
             setDraft((previous) => ({ ...previous, vendors: nextIds }))
@@ -421,7 +477,7 @@ function PricingFilterOrderEditor(props: {
             'Default: clustered by manufacturer order and series multiplier ascending. Customize here to pin promotional or key groups first.'
           )}
           items={groupItems}
-          isManual={draft.groups.length > 0}
+          isManual={effectiveGroups.length > 0}
           disabled={save.isPending}
           onReorder={(nextIds) =>
             setDraft((previous) => ({ ...previous, groups: nextIds }))

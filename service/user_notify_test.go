@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/glebarez/sqlite"
@@ -107,13 +109,21 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
 	fetch := system_setting.GetFetchSetting()
 	previousFetch := *fetch
+	monitorSetting := operation_setting.GetMonitorSetting()
+	previousMonitor := *monitorSetting
+	ResetChannelNotifyCooldownForTest()
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
 		constant.NotifyLimitCount = previousNotifyLimit
 		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
 		*fetch = previousFetch
+		*monitorSetting = previousMonitor
+		ResetChannelNotifyCooldownForTest()
 	})
+	monitorSetting.ChannelNotifyOnlyCritical = false
+	monitorSetting.ChannelNotifyOnEnable = true
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := database.DB()
@@ -188,4 +198,220 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 			"channel_test 通道测试完成",
 		},
 	}, received)
+}
+
+func setupChannelNotifyFilterTest(t *testing.T) (*gorm.DB, func() []WebhookPayload, func()) {
+	t.Helper()
+	previousDB := model.DB
+	previousCache, previousRedis := common.MemoryCacheEnabled, common.RedisEnabled
+	previousNotifyLimit := constant.NotifyLimitCount
+	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
+	previousKeywords := append([]string(nil), operation_setting.AutomaticDisableKeywords...)
+	previousNow := channelNotifyNow
+	fetch := system_setting.GetFetchSetting()
+	previousFetch := *fetch
+	monitorSetting := operation_setting.GetMonitorSetting()
+	previousMonitor := *monitorSetting
+	ResetChannelNotifyCooldownForTest()
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
+		constant.NotifyLimitCount = previousNotifyLimit
+		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
+		operation_setting.AutomaticDisableKeywords = previousKeywords
+		channelNotifyNow = previousNow
+		*fetch = previousFetch
+		*monitorSetting = previousMonitor
+		ResetChannelNotifyCooldownForTest()
+	})
+
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}))
+	model.DB = database
+	common.MemoryCacheEnabled, common.RedisEnabled = false, false
+	constant.NotifyLimitCount = 100
+	monitorSetting.ChannelNotifyOnlyCritical = true
+	monitorSetting.ChannelNotifyOnEnable = false
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
+
+	var mutex sync.Mutex
+	var payloads []WebhookPayload
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload WebhookPayload
+		if err := common.DecodeJson(r.Body, &payload); err == nil {
+			mutex.Lock()
+			payloads = append(payloads, payload)
+			mutex.Unlock()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	httpClient, system_setting.WorkerUrl = server.Client(), ""
+	fetch.EnableSSRFProtection = false
+
+	settingBytes, err := common.Marshal(dto.UserSetting{
+		NotifyType: dto.NotifyTypeWebhook,
+		WebhookUrl: server.URL,
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.Create(&model.User{
+		Username: "root-watcher",
+		Role:     common.RoleRootUser,
+		Status:   common.UserStatusEnabled,
+		Setting:  string(settingBytes),
+		AffCode:  "root-watcher",
+	}).Error)
+
+	readPayloads := func() []WebhookPayload {
+		mutex.Lock()
+		defer mutex.Unlock()
+		return append([]WebhookPayload(nil), payloads...)
+	}
+	clearPayloads := func() {
+		mutex.Lock()
+		defer mutex.Unlock()
+		payloads = nil
+	}
+	return database, readPayloads, clearPayloads
+}
+
+func TestChannelNotifyFiltersTransientWithBackupVsLastChannel(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+
+	primary := &model.Channel{Name: "primary", Key: "k1", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	backup := &model.Channel{Name: "backup", Key: "k2", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, primary.Insert())
+	require.NoError(t, backup.Insert())
+
+	DisableChannel(types.ChannelError{ChannelId: primary.Id, ChannelName: primary.Name, AutoBan: true}, "consecutive upstream failures (3/3): status code: 502")
+	assert.Empty(t, readPayloads())
+
+	DisableChannel(types.ChannelError{ChannelId: backup.Id, ChannelName: backup.Name, AutoBan: true}, "response time 35s exceeded threshold 30s")
+	notices := readPayloads()
+	require.Len(t, notices, 1)
+	assert.Equal(t, formatNotifyType(backup.Id, common.ChannelStatusAutoDisabled), notices[0].Type)
+
+	clearPayloads()
+}
+
+func TestChannelNotifyCriticalReasonsAlwaysNotifyWithBackup(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	operation_setting.AutomaticDisableKeywords = []string{"custom fatal vendor outage"}
+
+	backup := &model.Channel{Name: "backup", Key: "backup-key", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, backup.Insert())
+
+	reasons := []string{
+		"upstream returned status code: 401",
+		"Insufficient balance for request",
+		"plugin_needs_login",
+		"upstream error: custom fatal vendor outage",
+	}
+	for index, reason := range reasons {
+		clearPayloads()
+		channel := &model.Channel{
+			Name:   fmt.Sprintf("critical-%d", index),
+			Key:    fmt.Sprintf("k-%d", index),
+			Type:   1,
+			Status: common.ChannelStatusEnabled,
+			Group:  "default",
+			Models: "gpt-4o",
+		}
+		require.NoError(t, channel.Insert())
+
+		DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, reason)
+		notices := readPayloads()
+		require.Len(t, notices, 1, "expected critical alert for reason %q", reason)
+		assert.Equal(t, formatNotifyType(channel.Id, common.ChannelStatusAutoDisabled), notices[0].Type)
+	}
+}
+
+func TestChannelNotifyMultiKeySingleKeyDisableSuppressed(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+
+	multi := &model.Channel{
+		Name:   "multi-key",
+		Key:    "fixture-key-1\nfixture-key-2",
+		Type:   1,
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "gpt-4o",
+		ChannelInfo: model.ChannelInfo{
+			IsMultiKey:   true,
+			MultiKeySize: 2,
+			MultiKeyMode: constant.MultiKeyModePolling,
+		},
+	}
+	require.NoError(t, multi.Insert())
+
+	DisableChannel(types.ChannelError{
+		ChannelId:   multi.Id,
+		ChannelName: multi.Name,
+		IsMultiKey:  true,
+		UsingKey:    "fixture-key-1",
+		AutoBan:     true,
+	}, "invalid_api_key")
+	assert.Empty(t, readPayloads())
+
+	clearPayloads()
+	DisableChannel(types.ChannelError{
+		ChannelId:   multi.Id,
+		ChannelName: multi.Name,
+		IsMultiKey:  true,
+		UsingKey:    "fixture-key-2",
+		AutoBan:     true,
+	}, "invalid_api_key")
+	notices := readPayloads()
+	require.Len(t, notices, 1)
+	assert.Equal(t, formatNotifyType(multi.Id, common.ChannelStatusAutoDisabled), notices[0].Type)
+}
+
+func TestChannelNotifyEnableControlledBySetting(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	monitorSetting := operation_setting.GetMonitorSetting()
+
+	channel := &model.Channel{Name: "recoverable", Key: "k1", Type: 1, Status: common.ChannelStatusAutoDisabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, channel.Insert())
+
+	EnableChannel(channel.Id, "", channel.Name)
+	assert.Empty(t, readPayloads())
+
+	require.True(t, model.UpdateChannelStatus(channel.Id, "", common.ChannelStatusAutoDisabled, "timeout"))
+	clearPayloads()
+	monitorSetting.ChannelNotifyOnEnable = true
+	EnableChannel(channel.Id, "", channel.Name)
+	notices := readPayloads()
+	require.Len(t, notices, 1)
+	assert.Equal(t, formatNotifyType(channel.Id, common.ChannelStatusEnabled), notices[0].Type)
+}
+
+func TestChannelNotifyCooldownSuppressesRepeatedAlerts(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	monitorSetting := operation_setting.GetMonitorSetting()
+	monitorSetting.ChannelNotifyCooldownMinutes = 60
+
+	currentTime := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	channelNotifyNow = func() time.Time { return currentTime }
+
+	channel := &model.Channel{Name: "flapping", Key: "k1", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, channel.Insert())
+
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	require.Len(t, readPayloads(), 1)
+
+	clearPayloads()
+	require.True(t, model.UpdateChannelStatus(channel.Id, "", common.ChannelStatusEnabled, ""))
+	currentTime = currentTime.Add(30 * time.Minute)
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	assert.Empty(t, readPayloads())
+
+	require.True(t, model.UpdateChannelStatus(channel.Id, "", common.ChannelStatusEnabled, ""))
+	currentTime = currentTime.Add(30 * time.Minute)
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	require.Len(t, readPayloads(), 1)
 }

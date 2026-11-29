@@ -10159,6 +10159,17 @@
     "Select models to exclude or add custom ones": "Select models to exclude or add custom ones",
     "Except models: {{models}}": "Except models: {{models}}",
     "Request plugin instance {{name}} cannot both include and exclude groups": "Request plugin instance {{name}} cannot both include and exclude groups",
-    "Request plugin instance {{name}} cannot both include and exclude models": "Request plugin instance {{name}} cannot both include and exclude models"
+    "Request plugin instance {{name}} cannot both include and exclude models": "Request plugin instance {{name}} cannot both include and exclude models",
+    "Critical channel alerts only": "Critical channel alerts only",
+    "Only alert on auth, quota, balance, or keyword failures, or when disabling a channel leaves a group and model with no other enabled channel.": "Only alert on auth, quota, balance, or keyword failures, or when disabling a channel leaves a group and model with no other enabled channel.",
+    "Notify on channel auto-recovery": "Notify on channel auto-recovery",
+    "Send a notification when an automatically disabled channel recovers and is re-enabled.": "Send a notification when an automatically disabled channel recovers and is re-enabled.",
+    "Channel notification cooldown (minutes)": "Channel notification cooldown (minutes)",
+    "Notification cooldown must be between 0 and 1440 minutes": "Notification cooldown must be between 0 and 1440 minutes",
+    "Minimum interval between notifications for the same channel (0-1440). Set to 0 to disable per-channel cooldown.": "Minimum interval between notifications for the same channel (0-1440). Set to 0 to disable per-channel cooldown.",
+    "Cannot remove billing groups still used by enabled channels: {{groups}}": "Cannot remove billing groups still used by enabled channels: {{groups}}",
+    "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.": "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.",
+    "Groups not visible in model square": "Groups not visible in model square",
+    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square."
   }
 }

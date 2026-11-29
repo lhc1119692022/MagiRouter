@@ -55,6 +55,79 @@ func GetEnabledModels() []string {
 	return models
 }
 
+// FindGroupModelsWithoutEnabledChannel returns up to limit "group/model" pairs
+// from the given groups and models that have no other enabled ability row
+// outside excludeChannelId. Returns nil if DB is uninitialized or inputs are empty.
+func FindGroupModelsWithoutEnabledChannel(groups []string, models []string, excludeChannelId int, limit int) []string {
+	if DB == nil || len(groups) == 0 || len(models) == 0 {
+		return nil
+	}
+	uniqueGroups := make([]string, 0, len(groups))
+	seenGroups := make(map[string]struct{}, len(groups))
+	for _, group := range groups {
+		trimmed := strings.TrimSpace(group)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seenGroups[trimmed]; exists {
+			continue
+		}
+		seenGroups[trimmed] = struct{}{}
+		uniqueGroups = append(uniqueGroups, trimmed)
+	}
+	uniqueModels := make([]string, 0, len(models))
+	seenModels := make(map[string]struct{}, len(models))
+	for _, modelName := range models {
+		trimmed := strings.TrimSpace(modelName)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seenModels[trimmed]; exists {
+			continue
+		}
+		seenModels[trimmed] = struct{}{}
+		uniqueModels = append(uniqueModels, trimmed)
+	}
+	if len(uniqueGroups) == 0 || len(uniqueModels) == 0 {
+		return nil
+	}
+
+	groupCol := perfMetricGroupCol()
+	covered := make(map[string]struct{})
+	for _, modelChunk := range lo.Chunk(uniqueModels, 500) {
+		var rows []struct {
+			Group string `gorm:"column:group_name"`
+			Model string `gorm:"column:model"`
+		}
+		err := DB.Model(&Ability{}).
+			Select(groupCol+" AS group_name, model").
+			Where("enabled = ? AND channel_id != ? AND "+groupCol+" IN ? AND model IN ?", true, excludeChannelId, uniqueGroups, modelChunk).
+			Group(groupCol + ", model").
+			Scan(&rows).Error
+		if err != nil {
+			common.SysLog(common.LogText("failed to query enabled abilities for channel %d: %v", excludeChannelId, err))
+			return nil
+		}
+		for _, row := range rows {
+			covered[row.Group+"\x00"+row.Model] = struct{}{}
+		}
+	}
+
+	var uncovered []string
+	for _, group := range uniqueGroups {
+		for _, modelName := range uniqueModels {
+			if _, exists := covered[group+"\x00"+modelName]; exists {
+				continue
+			}
+			uncovered = append(uncovered, group+"/"+modelName)
+			if limit > 0 && len(uncovered) >= limit {
+				return uncovered
+			}
+		}
+	}
+	return uncovered
+}
+
 func GetEnabledModelGroups() ([]string, error) {
 	if DB == nil {
 		return nil, errors.New("database not initialized")

@@ -17,7 +17,10 @@ import {
   computeEffectiveDiscount,
 } from '../lib/catalog-quote'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const models: PricingModel[] = [
   {
@@ -178,21 +181,33 @@ test('supports single-row horizontal pagination and keyboard navigation for over
   expect(
     within(strip).queryByRole('button', { name: /promo-6/ })
   ).not.toBeInTheDocument()
+  expect(screen.queryByText('1/2')).not.toBeInTheDocument()
+  expect(screen.queryByText('2/2')).not.toBeInTheDocument()
 
   await user.click(nextBtn)
-  expect(within(strip).getAllByRole('button')).toHaveLength(3)
+  expect(within(strip).getAllByRole('button')).toHaveLength(5)
+  expect(within(strip).getByRole('button', { name: /promo-4/ })).toBeVisible()
   expect(within(strip).getByRole('button', { name: /promo-6/ })).toBeVisible()
-  expect(screen.getByText('2/2')).toBeVisible()
+  expect(within(strip).getByRole('button', { name: /promo-8/ })).toBeVisible()
+  expect(
+    within(strip).queryByRole('button', { name: /promo-3/ })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('2/2')).not.toBeInTheDocument()
 
   await user.click(nextBtn)
   expect(within(strip).getAllByRole('button')).toHaveLength(5)
   expect(within(strip).getByRole('button', { name: /promo-1/ })).toBeVisible()
-  expect(screen.getByText('1/2')).toBeVisible()
+  expect(
+    within(strip).queryByRole('button', { name: /promo-6/ })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('1/2')).not.toBeInTheDocument()
 
   await user.click(prevBtn)
-  expect(within(strip).getAllByRole('button')).toHaveLength(3)
+  expect(within(strip).getAllByRole('button')).toHaveLength(5)
+  expect(within(strip).getByRole('button', { name: /promo-4/ })).toBeVisible()
   expect(within(strip).getByRole('button', { name: /promo-6/ })).toBeVisible()
-  expect(screen.getByText('2/2')).toBeVisible()
+  expect(within(strip).getByRole('button', { name: /promo-8/ })).toBeVisible()
+  expect(screen.queryByText('2/2')).not.toBeInTheDocument()
 
   const groupButtons = within(strip).getAllByRole('button')
   groupButtons[0].focus()
@@ -200,7 +215,66 @@ test('supports single-row horizontal pagination and keyboard navigation for over
   expect(groupButtons[1]).toHaveFocus()
   await user.keyboard('{ArrowLeft}')
   expect(groupButtons[0]).toHaveFocus()
-  vi.unstubAllGlobals()
+})
+
+test('keeps all slots filled on the final page when only one extra group overflows', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal('innerWidth', 1280)
+  const sixGroupNames = [
+    'group-1',
+    'group-2',
+    'group-3',
+    'group-4',
+    'group-5',
+    'group-6',
+  ]
+  const usable: Record<string, { desc: string; ratio: number }> = {}
+  const ratios: Record<string, number> = {}
+  for (const [index, name] of sixGroupNames.entries()) {
+    const ratio = Number((0.1 * (index + 1)).toFixed(2))
+    usable[name] = { desc: `分组 ${index + 1}`, ratio }
+    ratios[name] = ratio
+  }
+
+  const comparison = buildBillingComparisonData(
+    [{ ...models[0], enable_groups: sixGroupNames }],
+    usable,
+    ratios
+  )
+  const root = createRootRoute()
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => (
+      <RoutesSection
+        comparison={comparison}
+        loading={false}
+        failed={false}
+        priceRate={1}
+      />
+    ),
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([home]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  render(<RouterProvider router={router} />)
+
+  const strip = await screen.findByRole('group', { name: '分组线路选择' })
+  const nextBtn = screen.getByRole('button', { name: '下一页分组' })
+  expect(within(strip).getAllByRole('button')).toHaveLength(5)
+  expect(within(strip).getByRole('button', { name: /group-1/ })).toBeVisible()
+  expect(screen.queryByText('1/2')).not.toBeInTheDocument()
+
+  await user.click(nextBtn)
+  expect(within(strip).getAllByRole('button')).toHaveLength(5)
+  expect(
+    within(strip).queryByRole('button', { name: /group-1/ })
+  ).not.toBeInTheDocument()
+  expect(within(strip).getByRole('button', { name: /group-2/ })).toBeVisible()
+  expect(within(strip).getByRole('button', { name: /group-6/ })).toBeVisible()
+  expect(screen.queryByText('2/2')).not.toBeInTheDocument()
 })
 
 test('computes accurate effective zhe and savings at 6.7 exchange rate across group multipliers', () => {

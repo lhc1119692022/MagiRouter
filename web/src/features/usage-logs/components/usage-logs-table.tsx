@@ -388,6 +388,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                   table={table}
                   isLoading={isLoadingData}
                   logCategory={logCategory}
+                  isAdmin={isAdmin}
                 />
               </div>
             }
@@ -446,6 +447,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                 table={table}
                 isLoading={isLoadingData}
                 logCategory={logCategory}
+                isAdmin={isAdmin}
               />
             </div>
           }

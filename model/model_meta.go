@@ -124,9 +124,16 @@ func FillModelSquareStates(rows []*Model, configured map[string][]int, connectio
 		names = append(names, name)
 	}
 	resolved := resolveModelMetadata(metadata, names)
+	visibleGroups := VisibleModelSquareGroups()
 	available := make(map[string]bool)
 	for _, connection := range connections {
-		available[connection.Model] = true
+		if connection.Group == "all" {
+			available[connection.Model] = true
+			continue
+		}
+		if _, ok := visibleGroups[connection.Group]; ok {
+			available[connection.Model] = true
+		}
 	}
 	states := make(map[string]ModelSquareState, len(names))
 	for _, name := range names {

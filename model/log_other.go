@@ -226,6 +226,54 @@ func normalizeLegacyRejectReason(values map[string]json.RawMessage) bool {
 	return true
 }
 
+func responseModelMatchesCandidate(returned, expected string) bool {
+	expected = strings.ToLower(expected)
+	if expected == "" {
+		return false
+	}
+	returned = strings.ToLower(returned)
+	return strings.HasPrefix(returned, expected) || strings.HasSuffix(returned, expected)
+}
+
+func sanitizeUserResponseModel(values map[string]json.RawMessage) bool {
+	rawResponseModel, exists := values["response_model"]
+	if !exists {
+		return false
+	}
+
+	var observation struct {
+		RequestedModel string `json:"requested_model"`
+		UpstreamModel  string `json:"upstream_model"`
+		ReturnedModel  string `json:"returned_model"`
+	}
+	if err := common.Unmarshal(rawResponseModel, &observation); err != nil ||
+		strings.TrimSpace(observation.ReturnedModel) == "" ||
+		observation.ReturnedModel == observation.RequestedModel {
+		delete(values, "response_model")
+		return true
+	}
+
+	originalMismatch := !responseModelMatchesCandidate(observation.ReturnedModel, observation.RequestedModel) &&
+		!responseModelMatchesCandidate(observation.ReturnedModel, observation.UpstreamModel)
+	userOnlyMismatch := !responseModelMatchesCandidate(observation.ReturnedModel, observation.RequestedModel)
+
+	sanitized := map[string]any{
+		"requested_model": observation.RequestedModel,
+		"returned_model":  observation.ReturnedModel,
+	}
+	if !originalMismatch && userOnlyMismatch {
+		sanitized["mismatch"] = false
+	}
+
+	encoded, err := common.Marshal(sanitized)
+	if err != nil {
+		delete(values, "response_model")
+		return true
+	}
+	values["response_model"] = encoded
+	return true
+}
+
 // formatLogOtherJSON applies the role projection while keeping untouched JSON
 // values as RawMessage. This preserves integers larger than JavaScript's safe
 // range instead of round-tripping them through float64.
@@ -244,7 +292,13 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 
 	changed := false
 	if visibility == logOtherVisibilityUser {
-		for _, key := range []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey} {
+		for _, key := range []string{
+			logOtherAdminInfoKey,
+			logOtherRootInfoKey,
+			logOtherAuditInfoKey,
+			"is_model_mapped",
+			"upstream_model_name",
+		} {
 			if _, exists := values[key]; exists {
 				delete(values, key)
 				changed = true
@@ -255,6 +309,9 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 				delete(values, key)
 				changed = true
 			}
+		}
+		if sanitizeUserResponseModel(values) {
+			changed = true
 		}
 	} else {
 		changed = normalizeLegacyRejectReason(values)

@@ -87,4 +87,21 @@ describe('isResponseModelMismatch', () => {
     expect(isResponseModelMismatch(undefined)).toBe(false)
     expect(isResponseModelMismatch(observation(''))).toBe(false)
   })
+
+  test('respects explicit mismatch override when upstream_model is omitted', () => {
+    expect(
+      isResponseModelMismatch({
+        requested_model: 'requested',
+        returned_model: 'mapped',
+        mismatch: false,
+      })
+    ).toBe(false)
+    expect(
+      isResponseModelMismatch({
+        requested_model: 'requested',
+        returned_model: 'requested',
+        mismatch: true,
+      })
+    ).toBe(true)
+  })
 })

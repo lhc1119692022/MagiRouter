@@ -35,6 +35,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/MoeForge/moego/ojson"
@@ -1137,15 +1138,33 @@ type channelTestSummary struct {
 }
 
 func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, disableThreshold int64) channelTestSummary {
+	return testChannelForHealthCheckWithOptions(ctx, channel, testUserID, allowDisable, recordRecoveryBackoff, disableThreshold, false, nil)
+}
+
+func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, disableThreshold int64, automaticOnly bool, capabilityHints map[string]model.ModelCapabilityHint) channelTestSummary {
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	monitorSetting := operation_setting.GetMonitorSetting()
-	chosenModel := selectChannelTestModel(
-		channel,
-		"",
-		monitorSetting.ChannelTestModelStrategy,
-		monitorSetting.ChannelTestExcludeModels,
-	)
+	var chosenModel string
+	if automaticOnly {
+		var ok bool
+		chosenModel, ok = selectAutomaticChannelTestModel(
+			channel,
+			monitorSetting.ChannelTestModelStrategy,
+			monitorSetting.ChannelTestExcludeModels,
+			capabilityHints,
+		)
+		if !ok {
+			return summary
+		}
+	} else {
+		chosenModel = selectChannelTestModel(
+			channel,
+			"",
+			monitorSetting.ChannelTestModelStrategy,
+			monitorSetting.ChannelTestExcludeModels,
+		)
+	}
 	if !tryAcquireChannelHealthCheckSlot(channel.Id, chosenModel) {
 		return summary
 	}
@@ -1404,6 +1423,10 @@ func runChannelTestWorkers(
 // concurrency and honors cancellation when a system-task runner loses its
 // lease.
 func performChannelTests(ctx context.Context, channels []*model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, concurrency int, report func(processed, total int)) channelTestSummary {
+	return performChannelTestsWithOptions(ctx, channels, testUserID, allowDisable, recordRecoveryBackoff, concurrency, false, nil, report)
+}
+
+func performChannelTestsWithOptions(ctx context.Context, channels []*model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, concurrency int, automaticOnly bool, capabilityHints map[string]model.ModelCapabilityHint, report func(processed, total int)) channelTestSummary {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1416,7 +1439,7 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 		channels,
 		concurrency,
 		func(ctx context.Context, channel *model.Channel) channelTestSummary {
-			return testChannelForHealthCheck(ctx, channel, testUserID, allowDisable, recordRecoveryBackoff, disableThreshold)
+			return testChannelForHealthCheckWithOptions(ctx, channel, testUserID, allowDisable, recordRecoveryBackoff, disableThreshold, automaticOnly, capabilityHints)
 		},
 		report,
 	)
@@ -1445,7 +1468,16 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	}
 	selected := selectChannelsForAutomaticTest(channels, mode)
 	monitorSetting := operation_setting.GetMonitorSetting()
-	if !notify {
+	automaticOnly := !notify
+	var capabilityHints map[string]model.ModelCapabilityHint
+	if automaticOnly {
+		capabilityHints = collectChannelModelCapabilityHints(selected)
+		selected = filterChannelsWithAutomaticTestModel(
+			selected,
+			monitorSetting.ChannelTestModelStrategy,
+			monitorSetting.ChannelTestExcludeModels,
+			capabilityHints,
+		)
 		nowUnix := time.Now().Unix()
 		selected = filterChannelsByScheduledCooldown(selected, mode, monitorSetting.AutoTestChannelMinutes, nowUnix)
 		selected = filterChannelsByIdleTraffic(selected, mode, monitorSetting.ChannelTestIdleMinutes, nowUnix)
@@ -1455,7 +1487,7 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
 	recordRecoveryBackoff := !notify && monitorSetting.RecoveryBackoffMaxMinutes > 0
 	concurrency := monitorSetting.ChannelTestConcurrency
-	summary := performChannelTests(ctx, selected, testUserID, allowDisable, recordRecoveryBackoff, concurrency, report)
+	summary := performChannelTestsWithOptions(ctx, selected, testUserID, allowDisable, recordRecoveryBackoff, concurrency, automaticOnly, capabilityHints, report)
 	if notify && (ctx == nil || ctx.Err() == nil) {
 		service.NotifyChannelWatchers(dto.NotifyTypeChannelTest, func(lang string) (string, string) {
 			return i18n.Translate(lang, i18n.MsgChannelTestCompletedSubject), i18n.Translate(lang, i18n.MsgChannelTestCompletedContent)
@@ -1495,6 +1527,119 @@ func shouldExcludeFromRandomChannelTest(modelName string, customKeywords []strin
 		}
 	}
 	return false
+}
+
+func collectChannelModelCapabilityHints(channels []*model.Channel) map[string]model.ModelCapabilityHint {
+	if len(channels) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	names := make([]string, 0, len(channels)*2)
+	addName := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		if _, ok := seen[trimmed]; !ok {
+			seen[trimmed] = struct{}{}
+			names = append(names, trimmed)
+		}
+		if normalized := ratio_setting.RoutingMatchModelName(trimmed); normalized != "" && normalized != trimmed {
+			if _, ok := seen[normalized]; !ok {
+				seen[normalized] = struct{}{}
+				names = append(names, normalized)
+			}
+		}
+	}
+	for _, channel := range channels {
+		if channel == nil {
+			continue
+		}
+		if channel.TestModel != nil {
+			addName(*channel.TestModel)
+		}
+		for _, modelName := range channel.GetModels() {
+			addName(modelName)
+		}
+	}
+	return model.GetModelCapabilityHintsByNames(names)
+}
+
+func lookupModelCapabilityHint(modelName string, hints map[string]model.ModelCapabilityHint) model.ModelCapabilityHint {
+	if len(hints) == 0 {
+		return model.ModelCapabilityHint{}
+	}
+	if hint, ok := hints[modelName]; ok {
+		return hint
+	}
+	if normalized := ratio_setting.RoutingMatchModelName(modelName); normalized != "" && normalized != modelName {
+		if hint, ok := hints[normalized]; ok {
+			return hint
+		}
+	}
+	return model.ModelCapabilityHint{}
+}
+
+func isModelEligibleForAutomaticChannelTest(modelName string, customKeywords []string, hints map[string]model.ModelCapabilityHint) bool {
+	trimmed := strings.TrimSpace(modelName)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, keyword := range customKeywords {
+		if keyword != "" && strings.Contains(lower, keyword) {
+			return false
+		}
+	}
+	hint := lookupModelCapabilityHint(trimmed, hints)
+	return perfmetrics.IsTextCapabilityModel(trimmed, hint.Tags, hint.Endpoints)
+}
+
+func selectAutomaticChannelTestModel(channel *model.Channel, strategy string, excludeRaw string, hints map[string]model.ModelCapabilityHint) (string, bool) {
+	if channel == nil {
+		return "", false
+	}
+	customExcludes := operation_setting.ParseChannelTestExcludeKeywords(excludeRaw)
+	rawModels := channel.GetModels()
+	candidates := make([]string, 0, len(rawModels))
+	for _, raw := range rawModels {
+		candidate := strings.TrimSpace(raw)
+		if candidate == "" || slices.Contains(candidates, candidate) {
+			continue
+		}
+		if !isModelEligibleForAutomaticChannelTest(candidate, customExcludes, hints) {
+			continue
+		}
+		candidates = append(candidates, candidate)
+	}
+	if operation_setting.NormalizeChannelTestModelStrategy(strategy) == operation_setting.ChannelTestModelStrategyRandom {
+		if len(candidates) > 0 {
+			return candidates[rand.IntN(len(candidates))], true
+		}
+	}
+	if channel.TestModel != nil {
+		pinned := strings.TrimSpace(*channel.TestModel)
+		if pinned != "" && isModelEligibleForAutomaticChannelTest(pinned, customExcludes, hints) {
+			return pinned, true
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0], true
+	}
+	return "", false
+}
+
+func filterChannelsWithAutomaticTestModel(channels []*model.Channel, strategy string, excludeRaw string, hints map[string]model.ModelCapabilityHint) []*model.Channel {
+	if len(channels) == 0 {
+		return channels
+	}
+	filtered := make([]*model.Channel, 0, len(channels))
+	for _, channel := range channels {
+		if _, ok := selectAutomaticChannelTestModel(channel, strategy, excludeRaw, hints); ok {
+			filtered = append(filtered, channel)
+		}
+	}
+	return filtered
 }
 
 // filterChannelsByScheduledCooldown skips enabled channels that were already

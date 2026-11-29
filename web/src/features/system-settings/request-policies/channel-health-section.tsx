@@ -82,6 +82,9 @@ const MAX_CHANNEL_TEST_SAMPLE_PERCENT = 100
 const MIN_CHANNEL_TEST_IDLE_MINUTES = 0
 const MAX_CHANNEL_TEST_IDLE_MINUTES = 1440
 const DEFAULT_CHANNEL_TEST_IDLE_MINUTES = 30
+const MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 0
+const MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 1440
+const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 60
 
 const createChannelHealthSchema = (
   t: (key: string, options?: Record<string, unknown>) => string
@@ -134,6 +137,19 @@ const createChannelHealthSchema = (
             MAX_CHANNEL_TEST_IDLE_MINUTES,
             t('Idle cooldown must be between 0 and 1440 minutes')
           ),
+        channel_notify_only_critical: z.boolean(),
+        channel_notify_on_enable: z.boolean(),
+        channel_notify_cooldown_minutes: z.coerce
+          .number()
+          .int(t('Enter a non-negative integer'))
+          .min(
+            MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
+            t('Notification cooldown must be between 0 and 1440 minutes')
+          )
+          .max(
+            MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
+            t('Notification cooldown must be between 0 and 1440 minutes')
+          ),
       }),
     })
     .superRefine((values, ctx) => {
@@ -177,6 +193,9 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_test_sample_percent': number
   'monitor_setting.channel_test_exclude_models': string
   'monitor_setting.channel_test_idle_minutes': number
+  'monitor_setting.channel_notify_only_critical': boolean
+  'monitor_setting.channel_notify_on_enable': boolean
+  'monitor_setting.channel_notify_cooldown_minutes': number
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -222,6 +241,13 @@ const buildFormDefaults = (
     channel_test_idle_minutes:
       defaults['monitor_setting.channel_test_idle_minutes'] ??
       DEFAULT_CHANNEL_TEST_IDLE_MINUTES,
+    channel_notify_only_critical:
+      defaults['monitor_setting.channel_notify_only_critical'] ?? true,
+    channel_notify_on_enable:
+      defaults['monitor_setting.channel_notify_on_enable'] ?? false,
+    channel_notify_cooldown_minutes:
+      defaults['monitor_setting.channel_notify_cooldown_minutes'] ??
+      DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
   },
 })
 
@@ -258,6 +284,13 @@ const normalizeDefaults = (
   'monitor_setting.channel_test_idle_minutes':
     defaults['monitor_setting.channel_test_idle_minutes'] ??
     DEFAULT_CHANNEL_TEST_IDLE_MINUTES,
+  'monitor_setting.channel_notify_only_critical':
+    defaults['monitor_setting.channel_notify_only_critical'] ?? true,
+  'monitor_setting.channel_notify_on_enable':
+    defaults['monitor_setting.channel_notify_on_enable'] ?? false,
+  'monitor_setting.channel_notify_cooldown_minutes':
+    defaults['monitor_setting.channel_notify_cooldown_minutes'] ??
+    DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES,
 })
 
 const normalizeFormValues = (
@@ -287,6 +320,12 @@ const normalizeFormValues = (
     values.monitor_setting.channel_test_exclude_models.trim(),
   'monitor_setting.channel_test_idle_minutes':
     values.monitor_setting.channel_test_idle_minutes,
+  'monitor_setting.channel_notify_only_critical':
+    values.monitor_setting.channel_notify_only_critical,
+  'monitor_setting.channel_notify_on_enable':
+    values.monitor_setting.channel_notify_on_enable,
+  'monitor_setting.channel_notify_cooldown_minutes':
+    values.monitor_setting.channel_notify_cooldown_minutes,
 })
 
 export function ChannelHealthSection({
@@ -782,6 +821,90 @@ export function ChannelHealthSection({
                     <FormDescription>
                       {t(
                         'If an upstream error contains any of these keywords (case insensitive), the channel will be disabled automatically.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div className='flex min-w-0 flex-col gap-4'>
+            <h4 className='text-sm font-medium'>
+              {t('Channel notifications')}
+            </h4>
+            <SettingsFormGrid>
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_notify_only_critical'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Critical channel alerts only')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Only alert on auth, quota, balance, or keyword failures, or when disabling a channel leaves a group and model with no other enabled channel.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_notify_on_enable'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Notify on channel auto-recovery')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Send a notification when an automatically disabled channel recovers and is re-enabled.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_notify_cooldown_minutes'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Channel notification cooldown (minutes)')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES}
+                        max={MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Minimum interval between notifications for the same channel (0-1440). Set to 0 to disable per-channel cooldown.'
                       )}
                     </FormDescription>
                     <FormMessage />

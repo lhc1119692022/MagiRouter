@@ -192,24 +192,25 @@ export function RoutesSection(props: RoutesSectionProps) {
   const priceRateText = formatRateValue(priceRate)
   const bestSavingsLabel = bestRowDiscount?.savingsLabel ?? null
   const totalGroupPages = Math.max(1, Math.ceil(groups.length / groupsPerPage))
-  const safeGroupPage =
-    ((groupPage % totalGroupPages) + totalGroupPages) % totalGroupPages
+  const safeGroupPage = Math.min(Math.max(groupPage, 0), totalGroupPages - 1)
+  const maxGroupStart = Math.max(0, groups.length - groupsPerPage)
+  const groupWindowStart = Math.min(
+    safeGroupPage * groupsPerPage,
+    maxGroupStart
+  )
   const visibleGroups = useMemo(
-    () =>
-      groups.slice(
-        safeGroupPage * groupsPerPage,
-        safeGroupPage * groupsPerPage + groupsPerPage
-      ),
-    [groups, groupsPerPage, safeGroupPage]
+    () => groups.slice(groupWindowStart, groupWindowStart + groupsPerPage),
+    [groups, groupWindowStart, groupsPerPage]
   )
   const hasMultipleGroupPages = totalGroupPages > 1
   const groupGridColumns = Math.min(groupsPerPage, Math.max(1, groups.length))
 
   const cycleGroupPage = (direction: -1 | 1) => {
     if (!hasMultipleGroupPages) return
-    setGroupPage(
-      (prev) => (prev + direction + totalGroupPages) % totalGroupPages
-    )
+    setGroupPage((prev) => {
+      const current = Math.min(Math.max(prev, 0), totalGroupPages - 1)
+      return (current + direction + totalGroupPages) % totalGroupPages
+    })
   }
 
   const handleGroupStripKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -498,27 +499,19 @@ export function RoutesSection(props: RoutesSectionProps) {
                 </div>
 
                 {hasMultipleGroupPages && (
-                  <div className='billing-group-nav-end'>
-                    <span
-                      className='billing-group-page-indicator tabular-nums'
-                      aria-live='polite'
-                    >
-                      {safeGroupPage + 1}/{totalGroupPages}
-                    </span>
-                    <button
-                      type='button'
-                      className='billing-group-nav-btn'
-                      aria-label='下一页分组'
-                      onClick={() => cycleGroupPage(1)}
-                    >
-                      <HugeiconsIcon
-                        icon={ArrowRight01Icon}
-                        size={16}
-                        strokeWidth={2}
-                        aria-hidden='true'
-                      />
-                    </button>
-                  </div>
+                  <button
+                    type='button'
+                    className='billing-group-nav-btn'
+                    aria-label='下一页分组'
+                    onClick={() => cycleGroupPage(1)}
+                  >
+                    <HugeiconsIcon
+                      icon={ArrowRight01Icon}
+                      size={16}
+                      strokeWidth={2}
+                      aria-hidden='true'
+                    />
+                  </button>
                 )}
               </div>
             )}

@@ -786,8 +786,9 @@ export function useCommonLogsColumns(
             <div className='logs-model-top'>
               <ModelBadge
                 modelName={modelInfo.name}
-                actualModel={modelInfo.actualModel}
+                actualModel={isAdmin ? modelInfo.actualModel : undefined}
                 responseModel={modelInfo.responseModel}
+                showUpstreamDetails={isAdmin}
                 compactMismatchIcon
                 className='logs-editorial-model-badge'
               />

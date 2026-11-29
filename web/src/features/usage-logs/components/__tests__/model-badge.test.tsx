@@ -430,3 +430,56 @@ it.each([
     ).not.toBeInTheDocument()
   }
 )
+
+it('hides upstream model and disclaimer when showUpstreamDetails is false', async () => {
+  const user = userEvent.setup()
+  const returned = 'unexpected-returned-model'
+  render(
+    <ModelBadge
+      modelName='requested-model'
+      actualModel='mapped-model'
+      showUpstreamDetails={false}
+      responseModel={{
+        requested_model: 'requested-model',
+        upstream_model: 'mapped-model',
+        returned_model: returned,
+      }}
+    />
+  )
+  expect(screen.getByText(`Response model: ${returned}`)).toBeVisible()
+  await user.click(
+    screen.getByRole('button', {
+      name: `Model: requested-model, Response model: ${returned}`,
+    })
+  )
+  expect(await screen.findByText(returned)).toBeVisible()
+  expect(screen.getByText('Request Model')).toBeVisible()
+  expect(screen.getByText('Response Model')).toBeVisible()
+  expect(screen.queryByText('Upstream Model')).not.toBeInTheDocument()
+  expect(screen.queryByText('mapped-model')).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/this warning alone does not prove model substitution/)
+  ).not.toBeInTheDocument()
+})
+
+it('hides mapping-only popover and actual model when showUpstreamDetails is false', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  render(
+    <ModelBadge
+      modelName='requested-model'
+      actualModel='mapped-model'
+      showUpstreamDetails={false}
+      responseModel={{
+        requested_model: 'requested-model',
+        upstream_model: 'mapped-model',
+        returned_model: 'requested-model',
+      }}
+    />
+  )
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  await user.click(screen.getByText('requested-model'))
+  expect(copy).toHaveBeenCalledWith('requested-model')
+  expect(screen.queryByText('Actual Model:')).not.toBeInTheDocument()
+  expect(screen.queryByText('mapped-model')).not.toBeInTheDocument()
+})

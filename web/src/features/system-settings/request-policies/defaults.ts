@@ -39,6 +39,9 @@ export type HealthSettings = {
   'monitor_setting.channel_test_sample_percent': number
   'monitor_setting.channel_test_exclude_models': string
   'monitor_setting.channel_test_idle_minutes': number
+  'monitor_setting.channel_notify_only_critical': boolean
+  'monitor_setting.channel_notify_on_enable': boolean
+  'monitor_setting.channel_notify_cooldown_minutes': number
 }
 export type RequestPolicySettings = RetrySettings &
   HealthSettings &
@@ -61,6 +64,9 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_test_sample_percent': 100,
   'monitor_setting.channel_test_exclude_models': '',
   'monitor_setting.channel_test_idle_minutes': 30,
+  'monitor_setting.channel_notify_only_critical': true,
+  'monitor_setting.channel_notify_on_enable': false,
+  'monitor_setting.channel_notify_cooldown_minutes': 60,
   'channel_affinity_setting.enabled': false,
   'channel_affinity_setting.session_mode': '',
   'channel_affinity_setting.switch_on_success': true,

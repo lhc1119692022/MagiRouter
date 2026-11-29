@@ -70,6 +70,10 @@ export function ModelSquareStatus(props: { model: Model; detail?: boolean }) {
             'No configured channel models match this metadata rule.'
           )
         }
+      } else if ((props.model.bound_channels?.length ?? 0) > 0) {
+        description = t(
+          'Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.'
+        )
       }
       break
     default:

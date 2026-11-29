@@ -85,4 +85,17 @@ func TestClassifyModelCapabilities(t *testing.T) {
 		ClassifyModelCapabilities("custom-gen-v1", "", []string{"openai-video"}),
 	)
 	assert.True(t, IsRandomTestExcludedByDefault("whisper-1"))
+	assert.True(t, IsRandomTestExcludedByDefault("gpt-image-2.6-sunburst-备用"))
+	assert.True(t, IsRandomTestExcludedByDefault("nano-banana-pro-preview"))
+	assert.True(t, IsRandomTestExcludedByDefault("chatgpt-image-latest"))
+	assert.True(t, IsRandomTestExcludedByDefault("grok-imagine-image"))
+	assert.True(t, IsRandomTestExcludedByDefault("wan2.2-t2v"))
+	assert.True(t, IsRandomTestExcludedByDefault("text-embedding-3-large"))
+	assert.False(t, IsRandomTestExcludedByDefault("deepseek-v4.1-flash-1017"))
+
+	assert.True(t, IsTextCapabilityModel("deepseek-v4.1-flash-1017", "", nil))
+	assert.False(t, IsTextCapabilityModel("gpt-image-2.6-sunburst-备用", "", nil))
+	assert.False(t, IsTextCapabilityModel("custom-studio-v2", "@mr:catalog:v1=image", nil))
+	assert.False(t, IsTextCapabilityModel("custom-gen-v1", "", []string{"image-generation"}))
+	assert.True(t, IsTextCapabilityModel("custom-chat-v1", "@mr:catalog:v1=text", nil))
 }

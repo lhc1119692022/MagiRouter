@@ -78,6 +78,7 @@ function Fixture(props: {
         table={table}
         logCategory='common'
         isLoading={props.loading}
+        isAdmin={props.admin ?? true}
       />
     </>
   )
@@ -335,5 +336,72 @@ it('shows loading placeholders without displaying stale log fields', () => {
   )
   expect(
     screen.queryByRole('button', { name: /^Model:/ })
+  ).not.toBeInTheDocument()
+})
+
+it('hides upstream model and disclaimer when inspecting a non-admin mobile model badge', async () => {
+  const user = userEvent.setup()
+  renderLogs({
+    admin: false,
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          is_model_mapped: true,
+          upstream_model_name: 'mapped-model',
+          response_model: {
+            requested_model: longName,
+            upstream_model: 'mapped-model',
+            returned_model: 'unexpected-model',
+          },
+        }),
+      },
+    ],
+  })
+  await user.click(
+    screen.getByRole('button', {
+      name: `Model: ${longName}, Response model: unexpected-model`,
+    })
+  )
+  const dialog = await screen.findByRole('dialog', { name: 'Model' })
+  expect(
+    within(dialog).getByText('Response model: unexpected-model')
+  ).toBeVisible()
+  expect(within(dialog).getByText('Request Model')).toBeVisible()
+  expect(within(dialog).getByText('Response Model')).toBeVisible()
+  expect(within(dialog).getByText('unexpected-model')).toBeVisible()
+  expect(within(dialog).queryByText('Upstream Model')).not.toBeInTheDocument()
+  expect(within(dialog).queryByText('mapped-model')).not.toBeInTheDocument()
+  expect(
+    within(dialog).queryByText(
+      /this warning alone does not prove model substitution/
+    )
+  ).not.toBeInTheDocument()
+})
+
+it('does not open mapping-only model details for non-admin mobile cards', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  renderLogs({
+    admin: false,
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          is_model_mapped: true,
+          upstream_model_name:
+            'provider-production-mapped-model-with-a-long-name',
+        }),
+      },
+    ],
+  })
+  await user.click(screen.getByRole('button', { name: `Model: ${longName}` }))
+  expect(copy).toHaveBeenCalledWith(longName)
+  expect(
+    screen.queryByRole('dialog', { name: 'Model' })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Actual Model')).not.toBeInTheDocument()
+  expect(
+    screen.queryByText('provider-production-mapped-model-with-a-long-name')
   ).not.toBeInTheDocument()
 })
