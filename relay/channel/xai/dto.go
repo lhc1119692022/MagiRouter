@@ -13,15 +13,25 @@ type ChatCompletionResponse struct {
 	SystemFingerprint string                         `json:"system_fingerprint"`
 }
 
-// quality, size or style are not supported by xAI API at the moment.
+type ImageInput struct {
+	URL  string `json:"url"`
+	Type string `json:"type,omitempty"`
+}
+
+type ImageOutputOptions struct {
+	UploadURLs []string `json:"upload_urls"`
+}
+
 type ImageRequest struct {
-	Model  string `json:"model"`
-	Prompt string `json:"prompt" binding:"required"`
-	N      int    `json:"n,omitempty"`
-	// Size           string          `json:"size,omitempty"`
-	// Quality        string          `json:"quality,omitempty"`
-	ResponseFormat string `json:"response_format,omitempty"`
-	// Style          string          `json:"style,omitempty"`
-	// User           string          `json:"user,omitempty"`
-	// ExtraFields    json.RawMessage `json:"extra_fields,omitempty"`
+	Model          string              `json:"model"`
+	Prompt         string              `json:"prompt" binding:"required"`
+	N              *uint               `json:"n,omitempty"`
+	AspectRatio    string              `json:"aspect_ratio,omitempty"`
+	Resolution     string              `json:"resolution,omitempty"`
+	Quality        string              `json:"quality,omitempty"`
+	ResponseFormat string              `json:"response_format,omitempty"`
+	User           string              `json:"user,omitempty"`
+	Image          *ImageInput         `json:"image,omitempty"`
+	Images         []ImageInput        `json:"images,omitempty"`
+	Output         *ImageOutputOptions `json:"output,omitempty"`
 }

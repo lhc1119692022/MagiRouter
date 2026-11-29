@@ -81,6 +81,18 @@ describe('resolveImageModelProfile', () => {
       'gpt-image-2.6'
     )
     expect(resolveImageModelProfile('dall-e-3').family).toBe('openai-dall-e-3')
+    expect(resolveImageModelProfile('grok-imagine-image-2.0').family).toBe(
+      'grok-imagine-image-2.0'
+    )
+    expect(resolveImageModelProfile('grok-imagine-image').family).toBe(
+      'grok-imagine-image'
+    )
+    expect(resolveImageModelProfile('grok-imagine-image-pro').family).toBe(
+      'grok-imagine-image'
+    )
+    expect(resolveImageModelProfile('grok-2-image-1212').family).toBe(
+      'grok-2-image'
+    )
     expect(resolveImageModelProfile('catalog-image').family).toBe('openai')
   })
 })
@@ -163,6 +175,32 @@ describe('resolveSizeFromSpec', () => {
     expect(h % 64).toBe(0)
     expect(w / h).toBeGreaterThan(1.5)
     expect(computePixelsFromFormula('2K', '1:1')).toBe('2048x2048')
+
+    const grok20 = resolveImageModelProfile('grok-imagine-image-2.0')
+    expect(grok20.protocol).toBe('xai-image')
+    expect(grok20.isXaiImage).toBe(true)
+    expect(grok20.maxReferences).toBe(5)
+    expect(grok20.referenceRoutingMode).toBe('always-edits')
+    expect(grok20.resolutionTiers).toEqual(['1k', '2k'])
+    expect(grok20.sizeSpec.supportsCustomPixels).toBe(false)
+    expect(grok20.sizeSpec.aspectRatios).toContain('21:9')
+    expect(grok20.sizeSpec.aspectRatios).toContain('5:2')
+    expect(grok20.qualityOptions).toEqual(['auto', 'low', 'medium'])
+    expect(grok20.defaultQuality).toBe('auto')
+    expect(grok20.maxImageCount).toBe(10)
+    expect(grok20.outputFormats).toEqual([])
+    expect(grok20.supportsResponseFormat).toBe(true)
+
+    const grok10 = resolveImageModelProfile('grok-imagine-image')
+    expect(grok10.qualityOptions).toEqual([])
+    expect(grok10.sizeSpec.aspectRatios).not.toContain('21:9')
+    expect(grok10.sizeSpec.aspectRatios).not.toContain('5:2')
+
+    const grok2 = resolveImageModelProfile('grok-2-image-1212')
+    expect(grok2.maxReferences).toBe(0)
+    expect(grok2.resolutionTiers).toEqual([])
+    expect(grok2.sizeSpec.aspectRatios).toEqual([])
+    expect(grok2.qualityOptions).toEqual([])
   })
 })
 
@@ -861,5 +899,81 @@ describe('JSON payload parsing and form sync', () => {
     expect(syncedGemini.includeThoughts).toBe(true)
     expect(syncedGemini.webSearch).toBe(true)
     expect(syncedGemini.imageSearch).toBe(true)
+  })
+
+  it('builds and syncs xAI grok-imagine-image payloads following official spec', () => {
+    const profile = resolveImageModelProfile('grok-imagine-image-2.0')
+    const defaults = createDefaultImageParams(profile)
+
+    const t2i = buildImageRequestPayload({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'London street art collage',
+      references: [],
+      profile,
+      params: defaults,
+    })
+    expect(t2i).toEqual({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'London street art collage',
+      resolution: '1k',
+      quality: 'auto',
+      n: 1,
+      response_format: 'url',
+    })
+    expect(t2i.size).toBeUndefined()
+    expect(t2i.output_format).toBeUndefined()
+    expect(t2i.aspect_ratio).toBeUndefined()
+
+    const singleEdit = buildImageRequestPayload({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'Render as pencil sketch',
+      references: ['https://cdn.example/a.png'],
+      profile,
+      params: {
+        ...defaults,
+        sizeTier: '2k',
+        aspectRatio: '5:2',
+        quality: 'medium',
+        imageCount: 2,
+        responseFormat: 'b64_json',
+      },
+    })
+    expect(singleEdit).toEqual({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'Render as pencil sketch',
+      image: { url: 'https://cdn.example/a.png', type: 'image_url' },
+      resolution: '2k',
+      aspect_ratio: '5:2',
+      quality: 'medium',
+      n: 2,
+      response_format: 'b64_json',
+    })
+    expect(extractReferencesFromPayload(singleEdit)).toEqual([
+      'https://cdn.example/a.png',
+    ])
+
+    const multiEdit = buildImageRequestPayload({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'Combine <IMAGE_0> and <IMAGE_1>',
+      references: ['https://cdn.example/a.png', 'https://cdn.example/b.png'],
+      profile,
+      params: defaults,
+    })
+    expect(multiEdit.image).toBeUndefined()
+    expect(multiEdit.images).toEqual([
+      { url: 'https://cdn.example/a.png', type: 'image_url' },
+      { url: 'https://cdn.example/b.png', type: 'image_url' },
+    ])
+    expect(extractReferencesFromPayload(multiEdit)).toEqual([
+      'https://cdn.example/a.png',
+      'https://cdn.example/b.png',
+    ])
+
+    const synced = syncImageParamsFromJson(singleEdit, profile, defaults)
+    expect(synced.sizeTier).toBe('2k')
+    expect(synced.aspectRatio).toBe('5:2')
+    expect(synced.quality).toBe('medium')
+    expect(synced.imageCount).toBe(2)
+    expect(synced.responseFormat).toBe('b64_json')
   })
 })

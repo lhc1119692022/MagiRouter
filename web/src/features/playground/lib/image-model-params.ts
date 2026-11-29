@@ -11,6 +11,9 @@ export type ImageModelFamily =
   | 'gpt-image-2'
   | 'gpt-image-1.5'
   | 'gpt-image-1-mini'
+  | 'grok-imagine-image-2.0'
+  | 'grok-imagine-image'
+  | 'grok-2-image'
   | 'openai-dall-e-3'
   | 'openai'
 
@@ -18,12 +21,14 @@ export type ImageModelProtocol =
   | 'seedream'
   | 'gpt-image'
   | 'gemini-image'
+  | 'xai-image'
   | 'openai-legacy'
 export type ImageSizeMode = 'tier' | 'pixels'
 export type ImageSizeStrategy =
   | 'lookup_table'
   | 'computed_formula'
   | 'discrete_presets'
+  | 'tier_and_ratio'
 export type ImageAspectRatio =
   | 'auto'
   | '1:1'
@@ -35,7 +40,14 @@ export type ImageAspectRatio =
   | '2:3'
   | '4:5'
   | '5:4'
+  | '1:2'
+  | '2:1'
+  | '9:19.5'
+  | '19.5:9'
+  | '9:20'
+  | '20:9'
   | '21:9'
+  | '5:2'
   | '1:4'
   | '4:1'
   | '1:8'
@@ -106,6 +118,7 @@ export interface ImageModelProfile {
   isSeedream: boolean
   isGptImage: boolean
   isGeminiImage: boolean
+  isXaiImage: boolean
   maxPromptLength: number
   maxReferences: number
   referenceRoutingMode: 'auto' | 'always-edits'
@@ -388,6 +401,35 @@ const GPT_IMAGE_2_ASPECT_RATIOS: readonly ImageAspectRatio[] = [
   '16:9',
   '9:16',
   '21:9',
+]
+
+const XAI_IMAGINE_1_ASPECT_RATIOS: readonly ImageAspectRatio[] = [
+  'auto',
+  '1:1',
+  '16:9',
+  '9:16',
+  '4:3',
+  '3:4',
+  '3:2',
+  '2:3',
+  '2:1',
+  '1:2',
+  '19.5:9',
+  '9:19.5',
+  '20:9',
+  '9:20',
+]
+
+const XAI_IMAGINE_2_ASPECT_RATIOS: readonly ImageAspectRatio[] = [
+  ...XAI_IMAGINE_1_ASPECT_RATIOS,
+  '21:9',
+  '5:2',
+]
+
+const XAI_IMAGINE_2_QUALITIES: readonly ImageQuality[] = [
+  'auto',
+  'low',
+  'medium',
 ]
 
 const GPT_IMAGE_2_PIXEL_TABLE: ImagePixelLookupTable = {
@@ -679,6 +721,36 @@ const OPENAI_DALLE3_SIZE_SPEC: ImageSizeSpec = {
   supportsCustomPixels: false,
 }
 
+const XAI_IMAGINE_1_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'tier_and_ratio',
+  resolutionTiers: ['1k', '2k'],
+  defaultTier: '1k',
+  aspectRatios: XAI_IMAGINE_1_ASPECT_RATIOS,
+  defaultAspectRatio: 'auto',
+  sizePresets: [],
+  supportsCustomPixels: false,
+}
+
+const XAI_IMAGINE_2_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'tier_and_ratio',
+  resolutionTiers: ['1k', '2k'],
+  defaultTier: '1k',
+  aspectRatios: XAI_IMAGINE_2_ASPECT_RATIOS,
+  defaultAspectRatio: 'auto',
+  sizePresets: [],
+  supportsCustomPixels: false,
+}
+
+const XAI_GROK_2_IMAGE_SIZE_SPEC: ImageSizeSpec = {
+  strategy: 'tier_and_ratio',
+  resolutionTiers: [],
+  defaultTier: '',
+  aspectRatios: [],
+  defaultAspectRatio: 'auto',
+  sizePresets: [],
+  supportsCustomPixels: false,
+}
+
 export function createFormulaSizeSpec(options?: {
   resolutionTiers?: readonly string[]
   defaultTier?: string
@@ -764,6 +836,22 @@ export function resolveSizeFromSpec(
   tier: string,
   aspectRatio: ImageAspectRatio
 ): string {
+  if (spec.strategy === 'tier_and_ratio') {
+    const safeTier = spec.resolutionTiers.includes(tier)
+      ? tier
+      : spec.defaultTier
+    const safeRatio = spec.aspectRatios.includes(aspectRatio)
+      ? aspectRatio
+      : spec.defaultAspectRatio
+    if (!safeTier && spec.aspectRatios.length === 0) {
+      return ''
+    }
+    if (!safeRatio || safeRatio === 'auto') {
+      return safeTier
+    }
+    return safeTier ? `${safeTier} · ${safeRatio}` : safeRatio
+  }
+
   const safeTier = spec.resolutionTiers.includes(tier) ? tier : spec.defaultTier
   const safeRatio = spec.aspectRatios.includes(aspectRatio)
     ? aspectRatio
@@ -857,6 +945,7 @@ const GPT_IMAGE_EXTENDED_QUALITIES: readonly ImageQuality[] = [
 
 const DEFAULT_EXTENDED_CAPABILITIES = {
   isGeminiImage: false,
+  isXaiImage: false,
   supportsWebSearch: false,
   supportsImageSearch: false,
   supportsGeminiResponseModalities: false,
@@ -1475,6 +1564,153 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsWatermark: false,
     supportsSafetyIdentifier: false,
   },
+  'grok-imagine-image-2.0': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'grok-imagine-image-2.0',
+    protocol: 'xai-image',
+    isSeedream: false,
+    isGptImage: false,
+    isXaiImage: true,
+    maxPromptLength: 4000,
+    maxReferences: 5,
+    referenceRoutingMode: 'always-edits',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: XAI_IMAGINE_2_SIZE_SPEC,
+    resolutionTiers: XAI_IMAGINE_2_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: XAI_IMAGINE_2_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: XAI_IMAGINE_2_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '',
+    defaultLayerSizeTier: '',
+    sizePresets: XAI_IMAGINE_2_SIZE_SPEC.sizePresets,
+    qualityOptions: XAI_IMAGINE_2_QUALITIES,
+    defaultQuality: 'auto',
+    maxImageCount: 10,
+    imageCountPresets: [1, 2, 4, 10],
+    outputFormats: [],
+    defaultOutputFormat: 'jpeg',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: true,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+  },
+  'grok-imagine-image': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'grok-imagine-image',
+    protocol: 'xai-image',
+    isSeedream: false,
+    isGptImage: false,
+    isXaiImage: true,
+    maxPromptLength: 4000,
+    maxReferences: 5,
+    referenceRoutingMode: 'always-edits',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: XAI_IMAGINE_1_SIZE_SPEC,
+    resolutionTiers: XAI_IMAGINE_1_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: XAI_IMAGINE_1_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: XAI_IMAGINE_1_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '',
+    defaultLayerSizeTier: '',
+    sizePresets: XAI_IMAGINE_1_SIZE_SPEC.sizePresets,
+    qualityOptions: [],
+    defaultQuality: 'auto',
+    maxImageCount: 10,
+    imageCountPresets: [1, 2, 4, 10],
+    outputFormats: [],
+    defaultOutputFormat: 'jpeg',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: true,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+  },
+  'grok-2-image': {
+    ...DEFAULT_EXTENDED_CAPABILITIES,
+    family: 'grok-2-image',
+    protocol: 'xai-image',
+    isSeedream: false,
+    isGptImage: false,
+    isXaiImage: true,
+    maxPromptLength: 4000,
+    maxReferences: 0,
+    referenceRoutingMode: 'always-edits',
+    supportsLayerDecomposition: false,
+    maxLayers: 0,
+    supportsLayerDecompositionOptions: false,
+    sizeSpec: XAI_GROK_2_IMAGE_SIZE_SPEC,
+    resolutionTiers: XAI_GROK_2_IMAGE_SIZE_SPEC.resolutionTiers,
+    layerResolutionTiers: [],
+    defaultSizeMode: 'tier',
+    defaultSizeTier: XAI_GROK_2_IMAGE_SIZE_SPEC.defaultTier,
+    defaultAspectRatio: XAI_GROK_2_IMAGE_SIZE_SPEC.defaultAspectRatio,
+    defaultPixelSize: '',
+    defaultLayerSizeTier: '',
+    sizePresets: XAI_GROK_2_IMAGE_SIZE_SPEC.sizePresets,
+    qualityOptions: [],
+    defaultQuality: 'auto',
+    maxImageCount: 10,
+    imageCountPresets: [1, 2, 4, 10],
+    outputFormats: [],
+    defaultOutputFormat: 'jpeg',
+    supportsOutputCompression: false,
+    backgroundOptions: [],
+    defaultBackground: 'auto',
+    moderationOptions: [],
+    defaultModeration: 'auto',
+    complexityOptions: [],
+    defaultComplexity: 'high',
+    inputFidelityOptions: [],
+    defaultInputFidelity: 'low',
+    styleOptions: [],
+    defaultStyle: 'vivid',
+    optimizePromptModes: [],
+    supportsResponseFormat: true,
+    supportsSequentialGeneration: false,
+    supportsStream: false,
+    maxPartialImages: 0,
+    supportsGifOptions: false,
+    supportsSvgOutput: false,
+    supportsWatermark: false,
+    supportsSafetyIdentifier: false,
+  },
   'openai-dall-e-3': {
     ...DEFAULT_EXTENDED_CAPABILITIES,
     family: 'openai-dall-e-3',
@@ -1625,6 +1861,19 @@ export function resolveImageModelProfile(
   if (/gpt[-_.\s]*image|chatgpt[-_.\s]*image/.test(normalized)) {
     return PROFILES['gpt-image-1.5']
   }
+  if (
+    /grok[-_.\s]*imagine[-_.\s]*image[-_.\s]*2([._-]0)?(?:$|[-_.\s])/.test(
+      normalized
+    )
+  ) {
+    return PROFILES['grok-imagine-image-2.0']
+  }
+  if (/grok[-_.\s]*imagine[-_.\s]*image/.test(normalized)) {
+    return PROFILES['grok-imagine-image']
+  }
+  if (/grok[-_.\s]*2[-_.\s]*image/.test(normalized)) {
+    return PROFILES['grok-2-image']
+  }
   if (/dall-e-3/.test(normalized)) {
     return PROFILES['openai-dall-e-3']
   }
@@ -1680,7 +1929,16 @@ export function createDefaultImageParams(
         )
 
   if (presetSize) {
-    if (profile.sizeSpec.strategy === 'discrete_presets') {
+    if (profile.sizeSpec.strategy === 'tier_and_ratio') {
+      const normalizedPreset = presetSize.trim().toLowerCase()
+      const matchedTier = profile.resolutionTiers.find(
+        (tier) => tier.toLowerCase() === normalizedPreset
+      )
+      if (matchedTier) {
+        sizeMode = 'tier'
+        sizeTier = matchedTier
+      }
+    } else if (profile.sizeSpec.strategy === 'discrete_presets') {
       const matchedPreset = profile.sizePresets.find(
         (item) => item.value.toLowerCase() === presetSize.trim().toLowerCase()
       )
@@ -2090,6 +2348,53 @@ export function buildImageRequestPayload(options: {
     return payload
   }
 
+  if (profile.protocol === 'xai-image') {
+    const payload: Record<string, unknown> = {
+      model,
+      prompt: trimmedPrompt,
+    }
+
+    const cleanedRefs = references.map((item) => item.trim()).filter(Boolean)
+    if (cleanedRefs.length === 1) {
+      payload.image = { url: cleanedRefs[0], type: 'image_url' }
+    } else if (cleanedRefs.length > 1) {
+      payload.images = cleanedRefs.map((url) => ({
+        url,
+        type: 'image_url',
+      }))
+    }
+
+    if (profile.resolutionTiers.length > 0) {
+      payload.resolution = profile.resolutionTiers.includes(params.sizeTier)
+        ? params.sizeTier
+        : profile.defaultSizeTier
+    }
+
+    if (profile.sizeSpec.aspectRatios.length > 0) {
+      const safeRatio = profile.sizeSpec.aspectRatios.includes(
+        params.aspectRatio
+      )
+        ? params.aspectRatio
+        : profile.defaultAspectRatio
+      if (safeRatio !== 'auto') {
+        payload.aspect_ratio = safeRatio
+      }
+    }
+
+    if (profile.qualityOptions.length > 0) {
+      payload.quality = profile.qualityOptions.includes(params.quality)
+        ? params.quality
+        : profile.defaultQuality
+    }
+
+    payload.n = clampInteger(params.imageCount, 1, profile.maxImageCount)
+    if (profile.supportsResponseFormat) {
+      payload.response_format = params.responseFormat
+    }
+
+    return payload
+  }
+
   const imageField = formatImageReferenceField(references)
 
   if (profile.protocol === 'openai-legacy') {
@@ -2269,7 +2574,8 @@ export function extractReferencesFromPayload(
         if (typeof item === 'string' && item.trim()) {
           urls.push(item.trim())
         } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-          const imageUrl = (item as Record<string, unknown>).image_url
+          const entry = item as Record<string, unknown>
+          const imageUrl = entry.url ?? entry.image_url
           if (typeof imageUrl === 'string' && imageUrl.trim()) {
             urls.push(imageUrl.trim())
           }
@@ -2290,6 +2596,13 @@ export function extractReferencesFromPayload(
       .filter((item): item is string => typeof item === 'string')
       .map((item) => item.trim())
       .filter(Boolean)
+  }
+  if (imageField && typeof imageField === 'object') {
+    const entry = imageField as Record<string, unknown>
+    const imageUrl = entry.url ?? entry.image_url
+    if (typeof imageUrl === 'string' && imageUrl.trim()) {
+      return [imageUrl.trim()]
+    }
   }
   return []
 }
@@ -2485,6 +2798,29 @@ export function syncImageParamsFromJson(
     }
     if (typeof layerOpts.text_recognition === 'boolean') {
       next.layerTextRecognition = layerOpts.text_recognition
+    }
+  }
+
+  if (profile.protocol === 'xai-image') {
+    if (typeof payload.resolution === 'string' && payload.resolution.trim()) {
+      const normalizedRes = payload.resolution.trim().toLowerCase()
+      const matchedTier = profile.resolutionTiers.find(
+        (tier) => tier.toLowerCase() === normalizedRes
+      )
+      if (matchedTier) {
+        next.sizeMode = 'tier'
+        next.sizeTier = matchedTier
+      }
+    }
+    if (
+      typeof payload.aspect_ratio === 'string' &&
+      profile.sizeSpec.aspectRatios.includes(
+        payload.aspect_ratio as ImageAspectRatio
+      )
+    ) {
+      next.aspectRatio = payload.aspect_ratio as ImageAspectRatio
+    } else if (!('aspect_ratio' in payload)) {
+      next.aspectRatio = 'auto'
     }
   }
 

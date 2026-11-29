@@ -377,6 +377,31 @@ describe('SiteOverview page', () => {
     expect(await screen.findByText('Site Overview')).toBeVisible()
     expect(await screen.findByText('98.80%')).toBeVisible()
     expect(screen.getByText('¥1,250.00')).toBeVisible()
+    const revenueDelta = screen.getByText('+¥250.00')
+    const requestsDelta = screen.getByText('+2.5K')
+    const rateDelta = screen.getByText('-0.3%')
+    const activeUsersDelta = screen.getByText('+18')
+    expect(revenueDelta).toBeVisible()
+    expect(requestsDelta).toBeVisible()
+    expect(rateDelta).toBeVisible()
+    expect(activeUsersDelta).toBeVisible()
+    for (const el of [
+      revenueDelta,
+      requestsDelta,
+      rateDelta,
+      activeUsersDelta,
+    ]) {
+      expect(el).toHaveClass('font-mono', 'text-base', 'sm:text-2xl')
+      expect(el).not.toHaveClass('rounded-md', 'px-1.5', 'py-0.5', 'text-xs')
+    }
+    expect(revenueDelta).toHaveClass('text-emerald-600')
+    expect(requestsDelta).toHaveClass('text-emerald-600')
+    expect(rateDelta).toHaveClass('text-amber-600')
+    expect(activeUsersDelta).toHaveClass('text-emerald-600')
+    expect(screen.queryByText('+25%')).not.toBeInTheDocument()
+    expect(screen.queryByText('+24.5%')).not.toBeInTheDocument()
+    expect(screen.queryByText('+15.3%')).not.toBeInTheDocument()
+    expect(screen.queryByText('-0.3 pp')).not.toBeInTheDocument()
     expect(screen.queryByText('Estimated Profit')).not.toBeInTheDocument()
     expect(screen.queryByText('Revenue & Profit')).not.toBeInTheDocument()
     expect(
@@ -465,5 +490,55 @@ describe('SiteOverview page', () => {
     await user.click(screen.getByRole('button', { name: /Retry|Try again/i }))
     expect(await screen.findByText('gpt-4o')).toBeVisible()
     expect(getSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows numeric deltas even when previous baseline is zero and omits unchanged deltas', async () => {
+    const edgeReport: SiteOverviewResponse = {
+      ...MOCK_REPORT,
+      finance: {
+        ...MOCK_REPORT.finance,
+        cash_revenue: 5,
+        prev_cash_revenue: 0,
+        cash_revenue_change_pct: null,
+      },
+      usage: {
+        ...MOCK_REPORT.usage,
+        total_requests: 96,
+        prev_requests: 760,
+        requests_change_pct: -87.4,
+      },
+      performance: {
+        ...MOCK_REPORT.performance,
+        success_rate: 97.42,
+        success_rate_delta: -1.99,
+        has_data: true,
+      },
+      users: {
+        ...MOCK_REPORT.users,
+        active_users: 2,
+        prev_active_users: 2,
+        active_users_change_pct: 0,
+      },
+    }
+
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        message: '',
+        data: edgeReport,
+      },
+    })
+
+    renderWithQuery(<SiteOverview />)
+
+    expect(await screen.findByText('¥5.00')).toBeVisible()
+    const revenueDelta = screen.getByText('+¥5.00')
+    const requestsDelta = screen.getByText('-664')
+    const rateDelta = screen.getByText('-1.99%')
+    expect(revenueDelta).toHaveClass('text-emerald-600')
+    expect(requestsDelta).toHaveClass('text-amber-600')
+    expect(rateDelta).toHaveClass('text-amber-600')
+    expect(screen.queryByText('-87.4%')).not.toBeInTheDocument()
+    expect(screen.queryByText('0%')).not.toBeInTheDocument()
   })
 })

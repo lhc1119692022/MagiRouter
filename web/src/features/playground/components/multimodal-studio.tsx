@@ -1451,13 +1451,26 @@ function MediaSession(
           'image'
         )
         const activeSize = getActiveImageSize(imageProfile, imageParams)
-        const sizeLabel =
-          activeSize === 'auto' && imageProfile.isGeminiImage
-            ? `${imageParams.sizeTier} · ${t('Auto')}`
-            : activeSize
+        let sizeLabel = activeSize
+        if (activeSize === 'auto' && imageProfile.isGeminiImage) {
+          sizeLabel = `${imageParams.sizeTier} · ${t('Auto')}`
+        } else if (imageProfile.isXaiImage) {
+          let ratioText = ''
+          if (imageProfile.sizeSpec.aspectRatios.length > 0) {
+            ratioText =
+              imageParams.aspectRatio === 'auto'
+                ? t('Auto')
+                : imageParams.aspectRatio
+          }
+          sizeLabel = [imageParams.sizeTier, ratioText]
+            .filter(Boolean)
+            .join(' · ')
+        }
         appendRunRecord(
           'done',
-          `生成 ${items.length} 张图像 · ${sizeLabel} · ${durationLabel}`
+          [`生成 ${items.length} 张图像`, sizeLabel, durationLabel]
+            .filter(Boolean)
+            .join(' · ')
         )
         return
       }
@@ -1610,7 +1623,9 @@ function MediaSession(
   const imageIntentLabel = t(getImageIntentLabelKey(effectiveImageRoute.intent))
   const videoStageBadge = `VIDEO · ${getVideoTaskLabel(videoTask)} · ${resolution}`
   const imageStageBadge =
-    imageProfile.isSeedream || imageProfile.isGeminiImage
+    imageProfile.isSeedream ||
+    imageProfile.isGeminiImage ||
+    (imageProfile.isXaiImage && imageProfile.qualityOptions.length === 0)
       ? `IMAGE · ${imageIntentLabel} · ${imageProfile.family}`
       : `IMAGE · ${imageIntentLabel} · ${imageParams.quality}`
   const stageModeBadge = mode === 'video' ? videoStageBadge : imageStageBadge
@@ -1621,6 +1636,22 @@ function MediaSession(
         ? t('Auto')
         : `${imageParams.aspectRatio} · ${formatPixelDisplay(activeImageSize)}`
     imageStageSpec = [imageParams.sizeTier, ratioDisplay]
+      .filter(Boolean)
+      .join(' · ')
+  } else if (imageProfile.isXaiImage) {
+    let ratioDisplay: string | null = null
+    if (imageProfile.sizeSpec.aspectRatios.length > 0) {
+      ratioDisplay =
+        imageParams.aspectRatio === 'auto' ? t('Auto') : imageParams.aspectRatio
+    }
+    imageStageSpec = [
+      imageParams.sizeTier || null,
+      ratioDisplay,
+      imageProfile.maxImageCount > 1
+        ? t('{{count}} image(s)', { count: imageParams.imageCount })
+        : null,
+      imageParams.responseFormat,
+    ]
       .filter(Boolean)
       .join(' · ')
   } else if (imageProfile.isSeedream) {

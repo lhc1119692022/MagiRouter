@@ -56,6 +56,13 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
     props.profile.supportsLayerDecomposition && props.params.layerDecomposition
   const sizeSpec = props.profile.sizeSpec
   const isDiscreteSize = sizeSpec.strategy === 'discrete_presets'
+  const isTierAndRatio = sizeSpec.strategy === 'tier_and_ratio'
+  const hasSizeControls =
+    layerMode ||
+    isDiscreteSize ||
+    sizeSpec.resolutionTiers.length > 0 ||
+    sizeSpec.aspectRatios.length > 0 ||
+    sizeSpec.supportsCustomPixels
   const isAutoTier =
     !layerMode &&
     !isDiscreteSize &&
@@ -253,6 +260,18 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
       )
     }
     if (props.params.sizeMode === 'tier') {
+      let resolvedSizeBadgeText = `${formatPixelDisplay(resolvedTierPixels)} px`
+      if (isTierAndRatio) {
+        const ratioDisplay =
+          props.params.aspectRatio === 'auto'
+            ? t('Auto')
+            : props.params.aspectRatio
+        resolvedSizeBadgeText = props.params.sizeTier
+          ? `${props.params.sizeTier} · ${ratioDisplay}`
+          : ratioDisplay
+      } else if (resolvedTierPixels === 'auto') {
+        resolvedSizeBadgeText = `${props.params.sizeTier} · ${t('Auto')}`
+      }
       return (
         <>
           {sizeSpec.resolutionTiers.length > 1 && (
@@ -312,16 +331,18 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
                 </SelectTrigger>
                 <SelectContent align='start' alignItemWithTrigger={false}>
                   {sizeSpec.aspectRatios.map((ratio) => {
-                    const ratioPixels = resolveSizeFromSpec(
-                      sizeSpec,
-                      props.params.sizeTier,
-                      ratio
-                    )
                     const ratioLabel = ratio === 'auto' ? t('Auto') : ratio
-                    const ratioSubtext =
-                      ratio === 'auto'
-                        ? t('Automatic')
-                        : formatPixelDisplay(ratioPixels)
+                    let ratioSubtext = ''
+                    if (ratio === 'auto') {
+                      ratioSubtext = t('Automatic')
+                    } else if (!isTierAndRatio) {
+                      const ratioPixels = resolveSizeFromSpec(
+                        sizeSpec,
+                        props.params.sizeTier,
+                        ratio
+                      )
+                      ratioSubtext = formatPixelDisplay(ratioPixels)
+                    }
                     return (
                       <SelectItem
                         key={ratio}
@@ -332,9 +353,11 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
                           <span className='pg-ratio-option-code tabular-nums'>
                             {ratioLabel}
                           </span>
-                          <span className='pg-ratio-option-px tabular-nums'>
-                            {ratioSubtext}
-                          </span>
+                          {ratioSubtext && (
+                            <span className='pg-ratio-option-px tabular-nums'>
+                              {ratioSubtext}
+                            </span>
+                          )}
                         </span>
                       </SelectItem>
                     )
@@ -345,11 +368,13 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
               <span
                 className='pg-resolved-size-badge tabular-nums'
                 data-testid='pg-resolved-pixel-size'
-                title={t('Resolved width and height sent to the API')}
+                title={
+                  isTierAndRatio
+                    ? t('Resolution tier')
+                    : t('Resolved width and height sent to the API')
+                }
               >
-                {resolvedTierPixels === 'auto'
-                  ? `${props.params.sizeTier} · ${t('Auto')}`
-                  : `${formatPixelDisplay(resolvedTierPixels)} px`}
+                {resolvedSizeBadgeText}
               </span>
             </div>
           )}
@@ -493,43 +518,45 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
         </div>
       )}
 
-      <div className='pg-field'>
-        <div className='pg-field-head'>
-          <span className='pg-field-label'>{t('Image size')}</span>
-          {!layerMode && sizeSpec.supportsCustomPixels && (
-            <div
-              className='pg-inline-switch'
-              role='group'
-              aria-label={t('Size mode')}
-            >
-              <button
-                type='button'
-                disabled={props.disabled}
-                className={cn(
-                  'pg-inline-switch-btn',
-                  props.params.sizeMode === 'tier' && 'is-active'
-                )}
-                onClick={() => handleSizeModeSwitch('tier')}
+      {hasSizeControls && (
+        <div className='pg-field'>
+          <div className='pg-field-head'>
+            <span className='pg-field-label'>{t('Image size')}</span>
+            {!layerMode && sizeSpec.supportsCustomPixels && (
+              <div
+                className='pg-inline-switch'
+                role='group'
+                aria-label={t('Size mode')}
               >
-                {t('Resolution tier')}
-              </button>
-              <button
-                type='button'
-                disabled={props.disabled}
-                className={cn(
-                  'pg-inline-switch-btn',
-                  props.params.sizeMode === 'pixels' && 'is-active'
-                )}
-                onClick={() => handleSizeModeSwitch('pixels')}
-              >
-                {t('Custom pixels')}
-              </button>
-            </div>
-          )}
-        </div>
+                <button
+                  type='button'
+                  disabled={props.disabled}
+                  className={cn(
+                    'pg-inline-switch-btn',
+                    props.params.sizeMode === 'tier' && 'is-active'
+                  )}
+                  onClick={() => handleSizeModeSwitch('tier')}
+                >
+                  {t('Resolution tier')}
+                </button>
+                <button
+                  type='button'
+                  disabled={props.disabled}
+                  className={cn(
+                    'pg-inline-switch-btn',
+                    props.params.sizeMode === 'pixels' && 'is-active'
+                  )}
+                  onClick={() => handleSizeModeSwitch('pixels')}
+                >
+                  {t('Custom pixels')}
+                </button>
+              </div>
+            )}
+          </div>
 
-        {renderSizeSelector()}
-      </div>
+          {renderSizeSelector()}
+        </div>
+      )}
 
       {props.profile.qualityOptions.length > 0 && (
         <div className='pg-field'>

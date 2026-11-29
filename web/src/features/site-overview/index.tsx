@@ -34,10 +34,12 @@ import { SiteOverviewCharts } from './components/site-overview-charts'
 import { SiteOverviewHealthRow } from './components/site-overview-health-row'
 import { SiteOverviewTables } from './components/site-overview-tables'
 import {
-  formatDeltaPercent,
   formatOverviewMoney,
-  formatRateDeltaPoints,
+  formatOverviewMoneyDelta,
+  formatRateDeltaPercent,
+  formatSignedCompactNumber,
   formatSignedInt,
+  formatSignedIntDelta,
 } from './lib/format'
 import type { SiteOverviewRange } from './types'
 
@@ -48,18 +50,21 @@ const RANGE_OPTIONS: { value: SiteOverviewRange; labelKey: string }[] = [
   { value: '90d', labelKey: '90d' },
 ]
 
-function inlineDeltaBadgeClass(
+const INLINE_DELTA_VALUE_CLASS =
+  'font-mono text-base font-semibold tracking-tight tabular-nums sm:text-2xl'
+
+function inlineDeltaTextClass(
   delta: number | null | undefined,
   invert = false
 ): string {
   if (delta == null || !Number.isFinite(delta) || delta === 0) {
-    return 'bg-muted text-muted-foreground'
+    return 'text-muted-foreground'
   }
   const favorable = invert ? delta < 0 : delta > 0
   if (favorable) {
-    return 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+    return 'text-emerald-600 dark:text-emerald-400'
   }
-  return 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+  return 'text-amber-600 dark:text-amber-400'
 }
 
 export function SiteOverview() {
@@ -112,16 +117,23 @@ export function SiteOverview() {
     [report?.trend]
   )
 
-  const reqDeltaText = formatDeltaPercent(usage?.requests_change_pct, locale)
-  const revenueDeltaText = formatDeltaPercent(
-    finance?.cash_revenue_change_pct,
+  const revenueDelta = finance
+    ? finance.cash_revenue - finance.prev_cash_revenue
+    : null
+  const reqDelta = usage ? usage.total_requests - usage.prev_requests : null
+  const rateDelta = perf?.has_data ? (perf.success_rate_delta ?? null) : null
+  const activeDelta = users
+    ? users.active_users - users.prev_active_users
+    : null
+
+  const revenueDeltaText = formatOverviewMoneyDelta(
+    revenueDelta,
+    symbol,
     locale
   )
-  const rateDeltaText = formatRateDeltaPoints(perf?.success_rate_delta, locale)
-  const activeDeltaText = formatDeltaPercent(
-    users?.active_users_change_pct,
-    locale
-  )
+  const reqDeltaText = formatSignedCompactNumber(reqDelta, locale)
+  const rateDeltaText = formatRateDeltaPercent(rateDelta, locale)
+  const activeDeltaText = formatSignedIntDelta(activeDelta, locale)
 
   const adminBadgeText = meta?.exclude_admin_users
     ? t('Admins excluded ({{count}})', { count: meta.excluded_admin_count })
@@ -313,7 +325,10 @@ export function SiteOverview() {
                 valueAddon={
                   revenueDeltaText && (
                     <span
-                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${inlineDeltaBadgeClass(finance?.cash_revenue_change_pct)}`}
+                      className={cn(
+                        INLINE_DELTA_VALUE_CLASS,
+                        inlineDeltaTextClass(revenueDelta)
+                      )}
                     >
                       {revenueDeltaText}
                     </span>
@@ -347,7 +362,10 @@ export function SiteOverview() {
                 valueAddon={
                   reqDeltaText && (
                     <span
-                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${inlineDeltaBadgeClass(usage?.requests_change_pct)}`}
+                      className={cn(
+                        INLINE_DELTA_VALUE_CLASS,
+                        inlineDeltaTextClass(reqDelta)
+                      )}
                     >
                       {reqDeltaText}
                     </span>
@@ -373,7 +391,10 @@ export function SiteOverview() {
                 valueAddon={
                   rateDeltaText && (
                     <span
-                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${inlineDeltaBadgeClass(perf?.success_rate_delta)}`}
+                      className={cn(
+                        INLINE_DELTA_VALUE_CLASS,
+                        inlineDeltaTextClass(rateDelta)
+                      )}
                     >
                       {rateDeltaText}
                     </span>
@@ -392,7 +413,10 @@ export function SiteOverview() {
                 valueAddon={
                   activeDeltaText && (
                     <span
-                      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums ${inlineDeltaBadgeClass(users?.active_users_change_pct)}`}
+                      className={cn(
+                        INLINE_DELTA_VALUE_CLASS,
+                        inlineDeltaTextClass(activeDelta)
+                      )}
                     >
                       {activeDeltaText}
                     </span>

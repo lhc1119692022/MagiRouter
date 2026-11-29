@@ -1038,4 +1038,74 @@ describe('Image Playground Studio', () => {
       expect(screen.queryByTestId('pg-stage-running-overlay')).toBeNull()
     )
   })
+
+  it('renders xAI grok-imagine-image-2.0 controls without unsupported OpenAI options and routes edits to /v1/images/edits', async () => {
+    const user = await renderImagePlayground('grok-imagine-image-2.0')
+
+    expect(screen.queryByRole('button', { name: 'Custom pixels' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Output format' })).toBeNull()
+
+    const resolutionGroup = screen.getByRole('group', {
+      name: 'Resolution tier',
+    })
+    expect(
+      within(resolutionGroup).getByRole('button', { name: '1k' })
+    ).toBeVisible()
+    expect(
+      within(resolutionGroup).getByRole('button', { name: '2k' })
+    ).toBeVisible()
+
+    const qualityGroup = screen.getByRole('group', { name: 'Quality' })
+    expect(
+      within(qualityGroup).getByRole('button', { name: 'auto' })
+    ).toBeVisible()
+    expect(
+      within(qualityGroup).getByRole('button', { name: 'low' })
+    ).toBeVisible()
+    expect(
+      within(qualityGroup).getByRole('button', { name: 'medium' })
+    ).toBeVisible()
+    expect(
+      within(qualityGroup).queryByRole('button', { name: 'high' })
+    ).toBeNull()
+
+    expect(screen.getByText('0 / 5')).toBeVisible()
+    expect(screen.getByTestId('pg-resolved-pixel-size')).toHaveTextContent(
+      '1k · Auto'
+    )
+
+    await user.click(
+      within(resolutionGroup).getByRole('button', { name: '2k' })
+    )
+    await user.click(
+      within(qualityGroup).getByRole('button', { name: 'medium' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Base64' }))
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Render as pencil sketch'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Add image URL' }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Reference image URL' }),
+      'https://cdn.example/source.png{Enter}'
+    )
+
+    expect(screen.getByText('POST /v1/images/edits')).toBeVisible()
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }))
+    const jsonEditor = screen.getByRole('textbox', {
+      name: 'Request body JSON',
+    }) as HTMLTextAreaElement
+    expect(JSON.parse(jsonEditor.value)).toEqual({
+      model: 'grok-imagine-image-2.0',
+      prompt: 'Render as pencil sketch',
+      image: { url: 'https://cdn.example/source.png', type: 'image_url' },
+      resolution: '2k',
+      quality: 'medium',
+      n: 1,
+      response_format: 'b64_json',
+    })
+  })
 })
