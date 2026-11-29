@@ -4880,6 +4880,7 @@
     "OpenAI only": "OpenAI only",
     "OpenAI Organization": "OpenAI Organization",
     "OpenAI Organization ID (optional)": "OpenAI Organization ID (optional)",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses to Anthropic Messages",
     "OpenAI Responses to Gemini Generate Content": "OpenAI Responses to Gemini Generate Content",
     "OpenAI Responses to OpenAI Chat": "OpenAI Responses to OpenAI Chat",
     "OpenAI, Anthropic, etc.": "OpenAI, Anthropic, etc.",
@@ -10170,6 +10171,8 @@
     "Cannot remove billing groups still used by enabled channels: {{groups}}": "Cannot remove billing groups still used by enabled channels: {{groups}}",
     "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.": "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.",
     "Groups not visible in model square": "Groups not visible in model square",
-    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square."
+    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.",
+    "Plugin routes": "Plugin routes",
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
   }
 }

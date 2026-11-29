@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/setting"
@@ -183,4 +184,62 @@ func TestSmartRoutingChannelSelectAndAntiStickyFallback(t *testing.T) {
 		Retry:       &retry,
 	})
 	assert.Error(t, err)
+}
+
+func TestSmartRoutingModelAvailabilityStatusCodes(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	originalSmartCfg := setting.SmartRoutingConfig2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateSmartRoutingConfigByJSONString(originalSmartCfg))
+		InvalidateSmartRoutingCache()
+	})
+
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"cheap":"Cheap","stable":"Stable"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"cheap":0.5,"stable":1.5}`))
+	require.NoError(t, setting.UpdateSmartRoutingConfigByJSONString(`{"enabled":true,"short_window_hours":1,"long_window_hours":24}`))
+
+	createChannelSelectAutoGroupsChannel(t, db, 21, "cheap", "gpt-5.2")
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 21).Update("enabled", false).Error)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 21).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	model.InitChannelCache()
+	InvalidateSmartRoutingCache()
+
+	newSmartCtx := func() *gin.Context {
+		gin.SetMode(gin.TestMode)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "cheap")
+		common.SetContextKey(ctx, constant.ContextKeyTokenGroup, "auto")
+		common.SetContextKey(ctx, constant.ContextKeyTokenRoutePolicy, model.TokenRoutePolicyCostFirst)
+		common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "auto")
+		return ctx
+	}
+
+	// Configured model whose channels are all disabled -> 503 NoAvailableChannel.
+	retry := 0
+	ctxDisabled := newSmartCtx()
+	_, _, selectErr := SelectChannelForRequest(ctxDisabled, "gpt-5.2", &RetryParam{
+		Ctx:         ctxDisabled,
+		TokenGroup:  "auto",
+		ModelName:   "gpt-5.2",
+		RequestPath: "/v1/chat/completions",
+		Retry:       &retry,
+	})
+	require.NotNil(t, selectErr)
+	assert.Equal(t, http.StatusServiceUnavailable, selectErr.StatusCode)
+	assert.Equal(t, i18n.MsgDistributorNoAvailableChannel, selectErr.MessageID)
+
+	// Unconfigured reasoning model -> 404 ModelNotFound.
+	retry = 0
+	ctxMissing := newSmartCtx()
+	_, _, selectErr = SelectChannelForRequest(ctxMissing, "gpt-5.9-missing", &RetryParam{
+		Ctx:         ctxMissing,
+		TokenGroup:  "auto",
+		ModelName:   "gpt-5.9-missing",
+		RequestPath: "/v1/chat/completions",
+		Retry:       &retry,
+	})
+	require.NotNil(t, selectErr)
+	assert.Equal(t, http.StatusNotFound, selectErr.StatusCode)
+	assert.Equal(t, i18n.MsgDistributorModelNotFound, selectErr.MessageID)
 }

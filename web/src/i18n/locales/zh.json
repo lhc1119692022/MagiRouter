@@ -4880,6 +4880,7 @@
     "OpenAI only": "仅 OpenAI",
     "OpenAI Organization": "OpenAI 组织",
     "OpenAI Organization ID (optional)": "OpenAI 组织 ID（可选）",
+    "OpenAI Responses to Anthropic Messages": "OpenAI Responses 转 Anthropic Messages",
     "OpenAI Responses to Gemini Generate Content": "OpenAI Responses 转 Gemini Generate Content",
     "OpenAI Responses to OpenAI Chat": "OpenAI Responses 到 OpenAI Chat",
     "OpenAI, Anthropic, etc.": "OpenAI、Anthropic 等",
@@ -10170,6 +10171,8 @@
     "Cannot remove billing groups still used by enabled channels: {{groups}}": "以下分组仍有已启用的渠道在使用，无法直接删除：{{groups}}",
     "Removed {{count}} outdated filter entries no longer in the active catalog. Save to sync.": "已自动移除 {{count}} 个已失效的旧筛选项，点击保存即可同步清理。",
     "Groups not visible in model square": "所属分组未在模型广场开放",
-    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "已启用渠道所属的分组均不在用户可用分组中，当前不会在模型广场展示。"
+    "Enabled channels only belong to groups not visible in the model square. This model will not appear in the model square.": "已启用渠道所属的分组均不在用户可用分组中，当前不会在模型广场展示。",
+    "Plugin routes": "插件路由",
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
   }
 }

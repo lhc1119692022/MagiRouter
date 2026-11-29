@@ -421,7 +421,7 @@ func TestUnversionedV1CompatRoutesThroughFullRelayAndWebFallback(t *testing.T) {
 				request.Header.Set("Content-Type", "application/json")
 				handler.ServeHTTP(recorder, request)
 
-				assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+				assert.Equal(t, http.StatusNotFound, recorder.Code)
 				assert.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 				var payload map[string]any
 				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = {'.dockerignore', 'Dockerfile', 'LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES.md', 'VERSION', 'go.mod', 'go.sum', 'main.go'}
-GO_DIRS = set('common constant controller dto i18n logger middleware model oauth pkg plugins relay relaykit router service setting tokenkit types'.split())
+GO_DIRS = set('common constant controller dto i18n logger middleware model oauth pkg pluginkit plugins relay relaykit router service setting tokenkit types'.split())
 WEB_FILES = {'bun.lock', 'index.html', 'package.json', 'rsbuild.config.ts', 'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json'}
 PUBLIC = set('apple-touch-icon.png cc-switch-icon.png favicon-16.png favicon-32.png favicon-48.png favicon-mr.ico favicon.ico favicon.svg icon-192.png icon-512.png icon-maskable-512.png logo.png magirouter-logo.png magpie-icon.svg pay-apple.png pay-card.png pay-google.png site.webmanifest waffo-logo-dark.svg waffo-logo-light.svg'.split())
 PRIVATE = {'local-state', 'node_modules', 'logs', 'backup', 'backups', 'secrets', 'credentials', 'accounts', '__tests__', 'testdata', '__mocks__'}
@@ -31,7 +31,7 @@ def allowed(name):
         return False
     if parts[0] in GO_DIRS and path.suffix == '.go':
         return True
-    if name in {'relaykit/go.mod', 'relaykit/go.sum', 'tokenkit/go.mod', 'tokenkit/go.sum', 'common/log_text.zh-CN.json', 'common/limiter/lua/rate_limit.lua'}:
+    if name in {'relaykit/go.mod', 'relaykit/go.sum', 'tokenkit/go.mod', 'tokenkit/go.sum', 'pluginkit/go.mod', 'pluginkit/go.sum', 'pluginkit/v1.schema.json', 'pluginkit/v1.d.ts', 'common/log_text.zh-CN.json', 'common/limiter/lua/rate_limit.lua'}:
         return True
     if re.fullmatch(r'i18n/locales/(?:en|zh-CN)\.yaml|plugins/tasks/[\w-]+/(?:plugin\.js|icon\.svg)', name):
         return True
@@ -81,7 +81,7 @@ def build(root, *, directory=None, bundle=None):
             member.size = len(data)
             bundle.addfile(member, io.BytesIO(data))
         expected[name] = hashlib.sha256(data).digest()
-    if not ROOT_FILES <= expected.keys() or not {'web/package.json', 'web/src/main.tsx', 'relaykit/go.mod', 'tokenkit/go.mod'} <= expected.keys():
+    if not ROOT_FILES <= expected.keys() or not {'web/package.json', 'web/src/main.tsx', 'relaykit/go.mod', 'tokenkit/go.mod', 'pluginkit/go.mod', 'pluginkit/v1.schema.json', 'pluginkit/v1.d.ts'} <= expected.keys():
         raise ValueError('Incomplete Docker build inputs')
     return expected
 

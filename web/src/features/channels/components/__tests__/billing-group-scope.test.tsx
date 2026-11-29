@@ -163,6 +163,9 @@ describe('channels billing group scope', () => {
     fireEvent.change(screen.getByLabelText('API Key *'), {
       target: { value: 'sk-test-key' },
     })
+    fireEvent.change(screen.getByLabelText('Upstream Group Ratio *'), {
+      target: { value: '1' },
+    })
     await user.type(
       screen.getByRole('combobox', {
         name: 'Select models or add custom ones',

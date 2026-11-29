@@ -730,6 +730,33 @@ func GetSmartRoutingEligibleGroups(userGroup string) []string {
 	return eligible
 }
 
+// GetSmartRoutingConfiguredGroups returns all billing groups accessible to
+// userGroup under the active smart routing config, including groups whose
+// channels are currently disabled.
+func GetSmartRoutingConfiguredGroups(userGroup string) []string {
+	cfg := setting.GetSmartRoutingConfig()
+	if !cfg.Enabled {
+		return nil
+	}
+	excluded := make(map[string]struct{}, len(cfg.ExcludedGroups))
+	for _, group := range cfg.ExcludedGroups {
+		excluded[group] = struct{}{}
+	}
+	billingGroups := ratio_setting.GetBillingGroupNames()
+	groups := make([]string, 0, len(billingGroups))
+	for _, group := range billingGroups {
+		if !IsUserSelectableGroup(userGroup, group) {
+			continue
+		}
+		if _, isExcluded := excluded[group]; isExcluded {
+			continue
+		}
+		groups = append(groups, group)
+	}
+	sort.Strings(groups)
+	return groups
+}
+
 // ResolveSmartRoutingGroups returns the dynamically ranked candidate groups for
 // one reasoning model request under a built-in smart routing policy.
 func ResolveSmartRoutingGroups(userGroup string, modelName string, policy string) []string {

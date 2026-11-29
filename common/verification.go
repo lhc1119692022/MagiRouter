@@ -92,6 +92,51 @@ func VerifyCodeWithKey(key string, code string, purpose string) bool {
 	return false
 }
 
+// ConsumeCodeWithKey atomically verifies and removes a single-use code so
+// concurrent requests cannot replay the same token.
+func ConsumeCodeWithKey(key string, code string, purpose string) bool {
+	verificationMutex.Lock()
+	defer verificationMutex.Unlock()
+	mapKey := purpose + key
+	value, okay := verificationMap[mapKey]
+	now := time.Now()
+	if !okay {
+		return false
+	}
+	if now.Sub(value.time) >= time.Duration(VerificationValidMinutes)*time.Minute {
+		delete(verificationMap, mapKey)
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(code), []byte(value.code)) == 1 {
+		delete(verificationMap, mapKey)
+		return true
+	}
+	value.failedAttempts++
+	if VerificationMaxAttempts > 0 && value.failedAttempts >= VerificationMaxAttempts {
+		delete(verificationMap, mapKey)
+	} else {
+		verificationMap[mapKey] = value
+	}
+	return false
+}
+
+// DeleteKeyIfMatch removes the stored code only when it still matches code,
+// without counting a mismatch as a failed verification attempt.
+func DeleteKeyIfMatch(key string, code string, purpose string) bool {
+	verificationMutex.Lock()
+	defer verificationMutex.Unlock()
+	mapKey := purpose + key
+	value, okay := verificationMap[mapKey]
+	if !okay {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(code), []byte(value.code)) == 1 {
+		delete(verificationMap, mapKey)
+		return true
+	}
+	return false
+}
+
 func DeleteKey(key string, purpose string) {
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
