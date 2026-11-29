@@ -19,6 +19,7 @@ import (
 
 var group2model2channels map[string]map[string][]int // enabled channel
 var channelsIDM map[int]*Channel                     // all channels include disabled
+var channelUsedGroups map[string]struct{}            // all groups referenced by any channel
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
@@ -38,10 +39,16 @@ func InitChannelCache() {
 	}
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*kitdto.AdvancedCustomConfig)
+	newChannelUsedGroups := make(map[string]struct{})
 	var channels []*Channel
 	DB.Find(&channels)
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
+		for _, group := range channel.GetGroups() {
+			if group != "" {
+				newChannelUsedGroups[group] = struct{}{}
+			}
+		}
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
 			if config := channel.GetOtherSettings().AdvancedCustom; config != nil {
 				newChannel2advancedCustomConfig[channel.Id] = config
@@ -101,6 +108,7 @@ func InitChannelCache() {
 		}
 	}
 	channelsIDM = newChannelId2channel
+	channelUsedGroups = newChannelUsedGroups
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
 	channelSyncLock.Unlock()
 	// Lock ordering: InvalidatePricingCache acquires updatePricingLock, and
@@ -320,6 +328,20 @@ func CacheUpdateChannel(channel *Channel) {
 		logger.LogDebug(nil, "CacheUpdateChannel before: id=%d, name=%s, status=%d, polling_index=%d", channel.Id, channel.Name, channel.Status, oldChannel.ChannelInfo.MultiKeyPollingIndex)
 	}
 	channelsIDM[channel.Id] = channel
+	if channelUsedGroups != nil {
+		rebuilt := make(map[string]struct{}, len(channelUsedGroups))
+		for _, cached := range channelsIDM {
+			if cached == nil {
+				continue
+			}
+			for _, group := range cached.GetGroups() {
+				if group != "" {
+					rebuilt[group] = struct{}{}
+				}
+			}
+		}
+		channelUsedGroups = rebuilt
+	}
 	if channel2advancedCustomConfig == nil {
 		channel2advancedCustomConfig = make(map[int]*kitdto.AdvancedCustomConfig)
 	}
@@ -336,4 +358,75 @@ func CacheUpdateChannel(channel *Channel) {
 	// updatePricingLock while holding channelSyncLock would be an AB-BA deadlock.
 	channelSyncLock.Unlock()
 	InvalidatePricingCache()
+}
+
+// CacheAddChannelUsedGroups records newly inserted channels' groups in the
+// in-memory channel-used-group cache so requests immediately see them before
+// the next full channel cache sync.
+func CacheAddChannelUsedGroups(channels []Channel) {
+	if !common.MemoryCacheEnabled || len(channels) == 0 {
+		return
+	}
+	channelSyncLock.Lock()
+	defer channelSyncLock.Unlock()
+	if channelUsedGroups == nil {
+		return
+	}
+	for i := range channels {
+		for _, group := range channels[i].GetGroups() {
+			if group != "" {
+				channelUsedGroups[group] = struct{}{}
+			}
+		}
+	}
+}
+
+// GetChannelUsedGroupSetFromDB returns the set of group names referenced by at
+// least one channel row in the database. available is false when the channels
+// table is unavailable (for example, in minimal unit tests).
+func GetChannelUsedGroupSetFromDB() (map[string]struct{}, bool, error) {
+	if DB == nil || !DB.Migrator().HasTable(&Channel{}) {
+		return nil, false, nil
+	}
+	groupCol := perfMetricGroupCol()
+	var rawGroups []string
+	if err := DB.Model(&Channel{}).Distinct(groupCol).Pluck(groupCol, &rawGroups).Error; err != nil {
+		return nil, true, err
+	}
+	used := make(map[string]struct{}, len(rawGroups))
+	for _, raw := range rawGroups {
+		for group := range strings.SplitSeq(raw, ",") {
+			trimmed := strings.TrimSpace(group)
+			if trimmed != "" {
+				used[trimmed] = struct{}{}
+			}
+		}
+	}
+	return used, true, nil
+}
+
+// HasChannelUsingGroup reports whether at least one channel is assigned to group.
+// Uses the in-memory channel cache when enabled and initialized, falling back to
+// the database otherwise.
+func HasChannelUsingGroup(group string) (used bool, available bool, err error) {
+	trimmed := strings.TrimSpace(group)
+	if trimmed == "" {
+		return false, true, nil
+	}
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		cached := channelUsedGroups
+		if cached != nil {
+			_, ok := cached[trimmed]
+			channelSyncLock.RUnlock()
+			return ok, true, nil
+		}
+		channelSyncLock.RUnlock()
+	}
+	usedSet, available, err := GetChannelUsedGroupSetFromDB()
+	if err != nil || !available {
+		return false, available, err
+	}
+	_, ok := usedSet[trimmed]
+	return ok, true, nil
 }

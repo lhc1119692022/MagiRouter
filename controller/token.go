@@ -43,8 +43,10 @@ type tokenRequest struct {
 
 type tokenResponse struct {
 	*model.Token
-	AutoGroups  []string `json:"auto_groups"`
-	RoutePolicy string   `json:"route_policy,omitempty"`
+	AutoGroups         []string `json:"auto_groups"`
+	RoutePolicy        string   `json:"route_policy,omitempty"`
+	ProtectiveDisabled bool     `json:"protective_disabled,omitempty"`
+	GroupInvalidReason string   `json:"group_invalid_reason,omitempty"`
 }
 
 func maxTokenQuota() int {
@@ -61,6 +63,19 @@ func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
 	if token == nil {
 		return nil
 	}
+	usedChannelGroups, hasChannelTable, err := model.GetChannelUsedGroupSetFromDB()
+	if err != nil {
+		common.SysError(common.LogText("failed to query channel groups for token %d: %v", token.Id, err))
+		usedChannelGroups = nil
+		hasChannelTable = false
+	}
+	return buildMaskedTokenResponseWithChannelGroups(token, usedChannelGroups, hasChannelTable)
+}
+
+func buildMaskedTokenResponseWithChannelGroups(token *model.Token, usedChannelGroups map[string]struct{}, hasChannelTable bool) *tokenResponse {
+	if token == nil {
+		return nil
+	}
 	maskedToken := *token
 	maskedToken.Key = token.GetMaskedKey()
 	autoGroups, err := token.GetAutoGroups()
@@ -71,17 +86,31 @@ func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
 	if len(autoGroups) == 0 {
 		autoGroups = nil
 	}
+	invalidReason := service.EvaluateSingleGroupInvalidReason(maskedToken.Group, usedChannelGroups, hasChannelTable)
+	protectiveDisabled := false
+	if invalidReason != "" && maskedToken.Status == common.TokenStatusEnabled {
+		maskedToken.Status = common.TokenStatusDisabled
+		protectiveDisabled = true
+	}
 	return &tokenResponse{
-		Token:       &maskedToken,
-		AutoGroups:  autoGroups,
-		RoutePolicy: token.GetRoutePolicy(),
+		Token:              &maskedToken,
+		AutoGroups:         autoGroups,
+		RoutePolicy:        token.GetRoutePolicy(),
+		ProtectiveDisabled: protectiveDisabled,
+		GroupInvalidReason: invalidReason,
 	}
 }
 
 func buildMaskedTokenResponses(tokens []*model.Token) []*tokenResponse {
+	usedChannelGroups, hasChannelTable, err := model.GetChannelUsedGroupSetFromDB()
+	if err != nil {
+		common.SysError(common.LogText("failed to query channel groups for tokens: %v", err))
+		usedChannelGroups = nil
+		hasChannelTable = false
+	}
 	maskedTokens := make([]*tokenResponse, 0, len(tokens))
 	for _, token := range tokens {
-		maskedTokens = append(maskedTokens, buildMaskedTokenResponse(token))
+		maskedTokens = append(maskedTokens, buildMaskedTokenResponseWithChannelGroups(token, usedChannelGroups, hasChannelTable))
 	}
 	return maskedTokens
 }
@@ -520,6 +549,23 @@ func UpdateToken(c *gin.Context) {
 		}
 		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
 			common.ApiErrorT(c, "Token quota is exhausted and cannot be enabled. Please modify the remaining quota or set it to unlimited")
+			return
+		}
+		targetGroup := cleanToken.Group
+		if statusOnly == "" {
+			targetGroup = token.Group
+		}
+		invalidReason, groupErr := service.GetSingleGroupInvalidReasonFromDB(targetGroup)
+		if groupErr != nil {
+			common.ApiError(c, groupErr)
+			return
+		}
+		switch invalidReason {
+		case service.TokenGroupInvalidReasonDeleted:
+			common.ApiErrorT(c, "Group {{group}} has been deleted and this API key cannot be enabled. Please edit the key and select a valid group", map[string]any{"group": targetGroup})
+			return
+		case service.TokenGroupInvalidReasonEmpty:
+			common.ApiErrorT(c, "Group {{group}} has no channels assigned and this API key cannot be enabled. Please edit the key and select a valid group", map[string]any{"group": targetGroup})
 			return
 		}
 	}

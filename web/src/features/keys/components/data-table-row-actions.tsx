@@ -53,9 +53,11 @@ import { sendToFluent } from '@/features/chat/lib/send-to-fluent'
 import { encodeChannelConnectionInfo } from '@/lib/channel-connection-info'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import { updateApiKeyStatus } from '../api'
 import { API_KEY_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { getApiKeyInvalidGroupMessage } from '../lib'
 import { apiKeySchema } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
@@ -95,7 +97,15 @@ export function DataTableRowActions<TData>({
   const isRealKeyLoading = Boolean(loadingKeys[apiKey.id])
 
   const hasChatPresets = chatPresets.length > 0
-  const toggleLabel = isEnabled ? t('Disable') : t('Enable')
+  const invalidGroupMessage = getApiKeyInvalidGroupMessage(apiKey, t)
+  const isEnableBlockedByInvalidGroup =
+    !isEnabled && Boolean(invalidGroupMessage)
+  let toggleLabel = t('Enable')
+  if (isEnabled) {
+    toggleLabel = t('Disable')
+  } else if (invalidGroupMessage) {
+    toggleLabel = invalidGroupMessage
+  }
 
   const handleOpenChatPreset = useCallback(
     async (preset: ChatPreset) => {
@@ -142,6 +152,7 @@ export function DataTableRowActions<TData>({
     event?: React.MouseEvent<HTMLButtonElement>
   ) => {
     event?.stopPropagation()
+    if (isEnableBlockedByInvalidGroup) return
     const newStatus = isEnabled
       ? API_KEY_STATUS.DISABLED
       : API_KEY_STATUS.ENABLED
@@ -183,14 +194,18 @@ export function DataTableRowActions<TData>({
               type='button'
               onClick={handleToggleStatus}
               disabled={isTogglingStatus}
+              aria-disabled={isEnableBlockedByInvalidGroup || undefined}
               aria-label={toggleLabel}
-              className='key-action-icon-btn'
+              className={cn(
+                'key-action-icon-btn',
+                isEnableBlockedByInvalidGroup && 'is-disabled'
+              )}
             />
           }
         >
           {statusIcon}
         </TooltipTrigger>
-        <TooltipContent>{toggleLabel}</TooltipContent>
+        <TooltipContent className='max-w-xs'>{toggleLabel}</TooltipContent>
       </Tooltip>
 
       <Tooltip>

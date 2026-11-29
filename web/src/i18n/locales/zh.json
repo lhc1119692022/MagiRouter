@@ -10305,6 +10305,12 @@
     "Rechecks auto-disabled channels to restore them, and runs fallback probes on enabled channels that stay idle beyond the configured fallback window.": "复测被自动禁用的渠道以自动恢复，并对超过兜底间隔仍无流量的已启用渠道进行兜底探测。",
     "Trimmed mean ({{hours}}h)": "去异常值均值（近 {{hours}} 小时）",
     "P50 / P95": "P50 / P95",
-    "Last active traffic": "最近活跃流量"
+    "Last active traffic": "最近活跃流量",
+    "Group {{group}} has been deleted and this API key cannot be enabled. Please edit the key and select a valid group": "分组 {{group}} 已被删除，无法启用该 API 密钥，请编辑密钥并选择有效分组",
+    "Group {{group}} has no channels assigned and this API key cannot be enabled. Please edit the key and select a valid group": "分组 {{group}} 没有任何渠道使用（空组），无法启用该 API 密钥，请编辑密钥并选择有效分组",
+    "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.": "保护性禁用：分组「{{group}}」已被删除，请编辑密钥更换其他分组。",
+    "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.": "分组「{{group}}」已被删除，启用前请编辑密钥更换其他分组。",
+    "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "保护性禁用：分组「{{group}}」暂无任何渠道使用（空组），请编辑密钥更换分组或等待配置渠道。",
+    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "分组「{{group}}」暂无任何渠道使用（空组），请编辑密钥更换分组或等待配置渠道。"
   }
 }

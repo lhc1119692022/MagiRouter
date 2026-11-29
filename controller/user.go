@@ -658,6 +658,12 @@ func playgroundBillingKeyGroups(token *model.Token, userGroup, requestedGroup st
 		return "", nil, false
 	}
 	if group != "auto" {
+		if token.Group != "" {
+			usedByChannel, hasChannelTable, err := model.HasChannelUsingGroup(group)
+			if err == nil && hasChannelTable && !usedByChannel {
+				return "", nil, false
+			}
+		}
 		return group, []string{group}, true
 	}
 	if routePolicy != "" {

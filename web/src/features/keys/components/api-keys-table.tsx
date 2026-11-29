@@ -58,7 +58,6 @@ import { getApiKeys, searchApiKeys } from '../api'
 import {
   API_KEY_STATUS,
   API_KEY_STATUS_OPTIONS,
-  API_KEY_STATUSES,
   ERROR_MESSAGES,
 } from '../constants'
 import type { ApiKey } from '../types'
@@ -67,6 +66,7 @@ import { ApiKeyQuotaCell } from './api-key-quota-cell'
 import { ApiKeyActivityCell } from './api-key-timestamp-cell'
 import {
   ApiKeyCell,
+  ApiKeyStatusCell,
   ModelLimitsCell,
   IpRestrictionsCell,
 } from './api-keys-cells'
@@ -85,13 +85,6 @@ const API_KEYS_MOBILE_SKELETON_IDS = Array.from(
 
 function isDisabledApiKeyRow(apiKey: ApiKey) {
   return apiKey.status !== API_KEY_STATUS.ENABLED
-}
-
-function getMobileStatusTagClassName(status: number): string {
-  if (status === API_KEY_STATUS.ENABLED) return 'key-status-tag is-enabled'
-  if (status === API_KEY_STATUS.DISABLED) return 'key-status-tag is-disabled'
-  if (status === API_KEY_STATUS.EXPIRED) return 'key-status-tag is-expired'
-  return 'key-status-tag is-exhausted'
 }
 
 function ApiKeysMobileSkeleton() {
@@ -152,7 +145,6 @@ function ApiKeysMobileList({
     <div className='min-w-0 space-y-3'>
       {rows.map((row) => {
         const apiKey = row.original
-        const statusConfig = API_KEY_STATUSES[apiKey.status]
         const groupCell = row
           .getAllCells()
           .find((cell) => cell.column.id === 'group')
@@ -174,17 +166,7 @@ function ApiKeysMobileList({
                   {apiKey.name}
                 </div>
               </div>
-              {statusConfig && (
-                <span
-                  className={cn(
-                    getMobileStatusTagClassName(apiKey.status),
-                    'shrink-0'
-                  )}
-                >
-                  <span className='key-status-dot' aria-hidden='true' />
-                  <span>{t(statusConfig.label)}</span>
-                </span>
-              )}
+              <ApiKeyStatusCell apiKey={apiKey} className='shrink-0' />
             </div>
 
             <div className='flex min-w-0 items-center justify-between gap-2'>

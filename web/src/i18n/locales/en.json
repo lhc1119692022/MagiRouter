@@ -10305,6 +10305,12 @@
     "Rechecks auto-disabled channels to restore them, and runs fallback probes on enabled channels that stay idle beyond the configured fallback window.": "Rechecks auto-disabled channels to restore them, and runs fallback probes on enabled channels that stay idle beyond the configured fallback window.",
     "Trimmed mean ({{hours}}h)": "Trimmed mean ({{hours}}h)",
     "P50 / P95": "P50 / P95",
-    "Last active traffic": "Last active traffic"
+    "Last active traffic": "Last active traffic",
+    "Group {{group}} has been deleted and this API key cannot be enabled. Please edit the key and select a valid group": "Group {{group}} has been deleted and this API key cannot be enabled. Please edit the key and select a valid group",
+    "Group {{group}} has no channels assigned and this API key cannot be enabled. Please edit the key and select a valid group": "Group {{group}} has no channels assigned and this API key cannot be enabled. Please edit the key and select a valid group",
+    "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.": "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.",
+    "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.": "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.",
+    "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.",
+    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured."
   }
 }

@@ -350,6 +350,13 @@ describe('buildImageRequestPayload', () => {
     expect(getGeminiImageEndpointPath('nano-banana-pro')).toBe(
       '/v1beta/models/nano-banana-pro:generateContent'
     )
+    expect(pro.supportsGeminiResponseModalities).toBe(false)
+    expect(pro.defaultGeminiResponseModalities).toBe('image-only')
+    expect(pro.supportsIncludeThoughts).toBe(false)
+    expect(createDefaultImageParams(pro).geminiResponseModalities).toBe(
+      'image-only'
+    )
+    expect(createDefaultImageParams(pro).includeThoughts).toBe(false)
 
     const proPayload = buildImageRequestPayload({
       model: 'nano-banana-pro',
@@ -363,7 +370,7 @@ describe('buildImageRequestPayload', () => {
         ...createDefaultImageParams(pro),
         sizeTier: '2K',
         aspectRatio: '4:5',
-        geminiResponseModalities: 'image-only',
+        geminiResponseModalities: 'text-and-image',
         includeThoughts: true,
         webSearch: true,
       },
@@ -391,14 +398,14 @@ describe('buildImageRequestPayload', () => {
           imageSize: '2K',
           aspectRatio: '4:5',
         },
-        thinkingConfig: {
-          includeThoughts: true,
-        },
       },
       tools: [{ googleSearch: {} }],
     })
 
     const nb21 = resolveImageModelProfile('nano-banana-2.1')
+    expect(nb21.supportsGeminiResponseModalities).toBe(false)
+    expect(nb21.defaultGeminiResponseModalities).toBe('image-only')
+    expect(nb21.supportsIncludeThoughts).toBe(false)
     const nb21Payload = buildImageRequestPayload({
       model: 'nano-banana-2.1',
       prompt: 'Ultra-wide futuristic skyline banner',
@@ -423,14 +430,13 @@ describe('buildImageRequestPayload', () => {
         },
       ],
       generationConfig: {
-        responseModalities: ['TEXT', 'IMAGE'],
+        responseModalities: ['IMAGE'],
         imageConfig: {
           imageSize: '512px',
           aspectRatio: '8:1',
         },
         thinkingConfig: {
           thinkingLevel: 'high',
-          includeThoughts: true,
         },
       },
       tools: [
@@ -445,13 +451,18 @@ describe('buildImageRequestPayload', () => {
       ],
     })
 
+    const nb2 = resolveImageModelProfile('gemini-3.1-flash-image-preview')
+    expect(nb2.supportsGeminiResponseModalities).toBe(false)
+    expect(nb2.defaultGeminiResponseModalities).toBe('image-only')
+    expect(nb2.supportsIncludeThoughts).toBe(false)
+
     const fallbackPayload = buildImageRequestPayload({
       model: 'nano-banana-2',
       prompt: 'Simple sticker',
       references: ['https://example.com/base.png'],
-      profile: resolveImageModelProfile('nano-banana-2'),
+      profile: nb2,
       params: {
-        ...createDefaultImageParams(resolveImageModelProfile('nano-banana-2')),
+        ...createDefaultImageParams(nb2),
         sizeTier: '2K',
         aspectRatio: '16:9',
       },
@@ -860,7 +871,7 @@ describe('JSON payload parsing and form sync', () => {
         },
       ],
       generationConfig: {
-        responseModalities: ['IMAGE'],
+        responseModalities: ['TEXT', 'IMAGE'],
         imageConfig: {
           imageSize: '4K',
           aspectRatio: '21:9',
@@ -896,7 +907,7 @@ describe('JSON payload parsing and form sync', () => {
     expect(syncedGemini.aspectRatio).toBe('21:9')
     expect(syncedGemini.geminiResponseModalities).toBe('image-only')
     expect(syncedGemini.thinkingLevel).toBe('high')
-    expect(syncedGemini.includeThoughts).toBe(true)
+    expect(syncedGemini.includeThoughts).toBe(false)
     expect(syncedGemini.webSearch).toBe(true)
     expect(syncedGemini.imageSearch).toBe(true)
   })

@@ -570,3 +570,73 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   expect(within(details).getByText('192.0.2.1')).toBeVisible()
   expect(within(details).getByText('2001:db8::1')).toBeVisible()
 })
+
+it('shows a warning icon and blocks enabling when a single-group key is protectively disabled due to a deleted group', async () => {
+  const { put } = await renderKeysPage(2, {
+    name: 'legacy-promo',
+    group: 'deleted-group',
+    protective_disabled: true,
+    group_invalid_reason: 'group_deleted',
+  })
+
+  const warningButtons = screen.getAllByRole('button', {
+    name: /Protectively disabled: group "deleted-group" has been deleted/,
+  })
+  expect(warningButtons.length).toBeGreaterThanOrEqual(1)
+  const warningIconButton = warningButtons.find((button) =>
+    button.hasAttribute('data-protective-disable-warning')
+  )
+  expect(warningIconButton).toBeDefined()
+  expect(warningIconButton).toHaveAttribute(
+    'data-protective-disable-warning',
+    'group_deleted'
+  )
+
+  const enableButton = warningButtons.find(
+    (button) => !button.hasAttribute('data-protective-disable-warning')
+  )
+  expect(enableButton).toBeDefined()
+  expect(enableButton).toHaveAttribute('aria-disabled', 'true')
+
+  await userEvent.click(enableButton as HTMLElement)
+  expect(put).not.toHaveBeenCalled()
+
+  await userEvent.hover(warningIconButton as HTMLElement)
+  expect(
+    await screen.findByText(
+      'Protectively disabled: group "deleted-group" has been deleted. Edit this key to select another group.'
+    )
+  ).toBeVisible()
+})
+
+it('shows an empty-group warning icon when a single-group key is protectively disabled due to no assigned channels', async () => {
+  await renderKeysPage(2, {
+    name: 'empty-group-key',
+    group: 'empty-group',
+    protective_disabled: true,
+    group_invalid_reason: 'group_empty',
+  })
+
+  const warningIconButton = document.querySelector<HTMLElement>(
+    '[data-protective-disable-warning="group_empty"]'
+  )
+  expect(warningIconButton).not.toBeNull()
+  await userEvent.hover(warningIconButton as HTMLElement)
+  expect(
+    await screen.findByText(
+      'Protectively disabled: group "empty-group" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.'
+    )
+  ).toBeVisible()
+})
+
+it('does not show a protective-disable warning icon for healthy keys', async () => {
+  await renderKeysPage(1, {
+    name: 'healthy-key',
+    group: 'default',
+    protective_disabled: false,
+  })
+
+  expect(
+    document.querySelector('[data-protective-disable-warning]')
+  ).toBeNull()
+})

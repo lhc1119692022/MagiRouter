@@ -11,6 +11,47 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	TokenGroupInvalidReasonDeleted = "group_deleted"
+	TokenGroupInvalidReasonEmpty   = "group_empty"
+)
+
+// EvaluateSingleGroupInvalidReason returns the protective-disable reason when a
+// single-group API key references a deleted group or an empty group with no
+// channels assigned. Empty string means valid or not a single-group key.
+func EvaluateSingleGroupInvalidReason(group string, usedChannelGroups map[string]struct{}, hasChannelTable bool) string {
+	trimmed := strings.TrimSpace(group)
+	if trimmed == "" || trimmed == "auto" || ratio_setting.IsUserManagementGroup(trimmed) {
+		return ""
+	}
+	if !ratio_setting.ContainsGroupRatio(trimmed) {
+		return TokenGroupInvalidReasonDeleted
+	}
+	if hasChannelTable {
+		if _, used := usedChannelGroups[trimmed]; !used {
+			return TokenGroupInvalidReasonEmpty
+		}
+	}
+	return ""
+}
+
+// GetSingleGroupInvalidReasonFromDB checks a single-group token against live
+// group settings and the channels table.
+func GetSingleGroupInvalidReasonFromDB(group string) (string, error) {
+	trimmed := strings.TrimSpace(group)
+	if trimmed == "" || trimmed == "auto" || ratio_setting.IsUserManagementGroup(trimmed) {
+		return "", nil
+	}
+	if !ratio_setting.ContainsGroupRatio(trimmed) {
+		return TokenGroupInvalidReasonDeleted, nil
+	}
+	usedGroups, hasChannelTable, err := model.GetChannelUsedGroupSetFromDB()
+	if err != nil {
+		return "", err
+	}
+	return EvaluateSingleGroupInvalidReason(trimmed, usedGroups, hasChannelTable), nil
+}
+
 func GetUserUsableGroups(userGroup string) map[string]string {
 	groupsCopy := setting.GetUserUsableGroupsCopy()
 	if userGroup != "" {

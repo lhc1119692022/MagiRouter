@@ -16,6 +16,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
@@ -668,4 +670,146 @@ func TestApplyWebSocketSubprotocolAuthorizationReadsRepeatedHeaders(t *testing.T
 
 	assert.True(t, applyWebSocketSubprotocolAuthorization(header))
 	assert.Equal(t, "Bearer sk-later-field", header.Get("Authorization"))
+}
+
+func TestTokenAuthProtectiveDisableForInvalidSingleGroup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, i18n.Init())
+
+	previousDB := model.DB
+	previousLogDB := model.LOG_DB
+	previousType := common.MainDatabaseType()
+	previousRedis := common.RedisEnabled
+	previousMemoryCache := common.MemoryCacheEnabled
+	originalUsable := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	originalUserManaged := ratio_setting.UserManagementGroups2JSONString()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.AuditLog{}, &model.SystemTask{}))
+	model.DB = db
+	model.LOG_DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+	common.MemoryCacheEnabled = false
+	require.NoError(t, model.InitLogDB())
+
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"active":1,"empty":0.5,"restricted_empty":0.8}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","active":"Active","empty":"Empty","auto":"Auto"}`))
+	require.NoError(t, ratio_setting.UpdateUserManagementGroupsByJSONString(`{}`))
+
+	t.Cleanup(func() {
+		model.DB = previousDB
+		model.LOG_DB = previousLogDB
+		common.SetMainDatabaseType(previousType)
+		common.RedisEnabled = previousRedis
+		common.MemoryCacheEnabled = previousMemoryCache
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+		require.NoError(t, ratio_setting.UpdateUserManagementGroupsByJSONString(originalUserManaged))
+	})
+
+	user := &model.User{
+		Id:       601,
+		Username: "protective-disable-user",
+		Password: "password",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Quota:    100000,
+	}
+	require.NoError(t, db.Create(user).Error)
+
+	activeChannel := &model.Channel{
+		Name:   "active-channel",
+		Type:   1,
+		Key:    "upstream-key",
+		Status: common.ChannelStatusEnabled,
+		Models: "gpt-4o",
+		Group:  "active,default",
+	}
+	require.NoError(t, db.Create(activeChannel).Error)
+	require.NoError(t, activeChannel.AddAbilities(db))
+
+	tokens := map[string]*model.Token{
+		"deleted": {
+			UserId: user.Id, Name: "deleted-group", Key: "tokdeleted001", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "removed-group",
+		},
+		"empty": {
+			UserId: user.Id, Name: "empty-group", Key: "tokempty0001", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "empty",
+		},
+		"restricted_empty": {
+			UserId: user.Id, Name: "restricted-empty", Key: "tokrestempt1", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "restricted_empty",
+		},
+		"disabled_deleted": {
+			UserId: user.Id, Name: "manual-disabled", Key: "tokdisdel001", Status: common.TokenStatusDisabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "removed-group",
+		},
+		"active": {
+			UserId: user.Id, Name: "active-group", Key: "tokactive001", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "active",
+		},
+		"auto": {
+			UserId: user.Id, Name: "auto-group", Key: "tokauto00001", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: "auto",
+		},
+	}
+	for _, tok := range tokens {
+		require.NoError(t, db.Create(tok).Error)
+	}
+
+	router := gin.New()
+	router.POST("/v1/chat/completions", TokenAuth(), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	perform := func(key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer sk-"+key)
+		req.Header.Set("Accept-Language", "en")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	deletedRec := perform(tokens["deleted"].Key)
+	assert.Equal(t, http.StatusForbidden, deletedRec.Code)
+	assert.Contains(t, deletedRec.Body.String(), "protectively disabled")
+	assert.Contains(t, deletedRec.Body.String(), "removed-group")
+	assert.Contains(t, deletedRec.Body.String(), "deleted")
+
+	emptyRec := perform(tokens["empty"].Key)
+	assert.Equal(t, http.StatusForbidden, emptyRec.Code)
+	assert.Contains(t, emptyRec.Body.String(), "protectively disabled")
+	assert.Contains(t, emptyRec.Body.String(), "empty")
+	assert.Contains(t, emptyRec.Body.String(), "no channels assigned")
+
+	// Unauthorized existing empty group must return forbidden without leaking channel emptiness.
+	restrictedRec := perform(tokens["restricted_empty"].Key)
+	assert.Equal(t, http.StatusForbidden, restrictedRec.Code)
+	assert.Contains(t, restrictedRec.Body.String(), "No permission to access group restricted_empty")
+	assert.NotContains(t, restrictedRec.Body.String(), "no channels assigned")
+
+	// Manually disabled token fails credential check (401) without exposing group state.
+	disabledRec := perform(tokens["disabled_deleted"].Key)
+	assert.Equal(t, http.StatusUnauthorized, disabledRec.Code)
+	assert.NotContains(t, disabledRec.Body.String(), "removed-group")
+
+	assert.Equal(t, http.StatusOK, perform(tokens["active"].Key).Code)
+	assert.Equal(t, http.StatusOK, perform(tokens["auto"].Key).Code)
+
+	// Adding a channel for the empty group automatically restores requests (including memory cache mode).
+	common.MemoryCacheEnabled = true
+	model.InitChannelCache()
+	assert.Equal(t, http.StatusForbidden, perform(tokens["empty"].Key).Code)
+
+	newChannel := model.Channel{
+		Name: "restored-empty-channel", Type: 1, Key: "upstream-key-2",
+		Status: common.ChannelStatusEnabled, Models: "gpt-4o", Group: "empty",
+	}
+	require.NoError(t, model.BatchInsertChannels([]model.Channel{newChannel}))
+	assert.Equal(t, http.StatusOK, perform(tokens["empty"].Key).Code)
 }

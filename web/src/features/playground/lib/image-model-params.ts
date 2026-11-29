@@ -949,7 +949,7 @@ const DEFAULT_EXTENDED_CAPABILITIES = {
   supportsWebSearch: false,
   supportsImageSearch: false,
   supportsGeminiResponseModalities: false,
-  defaultGeminiResponseModalities: 'text-and-image' as const,
+  defaultGeminiResponseModalities: 'image-only' as const,
   thinkingLevelOptions: [] as readonly GeminiThinkingLevel[],
   defaultThinkingLevel: 'minimal' as const,
   supportsIncludeThoughts: false,
@@ -1203,11 +1203,11 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
     supportsWebSearch: true,
     supportsImageSearch: false,
-    supportsGeminiResponseModalities: true,
-    defaultGeminiResponseModalities: 'text-and-image',
+    supportsGeminiResponseModalities: false,
+    defaultGeminiResponseModalities: 'image-only',
     thinkingLevelOptions: [],
     defaultThinkingLevel: 'minimal',
-    supportsIncludeThoughts: true,
+    supportsIncludeThoughts: false,
   },
   'nano-banana-2': {
     ...DEFAULT_EXTENDED_CAPABILITIES,
@@ -1259,11 +1259,11 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
     supportsWebSearch: true,
     supportsImageSearch: true,
-    supportsGeminiResponseModalities: true,
-    defaultGeminiResponseModalities: 'text-and-image',
+    supportsGeminiResponseModalities: false,
+    defaultGeminiResponseModalities: 'image-only',
     thinkingLevelOptions: ['minimal', 'high'],
     defaultThinkingLevel: 'minimal',
-    supportsIncludeThoughts: true,
+    supportsIncludeThoughts: false,
   },
   'nano-banana-2.1': {
     ...DEFAULT_EXTENDED_CAPABILITIES,
@@ -1315,11 +1315,11 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     supportsSafetyIdentifier: false,
     supportsWebSearch: true,
     supportsImageSearch: true,
-    supportsGeminiResponseModalities: true,
-    defaultGeminiResponseModalities: 'text-and-image',
+    supportsGeminiResponseModalities: false,
+    defaultGeminiResponseModalities: 'image-only',
     thinkingLevelOptions: ['minimal', 'high'],
     defaultThinkingLevel: 'minimal',
-    supportsIncludeThoughts: true,
+    supportsIncludeThoughts: false,
   },
   'gpt-image-2.6': {
     ...DEFAULT_EXTENDED_CAPABILITIES,
@@ -2208,8 +2208,11 @@ export function buildImageRequestPayload(options: {
       imageConfig.aspectRatio = safeRatio
     }
 
+    const effectiveResponseModalities = profile.supportsGeminiResponseModalities
+      ? params.geminiResponseModalities
+      : profile.defaultGeminiResponseModalities
     const responseModalities =
-      params.geminiResponseModalities === 'image-only'
+      effectiveResponseModalities === 'image-only'
         ? ['IMAGE']
         : ['TEXT', 'IMAGE']
 
@@ -2642,6 +2645,12 @@ export function syncImageParamsFromJson(
   const next: ImageStudioParams = { ...current }
 
   if (profile.protocol === 'gemini-image') {
+    if (!profile.supportsGeminiResponseModalities) {
+      next.geminiResponseModalities = profile.defaultGeminiResponseModalities
+    }
+    if (!profile.supportsIncludeThoughts) {
+      next.includeThoughts = false
+    }
     const rawGenConfig = (payload.generationConfig ??
       payload.generation_config) as Record<string, unknown> | undefined
     if (
@@ -2651,7 +2660,10 @@ export function syncImageParamsFromJson(
     ) {
       const rawModalities =
         rawGenConfig.responseModalities ?? rawGenConfig.response_modalities
-      if (Array.isArray(rawModalities)) {
+      if (
+        profile.supportsGeminiResponseModalities &&
+        Array.isArray(rawModalities)
+      ) {
         const normalized = new Set(
           rawModalities
             .filter((item): item is string => typeof item === 'string')
@@ -2709,7 +2721,10 @@ export function syncImageParamsFromJson(
         }
         const rawInclude =
           rawThinking.includeThoughts ?? rawThinking.include_thoughts
-        if (typeof rawInclude === 'boolean') {
+        if (
+          profile.supportsIncludeThoughts &&
+          typeof rawInclude === 'boolean'
+        ) {
           next.includeThoughts = rawInclude
         }
       }

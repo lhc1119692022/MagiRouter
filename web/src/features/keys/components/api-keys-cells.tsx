@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Copy, Loader2 } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Loader2 } from 'lucide-react'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -34,9 +34,62 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
+import { cn } from '@/lib/utils'
 
+import { API_KEY_STATUS, API_KEY_STATUSES } from '../constants'
+import { getApiKeyInvalidGroupMessage } from '../lib'
 import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
+
+function getStatusTagClassName(status: number): string {
+  if (status === API_KEY_STATUS.ENABLED) return 'key-status-tag is-enabled'
+  if (status === API_KEY_STATUS.DISABLED) return 'key-status-tag is-disabled'
+  if (status === API_KEY_STATUS.EXPIRED) return 'key-status-tag is-expired'
+  return 'key-status-tag is-exhausted'
+}
+
+type ApiKeyStatusCellProps = {
+  apiKey: ApiKey
+  className?: string
+}
+
+export function ApiKeyStatusCell(props: ApiKeyStatusCellProps) {
+  const { t } = useTranslation()
+  const statusConfig = API_KEY_STATUSES[props.apiKey.status]
+  if (!statusConfig) return null
+  const warningMessage = getApiKeyInvalidGroupMessage(props.apiKey, t)
+
+  return (
+    <span className={cn('key-status-cell', props.className)}>
+      <span className={getStatusTagClassName(props.apiKey.status)}>
+        <span className='key-status-dot' aria-hidden='true' />
+        <span>{t(statusConfig.label)}</span>
+      </span>
+      {warningMessage && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type='button'
+                className='key-status-warning-btn'
+                data-protective-disable-warning={
+                  props.apiKey.group_invalid_reason ?? undefined
+                }
+                aria-label={warningMessage}
+                onClick={(event) => event.stopPropagation()}
+              />
+            }
+          >
+            <AlertTriangle className='size-3.5' aria-hidden='true' />
+          </TooltipTrigger>
+          <TooltipContent className='max-w-xs text-xs'>
+            {warningMessage}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </span>
+  )
+}
 
 export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   const { t } = useTranslation()

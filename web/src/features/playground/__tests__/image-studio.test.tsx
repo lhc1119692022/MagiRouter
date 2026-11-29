@@ -732,7 +732,7 @@ describe('Image Playground Studio', () => {
     expect(sentPayload.stream).toBe(true)
   })
 
-  it('supports Nano Banana Pro with Gemini native endpoint, 1K/2K/4K tiers, thoughts, web search, and Gemini candidate image decoding', async () => {
+  it('supports Nano Banana Pro with Gemini native endpoint, 1K/2K/4K tiers, fixed image-only output without thoughts controls, web search, and Gemini candidate image decoding', async () => {
     const user = await renderImagePlayground('nano-banana-pro', {
       supportedEndpointTypes: ['gemini'],
     })
@@ -779,9 +779,12 @@ describe('Image Playground Studio', () => {
 
     expect(screen.queryByRole('group', { name: 'Thinking level' })).toBeNull()
     expect(screen.queryByRole('switch', { name: 'Image search' })).toBeNull()
-
-    await user.click(screen.getByRole('button', { name: 'Image only' }))
-    await user.click(screen.getByRole('switch', { name: 'Include thoughts' }))
+    expect(
+      screen.queryByRole('group', { name: 'Output modalities' })
+    ).toBeNull()
+    expect(
+      screen.queryByRole('switch', { name: 'Include thoughts' })
+    ).toBeNull()
     await user.click(screen.getByRole('switch', { name: 'Web search' }))
     await user.type(
       screen.getByRole('textbox', { name: /Prompt/ }),
@@ -814,9 +817,6 @@ describe('Image Playground Studio', () => {
         responseModalities: ['IMAGE'],
         imageConfig: {
           imageSize: '2K',
-        },
-        thinkingConfig: {
-          includeThoughts: true,
         },
       },
       tools: [{ googleSearch: {} }],
@@ -875,6 +875,12 @@ describe('Image Playground Studio', () => {
     expect(
       within(thinkingGroup).getByRole('button', { name: 'minimal' })
     ).toHaveClass('is-active')
+    expect(
+      screen.queryByRole('group', { name: 'Output modalities' })
+    ).toBeNull()
+    expect(
+      screen.queryByRole('switch', { name: 'Include thoughts' })
+    ).toBeNull()
     await user.click(
       within(thinkingGroup).getByRole('button', { name: 'high' })
     )
@@ -903,7 +909,7 @@ describe('Image Playground Studio', () => {
         },
       ],
       generationConfig: {
-        responseModalities: ['TEXT', 'IMAGE'],
+        responseModalities: ['IMAGE'],
         imageConfig: {
           imageSize: '512px',
           aspectRatio: '8:1',

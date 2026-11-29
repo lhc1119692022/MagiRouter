@@ -643,6 +643,10 @@ func TokenAuth() func(c *gin.Context) {
 				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupUserManagementOnly, map[string]any{"Group": tokenGroup}))
 				return
 			}
+			if tokenGroup != "auto" && !ratio_setting.ContainsGroupRatio(tokenGroup) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupDeletedProtected, map[string]any{"Group": tokenGroup}))
+				return
+			}
 			// check common.UserUsableGroups[userGroup]
 			if tokenGroup == "auto" && token.GetRoutePolicy() != "" {
 				if !setting.GetSmartRoutingConfig().Enabled {
@@ -655,10 +659,15 @@ func TokenAuth() func(c *gin.Context) {
 					return
 				}
 			}
-			// check group in common.GroupRatio
-			if !ratio_setting.ContainsGroupRatio(tokenGroup) {
-				if tokenGroup != "auto" {
-					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupDeprecated, map[string]any{"Group": tokenGroup}))
+			if tokenGroup != "auto" {
+				usedByChannel, hasChannelTable, channelErr := model.HasChannelUsingGroup(tokenGroup)
+				if channelErr != nil {
+					common.SysLog(common.LogText("TokenAuth HasChannelUsingGroup error for group %s: %v", tokenGroup, channelErr))
+					abortWithOpenAiMessage(c, http.StatusInternalServerError, common.TranslateMessage(c, i18n.MsgDatabaseError))
+					return
+				}
+				if hasChannelTable && !usedByChannel {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupEmptyProtected, map[string]any{"Group": tokenGroup}))
 					return
 				}
 			}

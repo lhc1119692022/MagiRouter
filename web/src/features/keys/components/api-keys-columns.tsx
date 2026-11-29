@@ -30,12 +30,11 @@ import dayjs from '@/lib/dayjs'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { API_KEY_STATUS, API_KEY_STATUSES } from '../constants'
 import type { ApiKey } from '../types'
 import { ApiKeyGroupCell } from './api-key-group-cell'
 import { ApiKeyQuotaCell } from './api-key-quota-cell'
 import { ApiKeyTimestampCell } from './api-key-timestamp-cell'
-import { ApiKeyCell } from './api-keys-cells'
+import { ApiKeyCell, ApiKeyStatusCell } from './api-keys-cells'
 import { DataTableRowActions } from './data-table-row-actions'
 
 type UserGroupsMeta = {
@@ -74,13 +73,6 @@ function useUserGroupsMeta(): UserGroupsMeta {
   })
 
   return data ?? EMPTY_USER_GROUPS_META
-}
-
-function getStatusTagClassName(status: number): string {
-  if (status === API_KEY_STATUS.ENABLED) return 'key-status-tag is-enabled'
-  if (status === API_KEY_STATUS.DISABLED) return 'key-status-tag is-disabled'
-  if (status === API_KEY_STATUS.EXPIRED) return 'key-status-tag is-expired'
-  return 'key-status-tag is-exhausted'
 }
 
 export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
@@ -199,19 +191,9 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       {
         accessorKey: 'status',
         header: t('Status'),
-        cell: ({ row }) => {
-          const status = row.getValue('status') as number
-          const statusConfig = API_KEY_STATUSES[status]
-          if (!statusConfig) return null
-          return (
-            <span className={getStatusTagClassName(status)}>
-              <span className='key-status-dot' aria-hidden='true' />
-              <span>{t(statusConfig.label)}</span>
-            </span>
-          )
-        },
+        cell: ({ row }) => <ApiKeyStatusCell apiKey={row.original} />,
         filterFn: (row, id, value) => value.includes(String(row.getValue(id))),
-        size: 96,
+        size: 112,
         meta: { mobileBadge: true },
       },
       {

@@ -22,11 +22,22 @@ import { z } from 'zod'
 // API Key Schema & Types
 // ============================================================================
 
+export const apiKeyGroupInvalidReasonSchema = z.enum([
+  'group_deleted',
+  'group_empty',
+])
+
+export type ApiKeyGroupInvalidReason = z.infer<
+  typeof apiKeyGroupInvalidReasonSchema
+>
+
 export const apiKeySchema = z.object({
   id: z.number(),
   name: z.string(),
   key: z.string(),
   status: z.number(), // 1: enabled, 2: disabled, 3: expired, 4: exhausted
+  protective_disabled: z.boolean().optional(),
+  group_invalid_reason: apiKeyGroupInvalidReasonSchema.nullish().optional(),
   remain_quota: z.number(),
   used_quota: z.number(),
   unlimited_quota: z.boolean(),

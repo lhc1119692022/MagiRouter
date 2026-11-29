@@ -20,6 +20,8 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -1034,4 +1036,179 @@ func verifyAPITokenAudit(t *testing.T) {
 		require.NoError(t, model.DB.Model(&model.Token{}).Where("name = ?", "audit-down").Count(&count).Error)
 		assert.EqualValues(t, 1, count)
 	})
+}
+
+func TestTokenProtectiveDisableForInvalidSingleGroup(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	previousDB := model.DB
+	previousLogDB := model.LOG_DB
+	previousType := common.MainDatabaseType()
+	previousRedis := common.RedisEnabled
+	originalUsable := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	originalUserManaged := ratio_setting.UserManagementGroups2JSONString()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.AuditLog{}))
+	model.DB = db
+	model.LOG_DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+	require.NoError(t, model.InitLogDB())
+
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"active":1,"empty":0.5}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","active":"Active","empty":"Empty","auto":"Auto"}`))
+	require.NoError(t, ratio_setting.UpdateUserManagementGroupsByJSONString(`{}`))
+
+	t.Cleanup(func() {
+		model.DB = previousDB
+		model.LOG_DB = previousLogDB
+		common.SetMainDatabaseType(previousType)
+		common.RedisEnabled = previousRedis
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+		require.NoError(t, ratio_setting.UpdateUserManagementGroupsByJSONString(originalUserManaged))
+	})
+
+	user := &model.User{
+		Id:       701,
+		Username: "token-protective-user",
+		Password: "password",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+		Quota:    100000,
+	}
+	require.NoError(t, db.Create(user).Error)
+
+	require.NoError(t, db.Create(&model.Channel{
+		Name:   "active-ch",
+		Type:   1,
+		Key:    "k1",
+		Status: common.ChannelStatusEnabled,
+		Models: "gpt-4o",
+		Group:  "active",
+	}).Error)
+
+	deletedToken := &model.Token{UserId: user.Id, Name: "deleted-g", Key: "ctrlkeydel01", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "gone"}
+	emptyToken := &model.Token{UserId: user.Id, Name: "empty-g", Key: "ctrlkeyemp01", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "empty"}
+	manualDisabledEmpty := &model.Token{UserId: user.Id, Name: "manual-empty", Key: "ctrlkeyman01", Status: common.TokenStatusDisabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "empty"}
+	activeToken := &model.Token{UserId: user.Id, Name: "active-g", Key: "ctrlkeyact01", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "active"}
+	autoToken := &model.Token{UserId: user.Id, Name: "auto-g", Key: "ctrlkeyaut01", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "auto"}
+	for _, tok := range []*model.Token{deletedToken, emptyToken, manualDisabledEmpty, activeToken, autoToken} {
+		require.NoError(t, db.Create(tok).Error)
+	}
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("id", user.Id)
+		c.Set("group", user.Group)
+		c.Next()
+	})
+	router.GET("/api/token/", GetAllTokens)
+	router.PUT("/api/token/", UpdateToken)
+
+	fetchList := func() map[int]struct {
+		Status             int    `json:"status"`
+		ProtectiveDisabled bool   `json:"protective_disabled"`
+		GroupInvalidReason string `json:"group_invalid_reason"`
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/token/?p=1&size=20", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Items []struct {
+					Id                 int    `json:"id"`
+					Status             int    `json:"status"`
+					ProtectiveDisabled bool   `json:"protective_disabled"`
+					GroupInvalidReason string `json:"group_invalid_reason"`
+				} `json:"items"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.True(t, resp.Success)
+		out := make(map[int]struct {
+			Status             int    `json:"status"`
+			ProtectiveDisabled bool   `json:"protective_disabled"`
+			GroupInvalidReason string `json:"group_invalid_reason"`
+		}, len(resp.Data.Items))
+		for _, item := range resp.Data.Items {
+			out[item.Id] = struct {
+				Status             int    `json:"status"`
+				ProtectiveDisabled bool   `json:"protective_disabled"`
+				GroupInvalidReason string `json:"group_invalid_reason"`
+			}{item.Status, item.ProtectiveDisabled, item.GroupInvalidReason}
+		}
+		return out
+	}
+
+	items := fetchList()
+	assert.Equal(t, common.TokenStatusDisabled, items[deletedToken.Id].Status)
+	assert.True(t, items[deletedToken.Id].ProtectiveDisabled)
+	assert.Equal(t, service.TokenGroupInvalidReasonDeleted, items[deletedToken.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusDisabled, items[emptyToken.Id].Status)
+	assert.True(t, items[emptyToken.Id].ProtectiveDisabled)
+	assert.Equal(t, service.TokenGroupInvalidReasonEmpty, items[emptyToken.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusDisabled, items[manualDisabledEmpty.Id].Status)
+	assert.False(t, items[manualDisabledEmpty.Id].ProtectiveDisabled)
+	assert.Equal(t, service.TokenGroupInvalidReasonEmpty, items[manualDisabledEmpty.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusEnabled, items[activeToken.Id].Status)
+	assert.False(t, items[activeToken.Id].ProtectiveDisabled)
+	assert.Empty(t, items[activeToken.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusEnabled, items[autoToken.Id].Status)
+	assert.False(t, items[autoToken.Id].ProtectiveDisabled)
+	assert.Empty(t, items[autoToken.Id].GroupInvalidReason)
+
+	// Attempting to enable a token whose group is deleted or empty must be rejected.
+	for _, tc := range []struct {
+		id           int
+		wantContains string
+	}{
+		{deletedToken.Id, "has been deleted"},
+		{emptyToken.Id, "has no channels assigned"},
+		{manualDisabledEmpty.Id, "has no channels assigned"},
+	} {
+		body := fmt.Sprintf(`{"id":%d,"status":%d}`, tc.id, common.TokenStatusEnabled)
+		req := httptest.NewRequest(http.MethodPut, "/api/token/?status_only=true", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		resp := decodeAPIResponse(t, rec)
+		assert.False(t, resp.Success)
+		assert.Contains(t, resp.Message, tc.wantContains)
+	}
+
+	// Switching the deleted-group token to an active group automatically restores enabled state.
+	editBody := fmt.Sprintf(`{"id":%d,"name":"deleted-g","expired_time":-1,"unlimited_quota":true,"group":"active"}`, deletedToken.Id)
+	editReq := httptest.NewRequest(http.MethodPut, "/api/token/", strings.NewReader(editBody))
+	editReq.Header.Set("Content-Type", "application/json")
+	editRec := httptest.NewRecorder()
+	router.ServeHTTP(editRec, editReq)
+	require.True(t, decodeAPIResponse(t, editRec).Success)
+
+	// Adding a channel to the empty group restores protectively disabled keys while keeping manually disabled keys disabled.
+	require.NoError(t, db.Create(&model.Channel{
+		Name: "empty-restored", Type: 1, Key: "k2", Status: common.ChannelStatusEnabled, Models: "gpt-4o", Group: "empty",
+	}).Error)
+
+	itemsAfter := fetchList()
+	assert.Equal(t, common.TokenStatusEnabled, itemsAfter[deletedToken.Id].Status)
+	assert.False(t, itemsAfter[deletedToken.Id].ProtectiveDisabled)
+	assert.Empty(t, itemsAfter[deletedToken.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusEnabled, itemsAfter[emptyToken.Id].Status)
+	assert.False(t, itemsAfter[emptyToken.Id].ProtectiveDisabled)
+	assert.Empty(t, itemsAfter[emptyToken.Id].GroupInvalidReason)
+
+	assert.Equal(t, common.TokenStatusDisabled, itemsAfter[manualDisabledEmpty.Id].Status)
+	assert.False(t, itemsAfter[manualDisabledEmpty.Id].ProtectiveDisabled)
+	assert.Empty(t, itemsAfter[manualDisabledEmpty.Id].GroupInvalidReason)
 }

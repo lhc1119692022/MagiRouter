@@ -31,6 +31,37 @@ export function normalizeTokenRoutePolicy(value: unknown): TokenRoutePolicy {
   return ''
 }
 
+export function getApiKeyInvalidGroupMessage(
+  apiKey: Pick<ApiKey, 'group' | 'protective_disabled' | 'group_invalid_reason'>,
+  t: TFunction
+): string | null {
+  const reason = apiKey.group_invalid_reason
+  if (!reason) return null
+  const group = apiKey.group?.trim() || ''
+  if (reason === 'group_deleted') {
+    if (apiKey.protective_disabled) {
+      return t(
+        'Protectively disabled: group "{{group}}" has been deleted. Edit this key to select another group.',
+        { group }
+      )
+    }
+    return t(
+      'Group "{{group}}" has been deleted. Edit this key to select another group before enabling.',
+      { group }
+    )
+  }
+  if (apiKey.protective_disabled) {
+    return t(
+      'Protectively disabled: group "{{group}}" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.',
+      { group }
+    )
+  }
+  return t(
+    'Group "{{group}}" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.',
+    { group }
+  )
+}
+
 // ============================================================================
 // Form Schema
 // ============================================================================

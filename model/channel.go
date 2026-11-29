@@ -814,6 +814,7 @@ func BatchInsertChannels(channels []Channel) error {
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
+	CacheAddChannelUsedGroups(channels)
 	BumpSyncTopic(SyncTopicChannels)
 	return nil
 }
