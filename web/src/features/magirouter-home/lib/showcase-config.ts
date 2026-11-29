@@ -2,6 +2,11 @@ export type CapabilityKey = 'text' | 'image' | 'video' | 'audio'
 export type ShowcaseMediaType = 'auto' | 'image' | 'video'
 export type ShowcasePlaygroundMode = 'chat' | 'image' | 'video' | 'audio'
 
+export interface HomeShowcaseCarouselConfig {
+  enabled: boolean
+  interval_seconds: number
+}
+
 export interface HomeShowcaseItem {
   eyebrow?: string
   title?: string
@@ -15,9 +20,17 @@ export interface HomeShowcaseItem {
 
 export type HomeShowcaseConfig = Partial<
   Record<CapabilityKey, HomeShowcaseItem>
->
+> & {
+  carousel?: HomeShowcaseCarouselConfig
+}
 
 export const HOME_SHOWCASE_OPTION_KEY = 'console_setting.home_showcase'
+export const MIN_SHOWCASE_CAROUSEL_SECONDS = 2
+export const MAX_SHOWCASE_CAROUSEL_SECONDS = 60
+export const DEFAULT_SHOWCASE_CAROUSEL: HomeShowcaseCarouselConfig = {
+  enabled: true,
+  interval_seconds: 5,
+}
 export const SHOWCASE_CAPABILITY_KEYS: readonly CapabilityKey[] = [
   'text',
   'image',
@@ -146,6 +159,31 @@ function normalizeModels(value: unknown): string[] | undefined {
   return cleaned.length > 0 ? cleaned : undefined
 }
 
+function normalizeCarousel(
+  value: unknown
+): HomeShowcaseCarouselConfig | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined
+  }
+  const fields = value as Record<string, unknown>
+  const enabled =
+    typeof fields.enabled === 'boolean'
+      ? fields.enabled
+      : DEFAULT_SHOWCASE_CAROUSEL.enabled
+  const rawSeconds = fields.interval_seconds
+  const intervalSeconds =
+    typeof rawSeconds === 'number' &&
+    Number.isInteger(rawSeconds) &&
+    rawSeconds >= MIN_SHOWCASE_CAROUSEL_SECONDS &&
+    rawSeconds <= MAX_SHOWCASE_CAROUSEL_SECONDS
+      ? rawSeconds
+      : DEFAULT_SHOWCASE_CAROUSEL.interval_seconds
+  return {
+    enabled,
+    interval_seconds: intervalSeconds,
+  }
+}
+
 export function parseHomeShowcaseConfig(raw: unknown): HomeShowcaseConfig {
   let source: unknown = raw
   if (typeof raw === 'string') {
@@ -184,6 +222,10 @@ export function parseHomeShowcaseConfig(raw: unknown): HomeShowcaseConfig {
       parsed[key] = item
     }
   }
+  const carousel = normalizeCarousel(record.carousel)
+  if (carousel) {
+    parsed.carousel = carousel
+  }
   return parsed
 }
 
@@ -213,6 +255,18 @@ export function serializeHomeShowcaseConfig(
     }
     if (Object.keys(next).length > 0) {
       cleaned[key] = next
+    }
+  }
+  if (config.carousel) {
+    cleaned.carousel = {
+      enabled: Boolean(config.carousel.enabled),
+      interval_seconds: Math.min(
+        MAX_SHOWCASE_CAROUSEL_SECONDS,
+        Math.max(
+          MIN_SHOWCASE_CAROUSEL_SECONDS,
+          Math.round(config.carousel.interval_seconds)
+        )
+      ),
     }
   }
   return JSON.stringify(cleaned)

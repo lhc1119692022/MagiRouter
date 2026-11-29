@@ -17,12 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Check } from 'lucide-react'
 import { useMemo, useRef, useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -46,6 +48,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
+import { cn } from '@/lib/utils'
 
 import {
   SettingsControlChildren,
@@ -58,6 +61,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
+import { useSystemOptions } from '../hooks/use-system-options'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import type { HealthSettings } from './defaults'
 import { useSavePolicy } from './use-save-policy'
@@ -91,6 +95,47 @@ const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 240
 const MIN_CHANNEL_NOTIFY_GRACE_MINUTES = 0
 const MAX_CHANNEL_NOTIFY_GRACE_MINUTES = 240
 const DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES = 20
+const MAX_PROMPT_INJECTION_EXCLUDE_GROUPS_LEN = 4000
+
+type CandidateGroupOption = {
+  name: string
+  ratio: number | null
+}
+
+function parseExcludedGroupList(raw: string): string[] {
+  if (!raw.trim()) return []
+  const seen = new Set<string>()
+  const groups: string[] = []
+  for (const part of raw.split(/[,，\r\n;；]+/)) {
+    const trimmed = part.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    groups.push(trimmed)
+  }
+  return groups
+}
+
+function normalizeExcludedGroupList(raw: string): string {
+  return parseExcludedGroupList(raw).join(',')
+}
+
+function parseJsonRecord(raw?: string): Record<string, unknown> {
+  if (!raw || !raw.trim()) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Ignore malformed option JSON
+  }
+  return {}
+}
+
+function formatGroupRatioTag(ratio: number | null): string {
+  if (ratio === null || !Number.isFinite(ratio)) return ''
+  return `${Number(ratio.toFixed(4))}x`
+}
 
 const createChannelHealthSchema = (
   t: (key: string, options?: Record<string, unknown>) => string
@@ -181,6 +226,12 @@ const createChannelHealthSchema = (
             MAX_CHANNEL_NOTIFY_GRACE_MINUTES,
             t('Flapping grace window must be between 0 and 240 minutes')
           ),
+        prompt_injection_exclude_groups: z
+          .string()
+          .max(
+            MAX_PROMPT_INJECTION_EXCLUDE_GROUPS_LEN,
+            t('Excluded injection groups cannot exceed 4000 characters')
+          ),
       }),
     })
     .superRefine((values, ctx) => {
@@ -229,6 +280,7 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_notify_on_enable': boolean
   'monitor_setting.channel_notify_cooldown_minutes': number
   'monitor_setting.channel_notify_grace_minutes': number
+  'monitor_setting.prompt_injection_exclude_groups': string
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -287,6 +339,8 @@ const buildFormDefaults = (
     channel_notify_grace_minutes:
       defaults['monitor_setting.channel_notify_grace_minutes'] ??
       DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES,
+    prompt_injection_exclude_groups:
+      defaults['monitor_setting.prompt_injection_exclude_groups'] ?? '',
   },
 })
 
@@ -336,6 +390,9 @@ const normalizeDefaults = (
   'monitor_setting.channel_notify_grace_minutes':
     defaults['monitor_setting.channel_notify_grace_minutes'] ??
     DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES,
+  'monitor_setting.prompt_injection_exclude_groups': normalizeExcludedGroupList(
+    defaults['monitor_setting.prompt_injection_exclude_groups'] ?? ''
+  ),
 })
 
 const normalizeFormValues = (
@@ -375,6 +432,9 @@ const normalizeFormValues = (
     values.monitor_setting.channel_notify_cooldown_minutes,
   'monitor_setting.channel_notify_grace_minutes':
     values.monitor_setting.channel_notify_grace_minutes,
+  'monitor_setting.prompt_injection_exclude_groups': normalizeExcludedGroupList(
+    values.monitor_setting.prompt_injection_exclude_groups
+  ),
 })
 
 export function ChannelHealthSection({
@@ -382,6 +442,7 @@ export function ChannelHealthSection({
 }: ChannelHealthSectionProps) {
   const { t } = useTranslation()
   const updateOption = useSavePolicy()
+  const { data: systemOptionsResponse } = useSystemOptions()
   const channelHealthSchema = createChannelHealthSchema(t)
   const baselineRef = useRef<NormalizedChannelHealthValues>(
     normalizeDefaults(defaultValues)
@@ -408,6 +469,88 @@ export function ChannelHealthSection({
 
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
   const channelTestMode = form.watch('monitor_setting.channel_test_mode')
+  const excludedInjectionGroupsRaw = form.watch(
+    'monitor_setting.prompt_injection_exclude_groups'
+  )
+
+  const candidateGroups = useMemo<CandidateGroupOption[]>(() => {
+    const options = systemOptionsResponse?.data
+    if (!options || options.length === 0) return []
+    const usableRaw = options.find((opt) => opt.key === 'UserUsableGroups')?.value
+    const ratioRaw = options.find((opt) => opt.key === 'GroupRatio')?.value
+    const usableMap = parseJsonRecord(usableRaw)
+    const ratioMap = parseJsonRecord(ratioRaw)
+    const names = new Set<string>([
+      ...Object.keys(usableMap),
+      ...Object.keys(ratioMap),
+    ])
+    const list: CandidateGroupOption[] = []
+    for (const rawName of names) {
+      const name = rawName.trim()
+      if (!name) continue
+      const ratioVal = ratioMap[rawName]
+      let parsedRatio = Number.NaN
+      if (typeof ratioVal === 'number') {
+        parsedRatio = ratioVal
+      } else if (typeof ratioVal === 'string' && ratioVal.trim() !== '') {
+        parsedRatio = Number(ratioVal)
+      }
+      list.push({
+        name,
+        ratio: Number.isFinite(parsedRatio) ? parsedRatio : null,
+      })
+    }
+    return list.sort((left, right) => {
+      const leftRatio = left.ratio ?? Number.POSITIVE_INFINITY
+      const rightRatio = right.ratio ?? Number.POSITIVE_INFINITY
+      if (leftRatio !== rightRatio) return leftRatio - rightRatio
+      return left.name.localeCompare(right.name)
+    })
+  }, [systemOptionsResponse?.data])
+
+  const selectedExcludedGroups = useMemo(
+    () => parseExcludedGroupList(excludedInjectionGroupsRaw ?? ''),
+    [excludedInjectionGroupsRaw]
+  )
+  const selectedExcludedGroupSet = useMemo(
+    () => new Set(selectedExcludedGroups),
+    [selectedExcludedGroups]
+  )
+  const lowRatioGroupNames = useMemo(
+    () =>
+      candidateGroups
+        .filter((group) => group.ratio !== null && group.ratio < 1)
+        .map((group) => group.name),
+    [candidateGroups]
+  )
+
+  const setExcludedGroups = (nextGroups: string[]) => {
+    form.setValue(
+      'monitor_setting.prompt_injection_exclude_groups',
+      nextGroups.join(','),
+      { shouldDirty: true, shouldValidate: true }
+    )
+  }
+
+  const toggleExcludedGroup = (groupName: string) => {
+    if (selectedExcludedGroupSet.has(groupName)) {
+      setExcludedGroups(
+        selectedExcludedGroups.filter((item) => item !== groupName)
+      )
+      return
+    }
+    setExcludedGroups([...selectedExcludedGroups, groupName])
+  }
+
+  const selectLowRatioGroups = () => {
+    const merged = [...selectedExcludedGroups]
+    for (const name of lowRatioGroupNames) {
+      if (!selectedExcludedGroupSet.has(name)) {
+        merged.push(name)
+      }
+    }
+    setExcludedGroups(merged)
+  }
   let channelTestModeDescription: string
   switch (channelTestMode) {
     case 'auto_ban_only':
@@ -1019,6 +1162,114 @@ export function ChannelHealthSection({
                 )}
               />
             </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div className='flex min-w-0 flex-col gap-4'>
+            <h4 className='text-sm font-medium'>
+              {t('Upstream quality inspection')}
+            </h4>
+            <FormField
+              control={form.control}
+              name='monitor_setting.prompt_injection_exclude_groups'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('Groups excluded from prompt injection alerts')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.'
+                    )}
+                  </FormDescription>
+                  {candidateGroups.length > 0 && (
+                    <div className='space-y-2.5 pt-1'>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        {lowRatioGroupNames.length > 0 && (
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            onClick={selectLowRatioGroups}
+                          >
+                            {t('Select low-ratio groups (< 1x)')}
+                          </Button>
+                        )}
+                        {selectedExcludedGroups.length > 0 && (
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            onClick={() => setExcludedGroups([])}
+                          >
+                            {t('Clear selection')}
+                          </Button>
+                        )}
+                        {selectedExcludedGroups.length > 0 && (
+                          <span className='text-muted-foreground text-xs'>
+                            {t('{{count}} excluded', {
+                              count: selectedExcludedGroups.length,
+                            })}
+                          </span>
+                        )}
+                      </div>
+                      <div className='flex flex-wrap gap-2'>
+                        {candidateGroups.map((group) => {
+                          const isSelected = selectedExcludedGroupSet.has(
+                            group.name
+                          )
+                          const ratioTag = formatGroupRatioTag(group.ratio)
+                          const isLowRatio =
+                            group.ratio !== null && group.ratio < 1
+                          return (
+                            <button
+                              key={group.name}
+                              type='button'
+                              aria-pressed={isSelected}
+                              onClick={() => toggleExcludedGroup(group.name)}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                                isSelected
+                                  ? 'border-primary bg-primary/10 text-primary'
+                                  : 'border-border bg-background text-foreground hover:bg-muted/60'
+                              )}
+                            >
+                              {isSelected && (
+                                <Check className='size-3.5 shrink-0' />
+                              )}
+                              <span>{group.name}</span>
+                              {ratioTag && (
+                                <span
+                                  className={cn(
+                                    'rounded px-1 py-0.5 text-[11px] leading-none',
+                                    isLowRatio
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                      : 'bg-muted text-muted-foreground'
+                                  )}
+                                >
+                                  {ratioTag}
+                                </span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <FormControl>
+                    <Input
+                      placeholder={t(
+                        'Comma-separated group names or wildcards, e.g. GPT Plus, *Kiro*'
+                      )}
+                      value={field.value}
+                      onChange={(event) => field.onChange(event.target.value)}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </div>
         </SettingsForm>
       </Form>

@@ -371,7 +371,10 @@ export function CommonLogsFilterBar<TData>(
         emptyText={t('No group found.')}
         placeholder={t('Group')}
         className='h-8 min-w-0 text-sm leading-5'
-        popupClassName={sensitiveInputClass}
+        popupClassName={cn(
+          'min-w-[max(var(--combobox-anchor-width),16rem)] max-w-[min(24rem,calc(100vw-2rem))]',
+          sensitiveInputClass
+        )}
         value={filters.group || ''}
         onValueChange={(value) => handleChange('group', value ?? '')}
         onKeyDown={handleKeyDown}
@@ -583,7 +586,7 @@ export function CommonLogsFilterBar<TData>(
                 }}
               />
             </div>
-            <div className={cn('w-[114px] min-w-0', sensitiveInputClass)}>
+            <div className={cn('w-[152px] min-w-0', sensitiveInputClass)}>
               <Combobox
                 options={groupOptions}
                 allowCustomValue
@@ -591,7 +594,10 @@ export function CommonLogsFilterBar<TData>(
                 emptyText={t('No group found.')}
                 placeholder={t('Group')}
                 className='h-[34px] min-w-0 rounded-full text-xs leading-5'
-                popupClassName={sensitiveInputClass}
+                popupClassName={cn(
+                  'min-w-[max(var(--combobox-anchor-width),16rem)] max-w-[min(24rem,calc(100vw-2rem))]',
+                  sensitiveInputClass
+                )}
                 value={filters.group || ''}
                 onValueChange={(value) => handleChange('group', value ?? '')}
                 onKeyDown={handleKeyDown}

@@ -25,6 +25,7 @@ type MonitorSetting struct {
 	ChannelNotifyOnEnable              bool    `json:"channel_notify_on_enable"`
 	ChannelNotifyCooldownMinutes       int     `json:"channel_notify_cooldown_minutes"`
 	ChannelNotifyGraceMinutes          int     `json:"channel_notify_grace_minutes"`
+	PromptInjectionExcludeGroups       string  `json:"prompt_injection_exclude_groups"`
 }
 
 const (
@@ -66,6 +67,8 @@ const (
 	DefaultChannelNotifyGraceMinutes = 20
 	MinChannelNotifyGraceMinutes     = 0
 	MaxChannelNotifyGraceMinutes     = 240
+
+	MaxPromptInjectionExcludeGroupsLen = 4000
 )
 
 // 默认配置
@@ -85,6 +88,7 @@ var monitorSetting = MonitorSetting{
 	ChannelNotifyOnEnable:              false,
 	ChannelNotifyCooldownMinutes:       DefaultChannelNotifyCooldownMinutes,
 	ChannelNotifyGraceMinutes:          DefaultChannelNotifyGraceMinutes,
+	PromptInjectionExcludeGroups:       "",
 }
 
 func init() {
@@ -121,6 +125,7 @@ func GetMonitorSetting() *MonitorSetting {
 	monitorSetting.RecoveryBackoffMaxMinutes = NormalizeRecoveryBackoffMaxMinutes(monitorSetting.RecoveryBackoffMaxMinutes)
 	monitorSetting.ChannelNotifyCooldownMinutes = NormalizeChannelNotifyCooldownMinutes(monitorSetting.ChannelNotifyCooldownMinutes)
 	monitorSetting.ChannelNotifyGraceMinutes = NormalizeChannelNotifyGraceMinutes(monitorSetting.ChannelNotifyGraceMinutes)
+	monitorSetting.PromptInjectionExcludeGroups = NormalizePromptInjectionExcludeGroups(monitorSetting.PromptInjectionExcludeGroups)
 	return &monitorSetting
 }
 
@@ -301,4 +306,34 @@ func ParseChannelTestExcludeKeywords(raw string) []string {
 		}
 	}
 	return keywords
+}
+
+func NormalizePromptInjectionExcludeGroups(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == '\n' || r == '\r' || r == ';' || r == '；'
+	})
+	seen := make(map[string]struct{}, len(fields))
+	groups := make([]string, 0, len(fields))
+	for _, field := range fields {
+		trimmed := strings.TrimSpace(field)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		groups = append(groups, trimmed)
+	}
+	return strings.Join(groups, ",")
+}
+
+func ValidatePromptInjectionExcludeGroups(value string) error {
+	if len(value) > MaxPromptInjectionExcludeGroupsLen {
+		return fmt.Errorf("prompt injection exclude groups cannot exceed %d characters", MaxPromptInjectionExcludeGroupsLen)
+	}
+	return nil
 }

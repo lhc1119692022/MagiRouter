@@ -148,7 +148,7 @@ func GetStatus(c *gin.Context) {
 		}
 		return snapshot
 	}()
-	if showcase := console_setting.GetHomeShowcase(); len(showcase) > 0 {
+	if showcase := console_setting.GetHomeShowcase(); !showcase.IsEmpty() {
 		data["home_showcase"] = showcase
 	}
 	if banner := console_setting.GetPricingBanner(); len(banner) > 0 {

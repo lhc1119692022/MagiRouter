@@ -5,16 +5,19 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { PricingModel } from '@/features/pricing/types'
 
 import { Hero } from '../components/hero'
 import type { HomeShowcaseConfig } from '../lib/showcase-config'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
 
 const sampleModels: PricingModel[] = [
   {
@@ -135,4 +138,68 @@ test('switches tabs to render video background media and image Playground links'
     mode: 'image',
     model: 'gpt-image-2.5',
   })
+})
+
+test('auto-rotates across all four showcase tabs at the configured interval and pauses on hover', async () => {
+  vi.useFakeTimers()
+  await renderHero({
+    carousel: {
+      enabled: true,
+      interval_seconds: 3,
+    },
+  })
+
+  const textTab = screen.getByRole('tab', { name: '语言模型' })
+  const imageTab = screen.getByRole('tab', { name: '图片生成' })
+  const videoTab = screen.getByRole('tab', { name: '视频生成' })
+  const audioTab = screen.getByRole('tab', { name: '音频生成' })
+  const shell = document.querySelector('.showcase-shell')
+  expect(shell).not.toBeNull()
+  if (!shell) throw new Error('Expected .showcase-shell element')
+  expect(textTab).toHaveAttribute('aria-selected', 'true')
+
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  expect(imageTab).toHaveAttribute('aria-selected', 'true')
+
+  fireEvent.mouseEnter(shell)
+  act(() => {
+    vi.advanceTimersByTime(9000)
+  })
+  expect(imageTab).toHaveAttribute('aria-selected', 'true')
+
+  fireEvent.mouseLeave(shell)
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  expect(videoTab).toHaveAttribute('aria-selected', 'true')
+
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  expect(audioTab).toHaveAttribute('aria-selected', 'true')
+
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  expect(textTab).toHaveAttribute('aria-selected', 'true')
+})
+
+test('does not auto-rotate showcase tabs when carousel is disabled in config', async () => {
+  vi.useFakeTimers()
+  await renderHero({
+    carousel: {
+      enabled: false,
+      interval_seconds: 2,
+    },
+  })
+
+  const textTab = screen.getByRole('tab', { name: '语言模型' })
+  expect(textTab).toHaveAttribute('aria-selected', 'true')
+
+  act(() => {
+    vi.advanceTimersByTime(10000)
+  })
+  expect(textTab).toHaveAttribute('aria-selected', 'true')
 })

@@ -44,6 +44,7 @@ export type HealthSettings = {
   'monitor_setting.channel_notify_on_enable': boolean
   'monitor_setting.channel_notify_cooldown_minutes': number
   'monitor_setting.channel_notify_grace_minutes': number
+  'monitor_setting.prompt_injection_exclude_groups': string
 }
 export type RequestPolicySettings = RetrySettings &
   HealthSettings &
@@ -71,6 +72,7 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_notify_on_enable': false,
   'monitor_setting.channel_notify_cooldown_minutes': 240,
   'monitor_setting.channel_notify_grace_minutes': 20,
+  'monitor_setting.prompt_injection_exclude_groups': '',
   'channel_affinity_setting.enabled': false,
   'channel_affinity_setting.session_mode': '',
   'channel_affinity_setting.switch_on_success': true,

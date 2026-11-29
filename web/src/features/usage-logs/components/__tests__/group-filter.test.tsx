@@ -59,12 +59,26 @@ function FilterFixture() {
   )
 }
 
+function EditorialFilterFixture() {
+  const table = useReactTable({
+    data: [],
+    columns: [],
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return (
+    <UsageLogsProvider>
+      <CommonLogsFilterBar table={table} editorial />
+    </UsageLogsProvider>
+  )
+}
+
 async function renderFilter(
   initialEntry = '/usage-logs/common',
   groups: Record<string, { desc: string; ratio: number }> | null = {
     default: { desc: '', ratio: 1 },
     premium: { desc: '', ratio: 2 },
-  }
+  },
+  editorial = false
 ) {
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/user/self/groups' || url === '/api/group/') {
@@ -83,7 +97,7 @@ async function renderFilter(
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: FilterFixture,
+    component: editorial ? EditorialFilterFixture : FilterFixture,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
@@ -300,5 +314,32 @@ it('keeps historical auto values editable when auto is the only available group'
   await userEvent.click(screen.getByRole('button', { name: 'Search' }))
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({ group: 'retired' })
+  )
+})
+
+it('renders a wider group dropdown menu without locking popup width to a narrow trigger', async () => {
+  const longClaudeGroup = 'Claude-Max-Dedicated-High-Tier'
+  const longDeepSeekGroup = 'DeepSeek-Reasoning-Enterprise'
+  await renderFilter(
+    '/usage-logs/common',
+    {
+      [longClaudeGroup]: { desc: '', ratio: 1 },
+      [longDeepSeekGroup]: { desc: '', ratio: 1 },
+    },
+    true
+  )
+
+  const input = screen.getByRole('combobox', { name: 'Group' })
+  await userEvent.click(input)
+
+  const option = await screen.findByRole('option', { name: longClaudeGroup })
+  const listbox = screen.getByRole('listbox')
+  const popup = listbox.parentElement
+  expect(popup).not.toBeNull()
+  expect(popup?.style.width).toBe('')
+  expect(popup).toHaveClass('min-w-[max(var(--combobox-anchor-width),16rem)]')
+  expect(within(option).getByText(longClaudeGroup)).toHaveAttribute(
+    'title',
+    longClaudeGroup
   )
 })

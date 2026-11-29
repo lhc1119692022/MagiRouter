@@ -10311,6 +10311,19 @@
     "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.": "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.",
     "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.": "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.",
     "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.",
-    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured."
+    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.",
+    "Auto-rotate Showcase Tabs": "Auto-rotate Showcase Tabs",
+    "Automatically cycle through the four homepage capability tabs. Pauses while hovering.": "Automatically cycle through the four homepage capability tabs. Pauses while hovering.",
+    "Comma-separated group names or wildcards, e.g. GPT Plus, *Kiro*": "Comma-separated group names or wildcards, e.g. GPT Plus, *Kiro*",
+    "Enable auto-rotation": "Enable auto-rotation",
+    "Enter an integer between 2 and 60 seconds.": "Enter an integer between 2 and 60 seconds.",
+    "Excluded injection groups cannot exceed 4000 characters": "Excluded injection groups cannot exceed 4000 characters",
+    "Groups excluded from prompt injection alerts": "Groups excluded from prompt injection alerts",
+    "Range: {{min}}–{{max}} seconds": "Range: {{min}}–{{max}} seconds",
+    "Rotation interval (seconds)": "Rotation interval (seconds)",
+    "Select low-ratio groups (< 1x)": "Select low-ratio groups (< 1x)",
+    "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.": "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.",
+    "Upstream quality inspection": "Upstream quality inspection",
+    "{{count}} excluded": "{{count}} excluded"
   }
 }

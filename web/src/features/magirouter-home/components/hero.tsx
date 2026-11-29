@@ -1,5 +1,12 @@
 import { Link } from '@tanstack/react-router'
-import { useCallback, useMemo, useState } from 'react'
+import {
+  type CSSProperties,
+  type FocusEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 
 import { getModelPlaygroundModes } from '@/features/pricing/lib/filters'
 import type { PricingModel } from '@/features/pricing/types'
@@ -7,7 +14,9 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import {
+  DEFAULT_SHOWCASE_CAROUSEL,
   DEFAULT_SHOWCASE_TABS,
+  SHOWCASE_CAPABILITY_KEYS,
   resolveShowcaseMediaKind,
   type CapabilityKey,
   type HomeShowcaseConfig,
@@ -84,7 +93,77 @@ export function Hero(props: HeroProps) {
   const [activeCapability, setActiveCapability] =
     useState<CapabilityKey>('text')
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+  const [isFocusVisible, setIsFocusVisible] = useState(false)
+  const [isDocumentHidden, setIsDocumentHidden] = useState(false)
+  const [rotationKey, setRotationKey] = useState(0)
   const endpoint = props.baseUrl.replace(/\/+$/, '').replace(/\/v1$/i, '')
+
+  const carouselEnabled =
+    props.showcaseConfig?.carousel?.enabled ?? DEFAULT_SHOWCASE_CAROUSEL.enabled
+  const carouselIntervalSeconds =
+    props.showcaseConfig?.carousel?.interval_seconds ??
+    DEFAULT_SHOWCASE_CAROUSEL.interval_seconds
+  const isCarouselPaused = isHovered || isFocusVisible || isDocumentHidden
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      setIsDocumentHidden(document.visibilityState === 'hidden')
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () =>
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [])
+
+  useEffect(() => {
+    if (!carouselEnabled || isCarouselPaused) return
+    const timer = window.setTimeout(() => {
+      setActiveCapability((current) => {
+        const currentIndex = SHOWCASE_CAPABILITY_KEYS.indexOf(current)
+        const nextIndex = (currentIndex + 1) % SHOWCASE_CAPABILITY_KEYS.length
+        return SHOWCASE_CAPABILITY_KEYS[nextIndex]
+      })
+    }, carouselIntervalSeconds * 1000)
+    return () => window.clearTimeout(timer)
+  }, [
+    activeCapability,
+    carouselEnabled,
+    carouselIntervalSeconds,
+    isCarouselPaused,
+    rotationKey,
+  ])
+
+  const handleSelectCapability = useCallback((capability: CapabilityKey) => {
+    setActiveCapability(capability)
+    setRotationKey((current) => current + 1)
+  }, [])
+
+  const handleShowcaseFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (
+        event.target instanceof HTMLElement &&
+        typeof event.target.matches === 'function'
+      ) {
+        try {
+          if (event.target.matches(':focus-visible')) {
+            setIsFocusVisible(true)
+          }
+        } catch {
+          // Ignore selector errors in environments without :focus-visible
+        }
+      }
+    },
+    []
+  )
+
+  const handleShowcaseBlur = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        setIsFocusVisible(false)
+      }
+    },
+    []
+  )
 
   const modelByName = useMemo(() => {
     const map = new Map<string, PricingModel>()
@@ -257,7 +336,20 @@ export function Hero(props: HeroProps) {
         </div>
 
         <div className='showcase-wrap'>
-          <div className='showcase-shell'>
+          <div
+            className='showcase-shell'
+            data-carousel-active={carouselEnabled ? 'true' : 'false'}
+            data-carousel-paused={isCarouselPaused ? 'true' : 'false'}
+            style={
+              {
+                '--showcase-interval-ms': `${carouselIntervalSeconds * 1000}ms`,
+              } as CSSProperties
+            }
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            onFocus={handleShowcaseFocus}
+            onBlur={handleShowcaseBlur}
+          >
             <div className='showcase-tab-collar'>
               <div
                 className='showcase-tablist'
@@ -271,7 +363,7 @@ export function Hero(props: HeroProps) {
                   id='showcase-tab-text'
                   aria-controls='showcase-stage-panel'
                   aria-selected={activeCapability === 'text'}
-                  onClick={() => setActiveCapability('text')}
+                  onClick={() => handleSelectCapability('text')}
                 >
                   <svg
                     className='showcase-tab-icon'
@@ -288,6 +380,13 @@ export function Hero(props: HeroProps) {
                     <path d='M8 13h5' />
                   </svg>
                   <span>语言模型</span>
+                  {carouselEnabled && activeCapability === 'text' && (
+                    <span
+                      key={`text-${rotationKey}`}
+                      className='showcase-tab-progress'
+                      aria-hidden='true'
+                    />
+                  )}
                 </button>
                 <button
                   type='button'
@@ -296,7 +395,7 @@ export function Hero(props: HeroProps) {
                   id='showcase-tab-image'
                   aria-controls='showcase-stage-panel'
                   aria-selected={activeCapability === 'image'}
-                  onClick={() => setActiveCapability('image')}
+                  onClick={() => handleSelectCapability('image')}
                 >
                   <svg
                     className='showcase-tab-icon'
@@ -313,6 +412,13 @@ export function Hero(props: HeroProps) {
                     <path d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' />
                   </svg>
                   <span>图片生成</span>
+                  {carouselEnabled && activeCapability === 'image' && (
+                    <span
+                      key={`image-${rotationKey}`}
+                      className='showcase-tab-progress'
+                      aria-hidden='true'
+                    />
+                  )}
                 </button>
                 <button
                   type='button'
@@ -321,7 +427,7 @@ export function Hero(props: HeroProps) {
                   id='showcase-tab-video'
                   aria-controls='showcase-stage-panel'
                   aria-selected={activeCapability === 'video'}
-                  onClick={() => setActiveCapability('video')}
+                  onClick={() => handleSelectCapability('video')}
                 >
                   <svg
                     className='showcase-tab-icon'
@@ -337,6 +443,13 @@ export function Hero(props: HeroProps) {
                     <path d='m10 9 5 3-5 3z' />
                   </svg>
                   <span>视频生成</span>
+                  {carouselEnabled && activeCapability === 'video' && (
+                    <span
+                      key={`video-${rotationKey}`}
+                      className='showcase-tab-progress'
+                      aria-hidden='true'
+                    />
+                  )}
                 </button>
                 <button
                   type='button'
@@ -345,7 +458,7 @@ export function Hero(props: HeroProps) {
                   id='showcase-tab-audio'
                   aria-controls='showcase-stage-panel'
                   aria-selected={activeCapability === 'audio'}
-                  onClick={() => setActiveCapability('audio')}
+                  onClick={() => handleSelectCapability('audio')}
                 >
                   <svg
                     className='showcase-tab-icon'
@@ -364,6 +477,13 @@ export function Hero(props: HeroProps) {
                     <path d='M20 10v4' />
                   </svg>
                   <span>音频生成</span>
+                  {carouselEnabled && activeCapability === 'audio' && (
+                    <span
+                      key={`audio-${rotationKey}`}
+                      className='showcase-tab-progress'
+                      aria-hidden='true'
+                    />
+                  )}
                 </button>
               </div>
             </div>
@@ -379,7 +499,7 @@ export function Hero(props: HeroProps) {
                 <div className='showcase-scrim' />
               </div>
 
-              <div className='showcase-overlay-content'>
+              <div key={activeCapability} className='showcase-overlay-content'>
                 <span className='showcase-stage-eyebrow'>{eyebrow}</span>
                 <h2 className='showcase-stage-title'>{title}</h2>
                 <p className='showcase-stage-desc'>{description}</p>

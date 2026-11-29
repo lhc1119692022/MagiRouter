@@ -86,6 +86,60 @@ test('validates media URLs and persists home showcase configuration', async () =
         media_url: 'https://cdn.example.test/hero.mp4',
         models: ['gpt-6.2-sol', 'claude-opus-5.5'],
       },
+      carousel: {
+        enabled: true,
+        interval_seconds: 5,
+      },
+    }),
+  })
+})
+
+test('validates carousel interval bounds and persists toggle and interval changes', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: [],
+      vendors: [],
+      usable_group: {},
+      group_ratio: {},
+    },
+  })
+  const putSpy = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+
+  renderEditor()
+  const toggle = screen.getByRole('switch', { name: 'Enable auto-rotation' })
+  const intervalInput = screen.getByLabelText('Rotation interval (seconds)')
+  const saveButton = screen.getByRole('button', { name: 'Save changes' })
+
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(intervalInput).toHaveValue(5)
+
+  await user.clear(intervalInput)
+  await user.type(intervalInput, '1')
+  expect(
+    await screen.findByText('Enter an integer between 2 and 60 seconds.')
+  ).toBeVisible()
+  expect(saveButton).toBeDisabled()
+
+  await user.clear(intervalInput)
+  await user.type(intervalInput, '10')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+  await waitFor(() => expect(saveButton).toBeEnabled())
+  await user.click(saveButton)
+
+  await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1))
+  expect(putSpy).toHaveBeenCalledWith('/api/option/', {
+    key: 'console_setting.home_showcase',
+    value: JSON.stringify({
+      carousel: {
+        enabled: false,
+        interval_seconds: 10,
+      },
     }),
   })
 })

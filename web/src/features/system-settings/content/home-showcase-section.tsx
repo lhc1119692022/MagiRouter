@@ -7,8 +7,11 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  DEFAULT_SHOWCASE_CAROUSEL,
   DEFAULT_SHOWCASE_TABS,
   HOME_SHOWCASE_OPTION_KEY,
+  MAX_SHOWCASE_CAROUSEL_SECONDS,
+  MIN_SHOWCASE_CAROUSEL_SECONDS,
   SHOWCASE_CAPABILITY_KEYS,
   isSafeShowcaseMediaUrl,
   parseHomeShowcaseConfig,
@@ -20,6 +23,7 @@ import {
 } from '@/features/magirouter-home/lib/showcase-config'
 import { usePricingData } from '@/features/pricing/hooks'
 
+import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
@@ -34,7 +38,14 @@ type ShowcaseTabDraft = {
   exploreLabel: string
 }
 
-type ShowcaseFormValues = Record<CapabilityKey, ShowcaseTabDraft>
+type ShowcaseCarouselDraft = {
+  enabled: boolean
+  intervalSeconds: string
+}
+
+type ShowcaseFormValues = Record<CapabilityKey, ShowcaseTabDraft> & {
+  carousel: ShowcaseCarouselDraft
+}
 
 const TAB_LABEL_KEYS: Record<CapabilityKey, string> = {
   text: 'Language Models',
@@ -49,6 +60,13 @@ function toFormValues(config: HomeShowcaseConfig): ShowcaseFormValues {
     image: buildTabDraft(config.image),
     video: buildTabDraft(config.video),
     audio: buildTabDraft(config.audio),
+    carousel: {
+      enabled: config.carousel?.enabled ?? DEFAULT_SHOWCASE_CAROUSEL.enabled,
+      intervalSeconds: String(
+        config.carousel?.interval_seconds ??
+          DEFAULT_SHOWCASE_CAROUSEL.interval_seconds
+      ),
+    },
   }
 }
 
@@ -76,6 +94,25 @@ function parseModelsInput(text: string): string[] {
 function encodeDrafts(values: ShowcaseFormValues) {
   const config: HomeShowcaseConfig = {}
   const errors: Partial<Record<CapabilityKey, string>> = {}
+  let carouselError: string | undefined
+
+  const intervalText = values.carousel?.intervalSeconds?.trim() ?? ''
+  if (!/^\d+$/.test(intervalText)) {
+    carouselError = 'Enter an integer between 2 and 60 seconds.'
+  } else {
+    const intervalSeconds = Number(intervalText)
+    if (
+      intervalSeconds < MIN_SHOWCASE_CAROUSEL_SECONDS ||
+      intervalSeconds > MAX_SHOWCASE_CAROUSEL_SECONDS
+    ) {
+      carouselError = 'Enter an integer between 2 and 60 seconds.'
+    } else {
+      config.carousel = {
+        enabled: Boolean(values.carousel?.enabled),
+        interval_seconds: intervalSeconds,
+      }
+    }
+  }
 
   for (const key of SHOWCASE_CAPABILITY_KEYS) {
     const draft = values[key]
@@ -103,8 +140,9 @@ function encodeDrafts(values: ShowcaseFormValues) {
     }
   }
 
-  const hasErrors = Object.keys(errors).length > 0
+  const hasErrors = Boolean(carouselError) || Object.keys(errors).length > 0
   return {
+    carouselError,
     errors,
     value: hasErrors ? undefined : serializeHomeShowcaseConfig(config),
   }
@@ -176,6 +214,50 @@ function HomeShowcaseEditor({
         ))}
       </datalist>
       <fieldset disabled={save.isPending} className='grid min-w-0 gap-5'>
+        <fieldset className='grid min-w-0 gap-4 rounded-xl border p-4'>
+          <legend className='text-sm font-semibold'>
+            {t('Auto-rotate Showcase Tabs')}
+          </legend>
+          <SettingsSwitchField
+            controlId='showcase-carousel-enabled'
+            checked={Boolean(watched.carousel?.enabled)}
+            onCheckedChange={(checked) =>
+              form.setValue('carousel.enabled', checked, { shouldDirty: true })
+            }
+            label={t('Enable auto-rotation')}
+            description={t(
+              'Automatically cycle through the four homepage capability tabs. Pauses while hovering.'
+            )}
+            className='py-0'
+          />
+          <Field className='max-w-xs'>
+            <FieldLabel htmlFor='showcase-carousel-interval'>
+              {t('Rotation interval (seconds)')}
+            </FieldLabel>
+            <Input
+              id='showcase-carousel-interval'
+              type='number'
+              min={MIN_SHOWCASE_CAROUSEL_SECONDS}
+              max={MAX_SHOWCASE_CAROUSEL_SECONDS}
+              step={1}
+              inputMode='numeric'
+              placeholder={String(DEFAULT_SHOWCASE_CAROUSEL.interval_seconds)}
+              {...form.register('carousel.intervalSeconds')}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t('Range: {{min}}–{{max}} seconds', {
+                min: MIN_SHOWCASE_CAROUSEL_SECONDS,
+                max: MAX_SHOWCASE_CAROUSEL_SECONDS,
+              })}
+            </p>
+          </Field>
+          {encoded.carouselError && (
+            <p role='alert' className='text-destructive text-xs'>
+              {t(encoded.carouselError)}
+            </p>
+          )}
+        </fieldset>
+
         {SHOWCASE_CAPABILITY_KEYS.map((key) => {
           const defaults = DEFAULT_SHOWCASE_TABS[key]
           const current = watched[key]

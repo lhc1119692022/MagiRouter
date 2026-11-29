@@ -523,7 +523,10 @@ func TestSummarizeChannelErrorAndAdminEmailTemplate(t *testing.T) {
 	assert.Contains(t, subject, "1 个渠道持续自动禁用")
 	assert.Contains(t, plain, "西宫-Grok")
 	assert.Contains(t, bodyHTML, "magirouter-logo.png")
+	assert.Contains(t, bodyHTML, `width="26" height="26"`)
+	assert.Contains(t, bodyHTML, `.mr-kpi-col{width:50%!important;`)
 	assert.Contains(t, bodyHTML, "西宫-Grok")
 	assert.Contains(t, bodyHTML, "无备用渠道")
+	assert.Contains(t, bodyHTML, "无备用兜底：")
 	assert.NotContains(t, bodyHTML, `{"error"`)
 }

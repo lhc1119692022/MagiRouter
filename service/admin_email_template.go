@@ -390,9 +390,22 @@ func RenderAdminMonitorEmail(spec AdminMonitorEmailSpec) string {
 	timeLabel := formatBeijingTime(spec.CheckedAt)
 
 	var b strings.Builder
-	b.WriteString(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>`)
-	b.WriteString(`<body style="margin:0;padding:0;background-color:#F6F7F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#111827;">`)
-	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F6F7F9;padding:24px 12px;">`)
+	b.WriteString(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><meta name="format-detection" content="telephone=no,date=no,address=no,email=no">`)
+	b.WriteString(`<style type="text/css">`)
+	b.WriteString(`body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}`)
+	b.WriteString(`img{border:0;outline:none;text-decoration:none;}`)
+	b.WriteString(`.mr-logo{width:26px!important;height:26px!important;max-width:26px!important;min-width:26px!important;}`)
+	b.WriteString(`a[x-apple-data-detectors],#MessageViewBody a,u+#body a{color:inherit!important;text-decoration:none!important;font-size:inherit!important;font-family:inherit!important;font-weight:inherit!important;line-height:inherit!important;}`)
+	b.WriteString(`@media only screen and (max-width:600px){`)
+	b.WriteString(`.mr-outer{padding:12px 8px!important;}`)
+	b.WriteString(`.mr-pad{padding-left:16px!important;padding-right:16px!important;}`)
+	b.WriteString(`.mr-title{font-size:17px!important;}`)
+	b.WriteString(`.mr-kpi-col{width:50%!important;max-width:50%!important;min-width:0!important;}`)
+	b.WriteString(`.mr-kpi-col-full{width:100%!important;max-width:100%!important;min-width:0!important;}`)
+	b.WriteString(`.mr-btn{display:block!important;text-align:center!important;}`)
+	b.WriteString(`}</style></head>`)
+	b.WriteString(`<body id="body" style="margin:0;padding:0;background-color:#F6F7F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#111827;">`)
+	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="mr-outer" style="background-color:#F6F7F9;padding:24px 12px;">`)
 	b.WriteString(`<tr><td align="center">`)
 	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden;">`)
 
@@ -400,54 +413,70 @@ func RenderAdminMonitorEmail(spec AdminMonitorEmailSpec) string {
 	b.WriteString(`<tr><td style="height:4px;background-color:#FA4028;font-size:0;line-height:0;">&nbsp;</td></tr>`)
 
 	// Header with Logo + Badge
-	b.WriteString(`<tr><td style="padding:20px 24px 16px;border-bottom:1px solid #F3F4F6;">`)
+	b.WriteString(`<tr><td class="mr-pad" style="padding:20px 24px 16px;border-bottom:1px solid #F3F4F6;">`)
 	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>`)
-	b.WriteString(`<td style="vertical-align:middle;">`)
+	b.WriteString(`<td width="34" style="width:34px;vertical-align:middle;padding-right:8px;">`)
 	b.WriteString(fmt.Sprintf(
-		`<img src="%s" alt="%s" height="26" style="display:block;height:26px;max-width:180px;border:0;outline:none;text-decoration:none;font-size:16px;font-weight:700;color:#111827;" />`,
+		`<img class="mr-logo" src="%s" alt="%s" width="26" height="26" style="display:block;width:26px;height:26px;max-width:26px;min-width:26px;border:0;outline:none;text-decoration:none;border-radius:6px;font-size:14px;font-weight:700;color:#111827;" />`,
 		html.EscapeString(logoURL),
 		html.EscapeString(systemName),
 	))
 	b.WriteString(`</td>`)
-	b.WriteString(`<td align="right" style="vertical-align:middle;">`)
+	b.WriteString(fmt.Sprintf(`<td style="vertical-align:middle;"><span style="font-size:15px;font-weight:700;color:#111827;letter-spacing:-0.01em;">%s</span></td>`, html.EscapeString(systemName)))
+	b.WriteString(`<td align="right" style="vertical-align:middle;white-space:nowrap;">`)
 	if spec.Badge != "" {
 		b.WriteString(fmt.Sprintf(
-			`<span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background-color:%s;color:%s;border:1px solid %s;">%s</span>`,
+			`<span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;background-color:%s;color:%s;border:1px solid %s;">%s</span>`,
 			badgeBg, badgeFg, badgeBorder, html.EscapeString(spec.Badge),
 		))
 	}
 	b.WriteString(`</td></tr></table>`)
-	b.WriteString(fmt.Sprintf(`<h1 style="margin:14px 0 6px;font-size:19px;line-height:1.35;font-weight:700;color:#111827;">%s</h1>`, html.EscapeString(spec.Title)))
+	b.WriteString(fmt.Sprintf(`<h1 class="mr-title" style="margin:14px 0 6px;font-size:19px;line-height:1.35;font-weight:700;color:#111827;">%s</h1>`, html.EscapeString(spec.Title)))
 	if spec.Lead != "" {
 		b.WriteString(fmt.Sprintf(`<p style="margin:0 0 6px;font-size:14px;line-height:1.6;color:#4B5563;">%s</p>`, html.EscapeString(spec.Lead)))
 	}
-	b.WriteString(fmt.Sprintf(`<div style="font-size:12px;color:#9CA3AF;">%s</div>`, html.EscapeString(timeLabel)))
+	b.WriteString(fmt.Sprintf(`<div style="font-size:12px;color:#9CA3AF;"><span style="color:#9CA3AF;text-decoration:none;">%s</span></div>`, html.EscapeString(timeLabel)))
 	b.WriteString(`</td></tr>`)
 
-	// KPI Metric Strip
+	// KPI Metric Strip (4-col on desktop, fluid 2x2 grid on mobile)
 	if len(spec.KPIs) > 0 {
-		b.WriteString(`<tr><td style="padding:16px 24px 4px;">`)
-		b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:8px 0;margin:0 -8px;"><tr>`)
-		colWidth := 100 / len(spec.KPIs)
-		for _, kpi := range spec.KPIs {
+		b.WriteString(`<tr><td class="mr-pad" style="padding:16px 24px 4px;">`)
+		b.WriteString(`<div style="font-size:0;line-height:0;margin:0 -4px;">`)
+		count := len(spec.KPIs)
+		desktopWidth := "25%"
+		switch count {
+		case 1:
+			desktopWidth = "100%"
+		case 2:
+			desktopWidth = "50%"
+		case 3:
+			desktopWidth = "33.33%"
+		}
+		for idx, kpi := range spec.KPIs {
 			valColor := kpiValueColor(kpi.Tone)
+			colClass := "mr-kpi-col"
+			if count == 1 || (count == 3 && idx == count-1) {
+				colClass = "mr-kpi-col-full"
+			}
 			b.WriteString(fmt.Sprintf(
-				`<td width="%d%%" style="background-color:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;vertical-align:top;">`+
-					`<div style="font-size:11px;color:#6B7280;margin-bottom:4px;">%s</div>`+
-					`<div style="font-size:18px;font-weight:700;color:%s;line-height:1.25;">%s</div>`+
-					`</td>`,
-				colWidth,
+				`<div class="%s" style="display:inline-block;vertical-align:top;width:%s;min-width:136px;max-width:100%%;box-sizing:border-box;padding:4px;">`+
+					`<div style="background-color:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;text-align:left;">`+
+					`<div style="font-size:11px;line-height:1.35;color:#6B7280;margin-bottom:4px;">%s</div>`+
+					`<div style="font-size:17px;font-weight:700;color:%s;line-height:1.25;word-break:break-word;">%s</div>`+
+					`</div></div>`,
+				colClass,
+				desktopWidth,
 				html.EscapeString(kpi.Label),
 				valColor,
 				html.EscapeString(kpi.Value),
 			))
 		}
-		b.WriteString(`</tr></table></td></tr>`)
+		b.WriteString(`</div></td></tr>`)
 	}
 
 	// Main Body
 	if spec.BodyHTML != "" {
-		b.WriteString(`<tr><td style="padding:16px 24px 8px;">`)
+		b.WriteString(`<tr><td class="mr-pad" style="padding:14px 24px 8px;">`)
 		b.WriteString(spec.BodyHTML)
 		b.WriteString(`</td></tr>`)
 	}
@@ -455,9 +484,9 @@ func RenderAdminMonitorEmail(spec AdminMonitorEmailSpec) string {
 	// CTA Button
 	if spec.ActionText != "" && serverAddress != "" {
 		actionURL := serverAddress + spec.ActionPath
-		b.WriteString(`<tr><td style="padding:12px 24px 20px;">`)
+		b.WriteString(`<tr><td class="mr-pad" style="padding:12px 24px 20px;">`)
 		b.WriteString(fmt.Sprintf(
-			`<a href="%s" style="display:inline-block;padding:9px 16px;background-color:#111827;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">%s</a>`,
+			`<a class="mr-btn" href="%s" style="display:inline-block;padding:10px 18px;background-color:#111827;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;border-radius:8px;">%s</a>`,
 			html.EscapeString(actionURL),
 			html.EscapeString(spec.ActionText),
 		))
@@ -473,7 +502,7 @@ func RenderAdminMonitorEmail(spec AdminMonitorEmailSpec) string {
 			footerText = fmt.Sprintf("Sent automatically by %s monitoring. Unhealthy channels are isolated automatically.", systemName)
 		}
 	}
-	b.WriteString(`<tr><td style="padding:14px 24px;background-color:#F9FAFB;border-top:1px solid #F3F4F6;font-size:12px;line-height:1.5;color:#6B7280;">`)
+	b.WriteString(`<tr><td class="mr-pad" style="padding:14px 24px;background-color:#F9FAFB;border-top:1px solid #F3F4F6;font-size:12px;line-height:1.5;color:#6B7280;">`)
 	b.WriteString(html.EscapeString(footerText))
 	b.WriteString(`</td></tr>`)
 
@@ -483,28 +512,7 @@ func RenderAdminMonitorEmail(spec AdminMonitorEmailSpec) string {
 
 func renderChannelItemsTableHTML(items []ChannelAlertDigestItem, zh bool) string {
 	var b strings.Builder
-	b.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #E5E7EB;border-radius:8px;overflow:hidden;font-size:13px;">`)
-	if zh {
-		b.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;">` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">渠道</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">异常类型 / 持续</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">兜底状态</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">原因摘要</th>` +
-			`</tr></thead>`)
-	} else {
-		b.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;">` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Channel</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Category / Duration</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Backup</th>` +
-			`<th style="padding:9px 10px;border-bottom:1px solid #E5E7EB;">Summary</th>` +
-			`</tr></thead>`)
-	}
-	b.WriteString(`<tbody>`)
-	for idx, item := range items {
-		rowBg := "#FFFFFF"
-		if idx%2 == 1 {
-			rowBg = "#FCFCFD"
-		}
+	for _, item := range items {
 		errSummary := SummarizeChannelError(item.Reason, zh)
 		catBg, catFg, catBorder := badgeColors(errSummary.BadgeTone)
 
@@ -514,57 +522,62 @@ func renderChannelItemsTableHTML(items []ChannelAlertDigestItem, zh bool) string
 			groupText = "-"
 		}
 
+		metaLine := fmt.Sprintf("#%d · %s", item.ChannelID, truncateRunes(groupText, 36))
+		if item.DisabledFor > 0 {
+			if zh {
+				metaLine = fmt.Sprintf("#%d · %s · 持续 %s", item.ChannelID, truncateRunes(groupText, 30), durationText)
+			} else {
+				metaLine = fmt.Sprintf("#%d · %s · %s", item.ChannelID, truncateRunes(groupText, 30), durationText)
+			}
+		}
+
 		var backupBadge string
+		var uncoveredBlock string
 		if len(item.UncoveredModels) > 0 {
-			sample := strings.Join(item.UncoveredModels[:min(len(item.UncoveredModels), 2)], ", ")
-			if len(item.UncoveredModels) > 2 {
-				sample += fmt.Sprintf(" +%d", len(item.UncoveredModels)-2)
+			sample := strings.Join(item.UncoveredModels[:min(len(item.UncoveredModels), 3)], ", ")
+			if len(item.UncoveredModels) > 3 {
+				sample += fmt.Sprintf(" +%d", len(item.UncoveredModels)-3)
 			}
 			if zh {
-				backupBadge = fmt.Sprintf(
-					`<span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;">无备用渠道</span>`+
-						`<div style="margin-top:3px;font-size:11px;color:#991B1B;">%s</div>`,
+				backupBadge = `<span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;margin-bottom:4px;">无备用渠道</span>`
+				uncoveredBlock = fmt.Sprintf(
+					`<div style="margin-top:8px;padding:7px 10px;border-radius:6px;background-color:#FEF2F2;border:1px solid #FEE2E2;font-size:12px;line-height:1.5;color:#991B1B;word-break:break-word;overflow-wrap:anywhere;"><strong>无备用兜底：</strong>%s</div>`,
 					html.EscapeString(sample),
 				)
 			} else {
-				backupBadge = fmt.Sprintf(
-					`<span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;">No backup</span>`+
-						`<div style="margin-top:3px;font-size:11px;color:#991B1B;">%s</div>`,
+				backupBadge = `<span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA;margin-bottom:4px;">No backup</span>`
+				uncoveredBlock = fmt.Sprintf(
+					`<div style="margin-top:8px;padding:7px 10px;border-radius:6px;background-color:#FEF2F2;border:1px solid #FEE2E2;font-size:12px;line-height:1.5;color:#991B1B;word-break:break-word;overflow-wrap:anywhere;"><strong>Uncovered:</strong> %s</div>`,
 					html.EscapeString(sample),
 				)
 			}
 		} else {
 			if zh {
-				backupBadge = `<span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;">有备用兜底</span>`
+				backupBadge = `<span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;margin-bottom:4px;">有备用兜底</span>`
 			} else {
-				backupBadge = `<span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;">Backup active</span>`
+				backupBadge = `<span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;margin-bottom:4px;">Backup active</span>`
 			}
 		}
 
 		b.WriteString(fmt.Sprintf(
-			`<tr style="background-color:%s;vertical-align:top;">`+
-				`<td style="padding:10px;border-bottom:1px solid #F3F4F6;">`+
-				`<div style="font-weight:600;color:#111827;">%s</div>`+
-				`<div style="font-size:11px;color:#6B7280;margin-top:2px;">#%d · %s</div>`+
-				`</td>`+
-				`<td style="padding:10px;border-bottom:1px solid #F3F4F6;white-space:nowrap;">`+
-				`<span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;background:%s;color:%s;border:1px solid %s;">%s</span>`+
-				`<div style="font-size:11px;color:#6B7280;margin-top:4px;">%s</div>`+
-				`</td>`+
-				`<td style="padding:10px;border-bottom:1px solid #F3F4F6;">%s</td>`+
-				`<td style="padding:10px;border-bottom:1px solid #F3F4F6;color:#374151;line-height:1.45;word-break:break-word;">%s</td>`+
-				`</tr>`,
-			rowBg,
+			`<div style="border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:10px;background-color:#FFFFFF;">`+
+				`<div style="font-size:14px;font-weight:700;color:#111827;line-height:1.4;word-break:break-word;">%s</div>`+
+				`<div style="font-size:12px;color:#6B7280;margin-top:2px;line-height:1.4;word-break:break-word;">%s</div>`+
+				`<div style="margin-top:8px;line-height:1.7;">`+
+				`<span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:%s;color:%s;border:1px solid %s;margin-right:6px;margin-bottom:4px;">%s</span>`+
+				`%s`+
+				`</div>`+
+				`%s`+
+				`<div style="margin-top:8px;padding:8px 10px;border-radius:6px;background-color:#F9FAFB;border:1px solid #F3F4F6;font-size:12px;line-height:1.55;color:#374151;word-break:break-word;overflow-wrap:anywhere;">%s</div>`+
+				`</div>`,
 			html.EscapeString(item.ChannelName),
-			item.ChannelID,
-			html.EscapeString(truncateRunes(groupText, 24)),
+			html.EscapeString(metaLine),
 			catBg, catFg, catBorder, html.EscapeString(errSummary.Category),
-			html.EscapeString(durationText),
 			backupBadge,
+			uncoveredBlock,
 			html.EscapeString(errSummary.ShortCause),
 		))
 	}
-	b.WriteString(`</tbody></table>`)
 	return b.String()
 }
 
@@ -772,11 +785,11 @@ func RenderUpstreamModelUpdateEmail(lang string, data UpstreamModelUpdateEmailDa
 	zh := isChineseLang(lang)
 	var body strings.Builder
 	if len(data.ChannelSummaries) > 0 {
-		body.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #E5E7EB;font-size:13px;margin-bottom:14px;">`)
+		body.WriteString(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #E5E7EB;font-size:13px;margin-bottom:14px;table-layout:fixed;">`)
 		if zh {
-			body.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">变更渠道</th><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">新增模型</th><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">下线模型</th></tr></thead>`)
+			body.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;width:56%;">变更渠道</th><th style="padding:8px 8px;border-bottom:1px solid #E5E7EB;width:22%;white-space:nowrap;">新增</th><th style="padding:8px 8px;border-bottom:1px solid #E5E7EB;width:22%;white-space:nowrap;">下线</th></tr></thead>`)
 		} else {
-			body.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">Channel</th><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">Added</th><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;">Removed</th></tr></thead>`)
+			body.WriteString(`<thead><tr style="background-color:#F9FAFB;text-align:left;color:#6B7280;font-size:12px;"><th style="padding:8px 10px;border-bottom:1px solid #E5E7EB;width:56%;">Channel</th><th style="padding:8px 8px;border-bottom:1px solid #E5E7EB;width:22%;white-space:nowrap;">Added</th><th style="padding:8px 8px;border-bottom:1px solid #E5E7EB;width:22%;white-space:nowrap;">Removed</th></tr></thead>`)
 		}
 		body.WriteString(`<tbody>`)
 		limit := min(len(data.ChannelSummaries), 12)
@@ -786,7 +799,7 @@ func RenderUpstreamModelUpdateEmail(lang string, data UpstreamModelUpdateEmailDa
 				rowBg = "#FCFCFD"
 			}
 			body.WriteString(fmt.Sprintf(
-				`<tr style="background-color:%s;"><td style="padding:8px 10px;border-bottom:1px solid #F3F4F6;font-weight:600;color:#111827;">%s</td><td style="padding:8px 10px;border-bottom:1px solid #F3F4F6;color:#059669;font-weight:600;">+%d</td><td style="padding:8px 10px;border-bottom:1px solid #F3F4F6;color:#DC2626;font-weight:600;">-%d</td></tr>`,
+				`<tr style="background-color:%s;"><td style="padding:8px 10px;border-bottom:1px solid #F3F4F6;font-weight:600;color:#111827;word-break:break-word;">%s</td><td style="padding:8px 8px;border-bottom:1px solid #F3F4F6;color:#059669;font-weight:600;white-space:nowrap;">+%d</td><td style="padding:8px 8px;border-bottom:1px solid #F3F4F6;color:#DC2626;font-weight:600;white-space:nowrap;">-%d</td></tr>`,
 				rowBg, html.EscapeString(item.ChannelName), item.AddCount, item.RemoveCount,
 			))
 		}

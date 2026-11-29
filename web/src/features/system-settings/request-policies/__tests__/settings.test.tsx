@@ -342,4 +342,63 @@ describe('request policy settings', () => {
     )
     expect(api.put).not.toHaveBeenCalled()
   })
+
+  it('health section allows selecting low-ratio groups to exclude from prompt injection alerts', async () => {
+    vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/option/') {
+        return {
+          data: {
+            success: true,
+            data: [
+              ...optionsResponse().data,
+              {
+                key: 'UserUsableGroups',
+                value: JSON.stringify({
+                  'GPT Pro': 'Official',
+                  'GPT Plus': 'Low ratio',
+                  'Claude Kiro': 'Cheap',
+                }),
+              },
+              {
+                key: 'GroupRatio',
+                value: JSON.stringify({
+                  'GPT Pro': 1.2,
+                  'GPT Plus': 0.3,
+                  'Claude Kiro': 0.5,
+                }),
+              },
+            ],
+          },
+        }
+      }
+      return { data: { success: true, data: { options: {} } } }
+    })
+
+    await renderPolicies('/system-settings/request-policies/health')
+
+    const quickSelectBtn = await screen.findByRole('button', {
+      name: 'Select low-ratio groups (< 1x)',
+    })
+    await userEvent.click(quickSelectBtn)
+
+    const gptPlusChip = screen.getByRole('button', { name: /GPT Plus/ })
+    const kiroChip = screen.getByRole('button', { name: /Claude Kiro/ })
+    const gptProChip = screen.getByRole('button', { name: /GPT Pro/ })
+    expect(gptPlusChip).toHaveAttribute('aria-pressed', 'true')
+    expect(kiroChip).toHaveAttribute('aria-pressed', 'true')
+    expect(gptProChip).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            'monitor_setting.prompt_injection_exclude_groups':
+              'GPT Plus,Claude Kiro',
+          },
+        }
+      )
+    )
+  })
 })

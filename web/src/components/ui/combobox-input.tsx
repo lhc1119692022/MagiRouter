@@ -222,6 +222,19 @@ export function ComboboxInput({
     !disabled &&
     (filteredOptions.length > 0 || (allowCustomValue && searchValue.trim()))
 
+  React.useLayoutEffect(() => {
+    if (!showDropdown || !dropdown || !dropdownRef.current) return
+    const popupRect = dropdownRef.current.getBoundingClientRect()
+    if (popupRect.width <= 0) return
+    const maxLeft = Math.max(8, window.innerWidth - popupRect.width - 8)
+    const clampedLeft = Math.min(dropdown.left, maxLeft)
+    if (Math.abs(clampedLeft - dropdown.left) > 1) {
+      setDropdown((current) =>
+        current ? { ...current, left: clampedLeft } : current
+      )
+    }
+  }, [showDropdown, dropdown, filteredOptions.length])
+
   return (
     <div ref={containerRef} className='relative'>
       <Input
@@ -289,14 +302,16 @@ export function ComboboxInput({
         createPortal(
           <div
             ref={dropdownRef}
-            style={{
-              position: 'fixed',
-              top: dropdown.top,
-              left: dropdown.left,
-              width: dropdown.width,
-            }}
+            style={
+              {
+                position: 'fixed',
+                top: dropdown.top,
+                left: dropdown.left,
+                '--combobox-anchor-width': `${dropdown.width}px`,
+              } as React.CSSProperties
+            }
             className={cn(
-              'bg-popover text-popover-foreground z-100 rounded-md border shadow-md',
+              'bg-popover text-popover-foreground z-100 min-w-(--combobox-anchor-width) max-w-[calc(100vw-1rem)] rounded-md border shadow-md',
               popupClassName
             )}
           >
@@ -333,7 +348,9 @@ export function ComboboxInput({
                       )}
                     />
                     {option.icon && <span aria-hidden>{option.icon}</span>}
-                    <span className='truncate'>{option.label}</span>
+                    <span className='truncate' title={option.label}>
+                      {option.label}
+                    </span>
                   </li>
                 ))}
               </ul>

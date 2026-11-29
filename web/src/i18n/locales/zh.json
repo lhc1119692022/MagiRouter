@@ -10311,6 +10311,19 @@
     "Protectively disabled: group \"{{group}}\" has been deleted. Edit this key to select another group.": "保护性禁用：分组「{{group}}」已被删除，请编辑密钥更换其他分组。",
     "Group \"{{group}}\" has been deleted. Edit this key to select another group before enabling.": "分组「{{group}}」已被删除，启用前请编辑密钥更换其他分组。",
     "Protectively disabled: group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "保护性禁用：分组「{{group}}」暂无任何渠道使用（空组），请编辑密钥更换分组或等待配置渠道。",
-    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "分组「{{group}}」暂无任何渠道使用（空组），请编辑密钥更换分组或等待配置渠道。"
+    "Group \"{{group}}\" has no channels assigned. Edit this key to switch groups or wait for channels to be configured.": "分组「{{group}}」暂无任何渠道使用（空组），请编辑密钥更换分组或等待配置渠道。",
+    "Auto-rotate Showcase Tabs": "自动轮播配置",
+    "Automatically cycle through the four homepage capability tabs. Pauses while hovering.": "按设定间隔自动循环切换首页四个能力展示模块，鼠标悬停时暂停。",
+    "Comma-separated group names or wildcards, e.g. GPT Plus, *Kiro*": "逗号分隔的分组名或通配符，例如 GPT Plus, *Kiro*",
+    "Enable auto-rotation": "开启自动轮播",
+    "Enter an integer between 2 and 60 seconds.": "请输入 2 到 60 之间的整数秒数。",
+    "Excluded injection groups cannot exceed 4000 characters": "过滤的注入监控分组配置不能超过 4000 个字符",
+    "Groups excluded from prompt injection alerts": "忽略提示词注入监控的分组",
+    "Range: {{min}}–{{max}} seconds": "可选范围：{{min}}–{{max}} 秒",
+    "Rotation interval (seconds)": "轮播切换间隔（秒）",
+    "Select low-ratio groups (< 1x)": "一键勾选低倍率分组 (< 1x)",
+    "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.": "勾选的分组将跳过上游提示词注入告警（适合已接受存在上游注入的低倍率分组）。不影响该分组的模型可用性探活与断流告警。",
+    "Upstream quality inspection": "上游质量巡检",
+    "{{count}} excluded": "已过滤 {{count}} 个分组"
   }
 }
