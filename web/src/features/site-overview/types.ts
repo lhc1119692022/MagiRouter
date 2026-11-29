@@ -122,13 +122,39 @@ export interface SiteOverviewChannelAlert {
   priority: number
 }
 
+export type SiteOverviewChannelIssueKind =
+  | 'auto_disabled'
+  | 'soft_demoted'
+  | 'high_error'
+  | 'manual_disabled'
+
+export interface SiteOverviewChannelIssue {
+  id: number
+  name: string
+  type: number
+  group: string
+  status: number
+  issue_kind: SiteOverviewChannelIssueKind | string
+  error_count: number
+  requests: number
+  error_rate_pct: number
+  avg_latency_ms: number
+  soft_demoted: boolean
+  response_time: number
+  test_time: number
+  last_error_at?: number
+}
+
 export interface SiteOverviewChannelsSummary {
   total: number
   enabled: number
   manually_disabled: number
   auto_disabled: number
   unknown: number
+  degraded: number
+  period_error_logs: number
   disabled_channels: SiteOverviewChannelAlert[]
+  unstable_channels: SiteOverviewChannelIssue[]
 }
 
 export interface SiteOverviewTrendPoint {
@@ -228,7 +254,23 @@ export interface SiteOverviewRuntimeSnapshot {
   cpu_usage: number
   memory_usage: number
   disk_usage: number
+  disk_total_bytes: number
+  disk_used_bytes: number
+  disk_free_bytes: number
+  monitor_enabled: boolean
   monitor_sampled: boolean
+  cpu_threshold: number
+  memory_threshold: number
+  disk_threshold: number
+  cpu_overloaded: boolean
+  memory_overloaded: boolean
+  disk_overloaded: boolean
+  log_files_enabled: boolean
+  log_file_count: number
+  log_files_total_bytes: number
+  db_log_stats_ready: boolean
+  db_log_total_count: number
+  db_log_older_30d_count: number
 }
 
 export interface SiteOverviewResponse {

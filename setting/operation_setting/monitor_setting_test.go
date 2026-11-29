@@ -114,12 +114,22 @@ func TestMonitorSettingModelStrategyAndSampling(t *testing.T) {
 	assert.Error(t, ValidateChannelTestSamplePercent("101"))
 
 	require.NoError(t, ValidateChannelTestIdleMinutes("0"))
-	require.NoError(t, ValidateChannelTestIdleMinutes("30"))
+	require.NoError(t, ValidateChannelTestIdleMinutes("15"))
 	require.NoError(t, ValidateChannelTestIdleMinutes("1440"))
 	assert.Error(t, ValidateChannelTestIdleMinutes("-1"))
 	assert.Error(t, ValidateChannelTestIdleMinutes("1441"))
 	assert.Equal(t, 0, NormalizeChannelTestIdleMinutes(-5))
 	assert.Equal(t, 1440, NormalizeChannelTestIdleMinutes(2000))
+	assert.Equal(t, 15, DefaultChannelTestIdleMinutes)
+
+	require.NoError(t, ValidateChannelTestPassiveFallbackMinutes("0"))
+	require.NoError(t, ValidateChannelTestPassiveFallbackMinutes("120"))
+	require.NoError(t, ValidateChannelTestPassiveFallbackMinutes("1440"))
+	assert.Error(t, ValidateChannelTestPassiveFallbackMinutes("-1"))
+	assert.Error(t, ValidateChannelTestPassiveFallbackMinutes("1441"))
+	assert.Equal(t, 0, NormalizeChannelTestPassiveFallbackMinutes(-5))
+	assert.Equal(t, 1440, NormalizeChannelTestPassiveFallbackMinutes(2000))
+	assert.Equal(t, 120, DefaultChannelTestPassiveFallbackMinutes)
 
 	require.NoError(t, ValidateConsecutiveFailureDisableThreshold("0"))
 	require.NoError(t, ValidateConsecutiveFailureDisableThreshold("3"))

@@ -98,11 +98,15 @@ describe('ProfitAnalytics page', () => {
               },
               summary: {
                 range_days: 30,
+                range_key: '30d',
+                bucket_unit: 'day',
                 start_time: 1700000000,
                 end_time: 1702592000,
                 exclude_admin_users: true,
                 excluded_admin_count: 2,
                 cash_revenue: 170,
+                prev_cash_revenue: 100,
+                cash_revenue_change_pct: 70,
                 wallet_topup_money: 100,
                 wallet_topup_orders: 1,
                 subscription_direct_money: 70,
@@ -114,11 +118,15 @@ describe('ProfitAnalytics page', () => {
                 billed_quota: 7500000,
                 billed_usd: 15,
                 billed_local: 105,
+                prev_billed_local: 80,
+                billed_local_change_pct: 31.25,
                 total_requests: 30,
                 total_tokens: 20000,
                 paying_users: 2,
                 active_users: 2,
                 upstream_variable_cost: 42,
+                prev_upstream_variable_cost: 35,
+                upstream_cost_change_pct: 20,
                 channel_fixed_cost: 300,
                 platform_fixed_cost: 0,
                 total_estimated_cost: 344.7,
@@ -128,6 +136,8 @@ describe('ProfitAnalytics page', () => {
                 billed_gross_margin: 60,
                 billed_net_profit: -237,
                 billed_net_margin: -225.71,
+                cash_vs_billed_diff: 62.3,
+                cash_coverage_ratio: 161.9,
               },
               liability: {
                 user_remaining_quota: 1500000,
@@ -144,6 +154,20 @@ describe('ProfitAnalytics page', () => {
                 checkin_usd: 0.2,
                 checkin_local: 1.4,
                 checkin_count: 1,
+              },
+              channel_finance: {
+                total_channels: 2,
+                active_channels: 2,
+                balance_tracked_channels: 1,
+                total_balance_usd: 120,
+                total_balance_local: 840,
+                period_upstream_drain_usd: 6,
+                period_upstream_drain: 42,
+                prev_upstream_drain: 35,
+                upstream_drain_delta: 7,
+                upstream_drain_change_pct: 20,
+                low_balance_channels: 1,
+                last_balance_updated_at: 1702591500,
               },
               daily_trend: [
                 {
@@ -173,7 +197,10 @@ describe('ProfitAnalytics page', () => {
                   group: 'vip',
                   tag: '',
                   status: 1,
-                  balance: 0,
+                  balance: 120,
+                  balance_local: 840,
+                  balance_updated_time: 1702591500,
+                  active_users: 2,
                   requests: 20,
                   tokens: 12000,
                   billed_quota: 5000000,
@@ -183,6 +210,12 @@ describe('ProfitAnalytics page', () => {
                   custom_cost_ratio: true,
                   suggested_group_ratio: 1.2,
                   variable_cost: 42,
+                  variable_cost_usd: 6,
+                  prev_variable_cost: 35,
+                  variable_cost_delta: 7,
+                  variable_cost_change_pct: 20,
+                  cost_share_pct: 97.1,
+                  estimated_runway_days: 5.5,
                   monthly_fixed_cost: 0,
                   amortized_fixed_cost: 0,
                   gross_profit: 28,
@@ -215,6 +248,54 @@ describe('ProfitAnalytics page', () => {
                   net_profit: 1.25,
                   margin_rate: 50,
                   note: '',
+                },
+              ],
+              users: [
+                {
+                  user_id: 2,
+                  username: 'alice',
+                  display_name: 'Alice',
+                  group: 'vip',
+                  status: 1,
+                  cash_paid: 100,
+                  wallet_topup_money: 100,
+                  subscription_direct_money: 0,
+                  subscription_balance_money: 70,
+                  payment_fee: 2,
+                  net_cash_paid: 98,
+                  paid_orders: 1,
+                  requests: 20,
+                  tokens: 12000,
+                  billed_quota: 5000000,
+                  billed_usd: 10,
+                  billed_local: 70,
+                  estimated_cost: 42,
+                  gross_profit: 28,
+                  margin_rate: 40,
+                  cash_net_contribution: 56,
+                  cash_vs_billed_diff: 28,
+                  remaining_wallet_local: 14,
+                  remaining_sub_local: 0,
+                  total_remaining_local: 14,
+                  redeemed_local: 7,
+                  checkin_local: 0,
+                  top_channels: [
+                    {
+                      channel_id: 7,
+                      channel_name: 'OpenAI Relay',
+                      requests: 20,
+                      billed_local: 70,
+                      estimated_cost: 42,
+                    },
+                  ],
+                  top_models: [
+                    {
+                      model_name: 'gpt-4o',
+                      requests: 20,
+                      billed_local: 70,
+                      estimated_cost: 42,
+                    },
+                  ],
                 },
               ],
               models: [
@@ -294,9 +375,31 @@ describe('ProfitAnalytics page', () => {
 
     renderWithQuery(<ProfitAnalytics />)
 
-    expect(await screen.findByText('OpenAI Relay')).toBeInTheDocument()
+    expect((await screen.findAllByText('OpenAI Relay')).length).toBeGreaterThan(
+      0
+    )
     expect(screen.getByText('¥170.00')).toBeInTheDocument()
     expect(screen.getByText('Admins excluded (2)')).toBeInTheDocument()
+    expect(screen.getByText('Cash flow & prepaid ledger')).toBeInTheDocument()
+    expect(
+      screen.getByText('Consumption & upstream channel flow')
+    ).toBeInTheDocument()
+    expect(screen.getByText('1 low-balance channel(s)')).toBeInTheDocument()
+
+    // Switch to Today and 24h ranges -> passes range=today / range=24h.
+    await user.click(screen.getByRole('button', { name: 'Today' }))
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith('/api/data/profit', {
+        params: { range: 'today', order_limit: 50 },
+      })
+    })
+
+    await user.click(screen.getByRole('button', { name: '24h' }))
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith('/api/data/profit', {
+        params: { range: '24h', order_limit: 50 },
+      })
+    })
 
     // Toggle admin exclusion switch on the toolbar -> triggers refetch with exclude_admins: false.
     const excludeSwitch = screen.getByRole('switch', {
@@ -306,9 +409,20 @@ describe('ProfitAnalytics page', () => {
     await user.click(excludeSwitch)
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith('/api/data/profit', {
-        params: { days: 30, order_limit: 50, exclude_admins: false },
+        params: { range: '24h', order_limit: 50, exclude_admins: false },
       })
     })
+
+    // Drill down into user layer and open user detail sheet.
+    await user.click(screen.getByRole('tab', { name: /By user/ }))
+    expect(await screen.findByText('Alice')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    expect(
+      await screen.findByText('Upstream channel attribution')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Top models consumed')).toBeInTheDocument()
+    expect(screen.getByText('TOPUP-1')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
 
     await user.click(screen.getByRole('tab', { name: /By model/ }))
     expect(await screen.findByText('gpt-4o')).toBeInTheDocument()
@@ -488,7 +602,9 @@ describe('ProfitAnalytics page', () => {
     })
 
     renderWithQuery(<ProfitAnalytics />)
-    expect(await screen.findByText('OpenAI Relay')).toBeInTheDocument()
+    expect((await screen.findAllByText('OpenAI Relay')).length).toBeGreaterThan(
+      0
+    )
 
     await user.click(screen.getByRole('button', { name: 'Cost model' }))
 
@@ -1244,7 +1360,9 @@ describe('MediaTraffic page', () => {
 
     renderWithQuery(<ProfitAnalytics />)
 
-    expect(await screen.findByText('Auto Channel')).toBeInTheDocument()
+    expect((await screen.findAllByText('Auto Channel')).length).toBeGreaterThan(
+      0
+    )
     expect(screen.getByText('Auto from channel')).toBeInTheDocument()
     expect(screen.getByText('0.6 / 1.5')).toBeInTheDocument()
 

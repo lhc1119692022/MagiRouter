@@ -178,7 +178,7 @@ func TestProfitAndMediaAnalyticsDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Create(adminTester).Error)
 			require.NoError(t, db.Create(rootTester).Error)
 
-			chRelay := &model.Channel{Name: "OpenAI Relay", Type: 1, Key: "sk-1", Group: "vip", Status: common.ChannelStatusEnabled, Models: "gpt-4o"}
+			chRelay := &model.Channel{Name: "OpenAI Relay", Type: 1, Key: "sk-1", Group: "vip", Status: common.ChannelStatusEnabled, Models: "gpt-4o", Balance: 120, BalanceUpdatedTime: now.Unix()}
 			chPool := &model.Channel{Name: "Pro Pool", Type: 1, Key: "sk-2", Group: "default", Status: common.ChannelStatusEnabled, Models: "gpt-5"}
 			chImage := &model.Channel{Name: "Flux Per-Image", Type: 1, Key: "sk-3", Group: "default", Status: common.ChannelStatusEnabled, Models: "flux-pro-test"}
 			require.NoError(t, db.Create(chRelay).Error)
@@ -353,6 +353,48 @@ func TestProfitAndMediaAnalyticsDatabaseMatrix(t *testing.T) {
 			assert.Len(t, report.RecentOrders, 3)
 			assert.Equal(t, 2, report.Summary.ActiveUsers)
 			assert.Equal(t, 2, report.Summary.PayingUsers)
+			assert.Equal(t, "day", report.Summary.BucketUnit)
+			assert.InDelta(t, 62.30, report.Summary.CashVsBilledDiff, 0.01)
+			assert.InDelta(t, 161.90, report.Summary.CashCoverageRatio, 0.05)
+
+			// Verify upstream channel balance & drain summary.
+			assert.Equal(t, 3, report.ChannelFinance.TotalChannels)
+			assert.Equal(t, 2, report.ChannelFinance.ActiveChannels)
+			assert.Equal(t, 1, report.ChannelFinance.BalanceTrackedChannels)
+			assert.InDelta(t, 120.0, report.ChannelFinance.TotalBalanceUSD, 0.01)
+			assert.InDelta(t, 840.0, report.ChannelFinance.TotalBalanceLocal, 0.01)
+			assert.InDelta(t, 42.0, report.ChannelFinance.PeriodUpstreamDrain, 0.01)
+			assert.InDelta(t, 6.0, report.ChannelFinance.PeriodUpstreamDrainUSD, 0.01)
+
+			// Verify user-level breakdown reaches user layer and excludes admins.
+			require.Len(t, report.Users, 2)
+			userByID := make(map[int]model.ProfitUserBreakdown, len(report.Users))
+			for _, u := range report.Users {
+				userByID[u.UserId] = u
+			}
+			require.Contains(t, userByID, userA.Id)
+			alice := userByID[userA.Id]
+			assert.Equal(t, "alice", alice.Username)
+			assert.InDelta(t, 100.0, alice.CashPaid, 0.01)
+			assert.InDelta(t, 98.0, alice.NetCashPaid, 0.01)
+			assert.InDelta(t, 70.0, alice.BilledLocal, 0.01)
+			assert.InDelta(t, 42.0, alice.EstimatedCost, 0.01)
+			assert.InDelta(t, 28.0, alice.GrossProfit, 0.01)
+			assert.InDelta(t, 14.0, alice.RemainingWalletLocal, 0.01)
+			assert.InDelta(t, 7.0, alice.RedeemedLocal, 0.01)
+			require.Len(t, alice.TopChannels, 1)
+			assert.Equal(t, chRelay.Id, alice.TopChannels[0].ChannelId)
+			require.Len(t, alice.TopModels, 1)
+			assert.Equal(t, "gpt-4o", alice.TopModels[0].ModelName)
+
+			require.Contains(t, userByID, userB.Id)
+			bob := userByID[userB.Id]
+			assert.InDelta(t, 70.0, bob.CashPaid, 0.01)
+			assert.InDelta(t, 35.0, bob.BilledLocal, 0.01)
+			assert.InDelta(t, 0.0, bob.EstimatedCost, 0.01)
+			assert.InDelta(t, 7.0, bob.RemainingWalletLocal, 0.01)
+			assert.InDelta(t, 21.0, bob.RemainingSubLocal, 0.01)
+			assert.InDelta(t, 1.4, bob.CheckinLocal, 0.01)
 
 			// Verify per-channel pricing_mode derivation and auto-fill suggestions.
 			chByID := make(map[int]model.ProfitChannelBreakdown, len(report.Channels))
@@ -363,6 +405,48 @@ func TestProfitAndMediaAnalyticsDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, operation_setting.ProfitPricingModeRatio, chByID[chRelay.Id].PricingMode)
 			assert.InDelta(t, 0.6, chByID[chRelay.Id].CostRatio, 0.0001)
 			assert.InDelta(t, 1.2, chByID[chRelay.Id].SuggestedGroupRatio, 0.0001)
+			assert.InDelta(t, 120.0, chByID[chRelay.Id].Balance, 0.01)
+			assert.InDelta(t, 840.0, chByID[chRelay.Id].BalanceLocal, 0.01)
+			assert.InDelta(t, 6.0, chByID[chRelay.Id].VariableCostUSD, 0.01)
+			assert.Equal(t, 1, chByID[chRelay.Id].ActiveUsers)
+
+			// Verify range=today and range=24h return hourly buckets.
+			rec = httptest.NewRecorder()
+			ctx, _ = gin.CreateTestContext(rec)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/data/profit?range=today", nil)
+			GetProfitAnalytics(ctx)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var todayResp struct {
+				Success bool                        `json:"success"`
+				Data    model.ProfitAnalyticsReport `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &todayResp))
+			assert.Equal(t, "today", todayResp.Data.Summary.RangeKey)
+			assert.Equal(t, "hour", todayResp.Data.Summary.BucketUnit)
+			assert.Equal(t, 1, todayResp.Data.Summary.RangeDays)
+			assert.GreaterOrEqual(t, len(todayResp.Data.DailyTrend), 1)
+			assert.InDelta(t, 105.0, todayResp.Data.Summary.BilledLocal, 0.01)
+
+			rec = httptest.NewRecorder()
+			ctx, _ = gin.CreateTestContext(rec)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/data/profit?range=24h", nil)
+			GetProfitAnalytics(ctx)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var h24Resp struct {
+				Success bool                        `json:"success"`
+				Data    model.ProfitAnalyticsReport `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &h24Resp))
+			assert.Equal(t, "24h", h24Resp.Data.Summary.RangeKey)
+			assert.Equal(t, "hour", h24Resp.Data.Summary.BucketUnit)
+			assert.Len(t, h24Resp.Data.DailyTrend, 24)
+			assert.InDelta(t, 170.0, h24Resp.Data.Summary.CashRevenue, 0.01)
+
+			rec = httptest.NewRecorder()
+			ctx, _ = gin.CreateTestContext(rec)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/data/profit?range=invalid", nil)
+			GetProfitAnalytics(ctx)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
 			require.NotNil(t, chByID[chRelay.Id].UpstreamValue)
 			require.NotNil(t, chByID[chRelay.Id].PlatformValue)
 			assert.InDelta(t, 0.72, *chByID[chRelay.Id].UpstreamValue, 0.0001)

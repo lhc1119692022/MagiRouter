@@ -419,4 +419,57 @@ describe('UpstreamBalance page', () => {
       )
     })
   })
+
+  it('renders upstream sites in a responsive multi-column card grid with independent collapsible channels', async () => {
+    const user = userEvent.setup()
+    const fixture = buildOverviewFixture()
+
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, message: '', data: fixture },
+    })
+
+    const { container } = renderWithQuery(<UpstreamBalance />)
+
+    await screen.findByText('Relay A')
+
+    const grid = container.querySelector(
+      '[data-slot="upstream-balance-site-grid"]'
+    )
+    expect(grid).not.toBeNull()
+    expect(grid).toHaveClass(
+      'grid',
+      'grid-cols-1',
+      'items-start',
+      'md:grid-cols-2',
+      'xl:grid-cols-3'
+    )
+
+    const cards = container.querySelectorAll(
+      '[data-slot="upstream-balance-site-card"]'
+    )
+    expect(cards).toHaveLength(2)
+
+    const summaries = container.querySelectorAll(
+      '[data-slot="upstream-balance-site-summary"]'
+    )
+    expect(summaries).toHaveLength(2)
+    for (const summary of summaries) {
+      expect(summary).toHaveClass('h-[316px]')
+    }
+
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Configure' })).toHaveLength(2)
+
+    const unconfiguredChannelsTrigger = screen.getByRole('button', {
+      name: /Associated channels \(1\)/i,
+    })
+    expect(unconfiguredChannelsTrigger).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+
+    await user.click(unconfiguredChannelsTrigger)
+    expect(unconfiguredChannelsTrigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Generic Claude')).toBeInTheDocument()
+  })
 })

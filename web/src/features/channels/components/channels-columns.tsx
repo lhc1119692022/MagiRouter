@@ -1349,6 +1349,73 @@ export function useChannelsColumns(
         cell: ({ row }) => {
           const responseTime = row.getValue('response_time') as number
           const runtime = row.original.runtime_metrics
+          const responseMetrics = row.original.response_metrics
+          const hasTrimmedMetrics =
+            responseMetrics != null &&
+            responseMetrics.sample_count > 0 &&
+            responseMetrics.trimmed_mean_ms > 0
+
+          if (hasTrimmedMetrics) {
+            const trimmedMs = responseMetrics.trimmed_mean_ms
+            const softDemoted = runtime?.soft_demoted === true
+            const variant = softDemoted
+              ? 'danger'
+              : getResponseTimeConfig(trimmedMs).variant
+            const label = softDemoted
+              ? `${formatResponseTime(trimmedMs, t)} · ${t('Demoted')}`
+              : formatResponseTime(trimmedMs, t)
+
+            return (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <StatusBadge
+                        label={label}
+                        variant={variant}
+                        size='sm'
+                        copyable={false}
+                        className='-ml-1.5 cursor-pointer'
+                      />
+                    }
+                  />
+                  <TooltipContent className='space-y-1 text-xs'>
+                    <div className='tabular-nums'>
+                      {t('Trimmed mean ({{hours}}h)', {
+                        hours: responseMetrics.window_hours,
+                      })}
+                      : {formatResponseTime(trimmedMs, t)}
+                    </div>
+                    <div className='tabular-nums'>
+                      {t('P50 / P95')}:{' '}
+                      {formatResponseTime(responseMetrics.p50_ms, t)} /{' '}
+                      {formatResponseTime(responseMetrics.p95_ms, t)}
+                    </div>
+                    <div className='tabular-nums'>
+                      {t('Samples')}:{' '}
+                      {formatNumber(responseMetrics.sample_count, locale)}
+                      {runtime && runtime.in_flight > 0
+                        ? ` · ${t('In-flight')}: ${formatNumber(runtime.in_flight, locale)}`
+                        : ''}
+                    </div>
+                    {responseTime > 0 && (
+                      <div className='tabular-nums'>
+                        {t('Last test')}: {formatResponseTime(responseTime, t)}
+                      </div>
+                    )}
+                    {softDemoted && (
+                      <div className='text-destructive'>
+                        {t(
+                          'Temporarily soft-demoted due to high latency or timeouts'
+                        )}
+                      </div>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )
+          }
+
           const hasLiveTtft =
             runtime != null &&
             runtime.sample_count > 0 &&
@@ -1434,16 +1501,42 @@ export function useChannelsColumns(
         meta: { mobileHidden: true },
         cell: ({ row }) => {
           const testTime = row.getValue('test_time') as number
+          const lastActiveAt = Math.max(
+            row.original.response_metrics?.last_active_at ?? 0,
+            row.original.runtime_metrics?.last_updated ?? 0
+          )
 
-          // For invalid timestamps, show "Never" badge
           if (!testTime || testTime === 0) {
+            if (lastActiveAt > 0) {
+              return (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className='text-muted-foreground cursor-pointer text-xs'>
+                          -
+                        </span>
+                      }
+                    />
+                    <TooltipContent side='top' className='space-y-1 text-xs'>
+                      <div>
+                        {t('Last active traffic')}:{' '}
+                        {formatRelativeTime(lastActiveAt, locale)}
+                      </div>
+                      <div className='font-mono'>
+                        {formatTimestampToDate(lastActiveAt)}
+                      </div>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )
+            }
             return <span className='text-muted-foreground text-xs'>-</span>
           }
 
           const timeText = formatRelativeTime(testTime, locale)
           const fullDate = formatTimestampToDate(testTime)
 
-          // For valid timestamps, show tooltip with full date
           return (
             <TooltipProvider>
               <Tooltip>
@@ -1458,8 +1551,15 @@ export function useChannelsColumns(
                     />
                   }
                 />
-                <TooltipContent side='top'>
+                <TooltipContent side='top' className='space-y-1 text-xs'>
                   <p className='font-mono text-sm'>{fullDate}</p>
+                  {lastActiveAt > 0 && (
+                    <div className='tabular-nums'>
+                      {t('Last active traffic')}:{' '}
+                      {formatRelativeTime(lastActiveAt, locale)} (
+                      {formatTimestampToDate(lastActiveAt)})
+                    </div>
+                  )}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>

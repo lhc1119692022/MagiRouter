@@ -656,4 +656,40 @@ describe('overview setup guide', () => {
       reveal.mockRestore()
     }
   })
+
+  it('renders the AI app setup tutorials in a standalone section below the three onboarding steps', async () => {
+    const user = userEvent.setup()
+    await renderOverview()
+
+    const step3Heading = await screen.findByRole('heading', {
+      name: 'Paste into an app & start',
+    })
+    const step3Section = step3Heading.closest('section')
+    expect(step3Section).toBeInTheDocument()
+
+    const appGuideRegion = screen.getByRole('region', {
+      name: 'Pick your AI app and paste the two fields above',
+    })
+    const appGroup = within(appGuideRegion).getByRole('group', {
+      name: 'Choose an AI app to see setup steps',
+    })
+    const devToggle = screen.getByRole('button', {
+      name: 'Developer cURL example',
+    })
+
+    expect(step3Section).not.toContainElement(appGuideRegion)
+    expect(step3Section).not.toContainElement(appGroup)
+    expect(
+      screen.getByRole('link', { name: 'Try in Playground' })
+    ).toAppearBefore(appGuideRegion)
+    expect(appGuideRegion).toAppearBefore(devToggle)
+
+    await user.click(
+      within(appGuideRegion).getByRole('button', { name: 'Claude Code' })
+    )
+    expect(
+      within(appGuideRegion).getByRole('button', { name: 'Claude Code' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(within(appGuideRegion).getByText(/ANTHROPIC_BASE_URL/)).toBeVisible()
+  })
 })

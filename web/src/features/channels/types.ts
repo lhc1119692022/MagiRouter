@@ -79,6 +79,19 @@ export const channelRuntimeMetricsSchema = z.object({
 
 export type ChannelRuntimeMetrics = z.infer<typeof channelRuntimeMetricsSchema>
 
+export const channelResponseMetricsSchema = z.object({
+  trimmed_mean_ms: z.number(),
+  p50_ms: z.number(),
+  p95_ms: z.number(),
+  sample_count: z.number(),
+  window_hours: z.number(),
+  last_active_at: z.number().optional(),
+})
+
+export type ChannelResponseMetrics = z.infer<
+  typeof channelResponseMetricsSchema
+>
+
 export const channelSchema = z.object({
   id: z.number(),
   type: z.number(),
@@ -97,6 +110,7 @@ export const channelSchema = z.object({
   balance_updated_time: z.number(),
   balance_detail: channelBalanceDetailSchema.nullish(),
   runtime_metrics: channelRuntimeMetricsSchema.nullish(),
+  response_metrics: channelResponseMetricsSchema.nullish(),
   models: z.string().default(''),
   group: z.string().default('default'),
   used_quota: z.number().default(0),

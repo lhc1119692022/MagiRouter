@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { GroupBadge } from '@/components/group-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import {
   Collapsible,
   CollapsibleContent,
@@ -117,6 +117,180 @@ function ChannelStatusTag(props: { channelStatus: number }) {
   )
 }
 
+interface SiteChannelItemProps {
+  site: UpstreamBalanceSiteView
+  channel: UpstreamBalanceChannelView
+  locale: string | undefined
+  isRoot: boolean
+  isRefreshing: boolean
+  onRefreshChannel: (channelId: number) => void
+  onEditChannel: (
+    site: UpstreamBalanceSiteView,
+    channel: UpstreamBalanceChannelView
+  ) => void
+}
+
+function SiteChannelItem(props: SiteChannelItemProps) {
+  const { t } = useTranslation()
+  const channel = props.channel
+  const chSnap = channel.snapshot
+  const chPercentSrc = getPercentSourceLabel(chSnap.percent_source, t)
+
+  return (
+    <div
+      className={cn(
+        'space-y-1.5 rounded-lg border p-2.5',
+        chSnap.status === 'low' && 'border-destructive/50 bg-destructive/5'
+      )}
+    >
+      <div className='flex items-start justify-between gap-1.5'>
+        <div className='min-w-0 flex-1 space-y-1'>
+          <div className='flex flex-wrap items-center gap-x-1.5 gap-y-0.5'>
+            <span className='text-xs font-medium break-words'>
+              {channel.channel_name}
+            </span>
+            <span className='text-muted-foreground font-mono text-[11px]'>
+              #{channel.channel_id}
+            </span>
+          </div>
+          <div className='flex flex-wrap items-center gap-1'>
+            <Badge variant='outline' className='text-[11px]'>
+              {channel.channel_type_name}
+            </Badge>
+            {channel.group ? <GroupBadge group={channel.group} /> : null}
+            <ChannelStatusTag channelStatus={channel.channel_status} />
+            <StatusBadge status={chSnap.status} />
+          </div>
+        </div>
+
+        <div className='flex shrink-0 items-center gap-0.5'>
+          {channel.effective_provider &&
+          channel.effective_provider !== 'ignore' ? (
+            <Button
+              type='button'
+              size='icon-xs'
+              variant='ghost'
+              disabled={props.isRefreshing}
+              onClick={() => props.onRefreshChannel(channel.channel_id)}
+              aria-label={t('Refresh channel {{name}}', {
+                name: channel.channel_name,
+              })}
+              title={t('Refresh channel {{name}}', {
+                name: channel.channel_name,
+              })}
+            >
+              <RefreshCw
+                className={cn(
+                  'h-3.5 w-3.5',
+                  props.isRefreshing && 'animate-spin'
+                )}
+                aria-hidden='true'
+              />
+            </Button>
+          ) : null}
+          {props.isRoot ? (
+            <Button
+              type='button'
+              size='icon-xs'
+              variant='ghost'
+              onClick={() => props.onEditChannel(props.site, channel)}
+              aria-label={t('Configure channel {{name}}', {
+                name: channel.channel_name,
+              })}
+              title={t('Configure channel {{name}}', {
+                name: channel.channel_name,
+              })}
+            >
+              <SlidersHorizontal className='h-3.5 w-3.5' aria-hidden='true' />
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {chSnap.has_independent_limit ? (
+        <div className='flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs'>
+          <span
+            className={cn(
+              'font-semibold tabular-nums',
+              chSnap.status === 'low' && 'text-destructive'
+            )}
+          >
+            {t('Channel quota: {{cny}}', {
+              cny: formatCNY(chSnap.balance_cny, props.locale),
+            })}
+            {chSnap.balance_usd != null
+              ? ` (${formatUSD(chSnap.balance_usd, props.locale)})`
+              : ''}
+          </span>
+          {chSnap.total_cny != null ? (
+            <span className='text-muted-foreground tabular-nums'>
+              {t('Limit: {{cny}}', {
+                cny: formatCNY(chSnap.total_cny, props.locale),
+              })}
+            </span>
+          ) : null}
+          {chSnap.remaining_percent != null ? (
+            <span className='text-muted-foreground tabular-nums'>
+              {t('Remaining: {{pct}}', {
+                pct: formatPercentValue(chSnap.remaining_percent, props.locale),
+              })}
+              {chPercentSrc ? ` (${chPercentSrc})` : ''}
+            </span>
+          ) : null}
+          {chSnap.expires_at ? (
+            <span className='text-muted-foreground tabular-nums'>
+              {t('Expires: {{time}}', {
+                time: formatCheckTime(chSnap.expires_at, props.locale),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!chSnap.has_independent_limit && chSnap.follows_site_balance ? (
+        <p className='text-muted-foreground text-xs'>
+          {t('Unlimited API key — spends directly from site account balance.')}
+        </p>
+      ) : null}
+
+      {chSnap.has_independent_limit && chSnap.remaining_percent != null ? (
+        <Progress
+          value={Math.max(0, Math.min(100, chSnap.remaining_percent))}
+          className={cn(
+            'pt-0.5',
+            chSnap.status === 'low' &&
+              '[&_[data-slot=progress-indicator]]:bg-destructive'
+          )}
+        />
+      ) : null}
+
+      {chSnap.windows && chSnap.windows.length > 0 ? (
+        <div className='flex flex-wrap gap-1 pt-0.5'>
+          {chSnap.windows.map((win) => (
+            <Badge
+              key={win.period}
+              variant='secondary'
+              className='text-[11px] font-normal tabular-nums'
+            >
+              {getWindowPeriodLabel(win.period, t)}:{' '}
+              {win.remaining_cny != null
+                ? `${formatCNY(win.remaining_cny, props.locale)} / ${formatCNY(win.limit_cny, props.locale)}`
+                : formatCNY(win.limit_cny, props.locale)}
+              {win.remaining_percent != null
+                ? ` (${formatPercentValue(win.remaining_percent, props.locale)})`
+                : ''}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+
+      {chSnap.error ? (
+        <p className='text-destructive text-xs break-words'>{chSnap.error}</p>
+      ) : null}
+    </div>
+  )
+}
+
 export function SiteCard(props: SiteCardProps) {
   const { t } = useTranslation()
   const site = props.site
@@ -145,67 +319,39 @@ export function SiteCard(props: SiteCardProps) {
   ].filter(Boolean)
 
   let alertRuleText = t('Not set')
-  if (!site.effective_alert_enabled) {
+  if (isUnconfigured) {
+    alertRuleText = t('Not set')
+  } else if (isIgnored || !site.effective_alert_enabled) {
     alertRuleText = t('Disabled')
   } else if (alertRuleParts.length > 0) {
     alertRuleText = alertRuleParts.join(' / ')
   }
 
-  return (
-    <Card
-      className={cn(
-        'transition-colors',
-        isLow && 'border-destructive/50',
-        isIgnored && 'opacity-70'
-      )}
-    >
-      <CardHeader className='space-y-3 pb-3'>
-        <div className='flex flex-wrap items-start justify-between gap-3'>
-          <div className='min-w-0 flex-1 space-y-1'>
-            <div className='flex flex-wrap items-center gap-2'>
-              <Globe className='text-muted-foreground h-4 w-4 shrink-0' />
-              <h3 className='truncate text-base font-semibold'>
-                {site.display_name}
-              </h3>
-              <Badge variant='secondary'>
-                {getProviderLabel(site.effective_provider, t)}
-              </Badge>
-              <StatusBadge status={snap.status} />
-              {site.low_channel_count > 0 ? (
-                <Badge variant='destructive'>
-                  {t('{{count}} channel low', {
-                    count: site.low_channel_count,
-                  })}
-                </Badge>
-              ) : null}
-            </div>
-            <div className='text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
-              <span className='font-mono break-all'>{site.site_key}</span>
-              <span>
-                {t('{{enabled}}/{{total}} enabled channels', {
-                  enabled: site.enabled_channel_count,
-                  total: site.channels.length,
-                })}
-              </span>
-              <span>
-                1 USD = ¥{formatRate(site.effective_cny_rate, props.locale)}
-                {site.custom_cny_rate ? ` (${t('Custom')})` : ''}
-              </span>
-              {balanceSourceLabel ? <span>{balanceSourceLabel}</span> : null}
-            </div>
-            {site.config.note ? (
-              <p className='text-muted-foreground text-xs'>
-                {site.config.note}
-              </p>
-            ) : null}
-          </div>
+  const subtitleText = site.config.note
+    ? `${site.site_key} · ${site.config.note}`
+    : site.site_key
 
-          <div className='flex flex-wrap items-center gap-2'>
-            {isUnconfigured && props.isRoot ? (
+  const renderBalancePanel = () => {
+    if (isUnconfigured) {
+      return (
+        <>
+          <div className='flex h-[60px] flex-col justify-between'>
+            <span className='text-muted-foreground h-4 text-xs leading-4'>
+              {t('Site Account Balance')}
+            </span>
+            <span className='text-muted-foreground/60 h-7 text-2xl leading-7 font-bold tabular-nums'>
+              —
+            </span>
+            <p className='text-muted-foreground h-4 truncate text-xs leading-4'>
+              {t('Unconfigured')}
+            </p>
+          </div>
+          <div className='border-border/60 flex h-[52px] items-center gap-1.5 border-t pt-2'>
+            {props.isRoot ? (
               <>
                 <Button
                   type='button'
-                  size='sm'
+                  size='xs'
                   variant='secondary'
                   onClick={() =>
                     props.onQuickSetProvider(site.site_key, 'new_api')
@@ -215,7 +361,7 @@ export function SiteCard(props: SiteCardProps) {
                 </Button>
                 <Button
                   type='button'
-                  size='sm'
+                  size='xs'
                   variant='secondary'
                   onClick={() =>
                     props.onQuickSetProvider(site.site_key, 'sub2api')
@@ -225,7 +371,7 @@ export function SiteCard(props: SiteCardProps) {
                 </Button>
                 <Button
                   type='button'
-                  size='sm'
+                  size='xs'
                   variant='ghost'
                   onClick={() =>
                     props.onQuickSetProvider(site.site_key, 'ignore')
@@ -234,163 +380,304 @@ export function SiteCard(props: SiteCardProps) {
                   {t('Ignore')}
                 </Button>
               </>
-            ) : null}
+            ) : (
+              <span className='text-muted-foreground text-xs'>
+                {t('Unconfigured')}
+              </span>
+            )}
+          </div>
+        </>
+      )
+    }
 
-            {!isUnconfigured && !isIgnored ? (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                disabled={isThisSiteRefreshing}
-                onClick={() => props.onRefreshSite(site.site_key)}
-              >
-                <RefreshCw
-                  className={cn(
-                    'mr-1.5 h-3.5 w-3.5',
-                    isThisSiteRefreshing && 'animate-spin'
-                  )}
-                />
-                {t('Refresh')}
-              </Button>
-            ) : null}
+    if (isIgnored) {
+      return (
+        <>
+          <div className='flex h-[60px] flex-col justify-between'>
+            <span className='text-muted-foreground h-4 text-xs leading-4'>
+              {t('Site Account Balance')}
+            </span>
+            <span className='text-muted-foreground/60 h-7 text-2xl leading-7 font-bold tabular-nums'>
+              —
+            </span>
+            <p className='text-muted-foreground h-4 truncate text-xs leading-4'>
+              {t('Ignored')}
+            </p>
+          </div>
+          <div className='border-border/60 flex h-[52px] items-center justify-between gap-2 border-t pt-2'>
+            <span className='text-muted-foreground text-xs'>
+              {t('Remaining Ratio')}
+            </span>
+            <span className='text-muted-foreground text-xs'>-</span>
+          </div>
+        </>
+      )
+    }
 
-            {props.isRoot ? (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => props.onEditSite(site)}
-              >
-                <Settings2 className='mr-1.5 h-3.5 w-3.5' />
-                {t('Configure')}
-              </Button>
+    return (
+      <>
+        <div className='flex h-[60px] flex-col justify-between'>
+          <div className='text-muted-foreground flex h-4 items-center justify-between gap-2 text-xs leading-4'>
+            <span className='shrink-0'>{t('Site Account Balance')}</span>
+            {balanceSourceLabel ? (
+              <span className='truncate' title={balanceSourceLabel}>
+                {balanceSourceLabel}
+              </span>
             ) : null}
           </div>
+          <div className='flex h-7 items-baseline gap-2 overflow-hidden'>
+            <span
+              className={cn(
+                'truncate text-2xl leading-7 font-bold tracking-tight tabular-nums',
+                snap.status === 'low' && 'text-destructive'
+              )}
+            >
+              {snap.unlimited
+                ? t('Unlimited')
+                : formatCNY(snap.balance_cny, props.locale)}
+            </span>
+            {snap.balance_usd != null ? (
+              <span className='text-muted-foreground shrink-0 text-xs tabular-nums'>
+                ({formatUSD(snap.balance_usd, props.locale)})
+              </span>
+            ) : null}
+          </div>
+          <p className='text-muted-foreground h-4 truncate text-xs leading-4 tabular-nums'>
+            {snap.used_usd != null ? (
+              <>
+                {t('Used: {{amount}}', {
+                  amount: formatCNY(
+                    snap.used_usd * site.effective_cny_rate,
+                    props.locale
+                  ),
+                })}{' '}
+                ({formatUSD(snap.used_usd, props.locale)})
+              </>
+            ) : (
+              '\u00A0'
+            )}
+          </p>
         </div>
-      </CardHeader>
 
-      <CardContent className='space-y-4'>
-        {!isUnconfigured && !isIgnored ? (
-          <div className='bg-muted/35 grid grid-cols-1 gap-4 rounded-lg border p-3.5 md:grid-cols-3'>
-            <div className='space-y-1'>
-              <p className='text-muted-foreground text-xs'>
-                {t('Site Account Balance')}
-              </p>
-              <div className='flex items-baseline gap-2'>
-                <span
-                  className={cn(
-                    'text-2xl font-bold tabular-nums',
-                    snap.status === 'low' && 'text-destructive'
-                  )}
+        <div className='border-border/60 flex h-[52px] flex-col justify-between border-t pt-2'>
+          {snap.error ? (
+            <div className='flex h-full items-center justify-between gap-2'>
+              <span
+                className='text-destructive line-clamp-2 text-xs leading-4 break-words'
+                title={snap.error}
+              >
+                {snap.error}
+              </span>
+              {props.isRoot ? (
+                <Button
+                  type='button'
+                  size='xs'
+                  variant='outline'
+                  onClick={() => props.onEditSite(site)}
                 >
-                  {snap.unlimited
-                    ? t('Unlimited')
-                    : formatCNY(snap.balance_cny, props.locale)}
-                </span>
-                {snap.balance_usd != null ? (
-                  <span className='text-muted-foreground text-xs tabular-nums'>
-                    ({formatUSD(snap.balance_usd, props.locale)})
-                  </span>
-                ) : null}
-              </div>
-              {snap.used_usd != null ? (
-                <p className='text-muted-foreground text-xs tabular-nums'>
-                  {t('Used: {{amount}}', {
-                    amount: formatCNY(
-                      snap.used_usd * site.effective_cny_rate,
-                      props.locale
-                    ),
-                  })}{' '}
-                  ({formatUSD(snap.used_usd, props.locale)})
-                </p>
+                  {t('Check site settings')}
+                </Button>
               ) : null}
             </div>
-
-            <div className='space-y-2'>
-              <div className='flex items-center justify-between text-xs'>
-                <span className='text-muted-foreground'>
+          ) : (
+            <>
+              <div className='flex h-4 items-center justify-between gap-2 text-xs leading-4'>
+                <span className='text-muted-foreground truncate'>
                   {t('Remaining Ratio')}
                   {percentSourceLabel ? ` · ${percentSourceLabel}` : ''}
                 </span>
-                <span className='font-medium tabular-nums'>
+                <span className='shrink-0 font-medium tabular-nums'>
                   {formatPercentValue(snap.remaining_percent, props.locale)}
                 </span>
               </div>
               {snap.remaining_percent != null ? (
-                <Progress
-                  value={Math.max(0, Math.min(100, snap.remaining_percent))}
-                  className={cn(
-                    snap.status === 'low' &&
-                      '[&_[data-slot=progress-indicator]]:bg-destructive'
-                  )}
-                />
+                <>
+                  <div className='flex h-2 items-center'>
+                    <Progress
+                      value={Math.max(0, Math.min(100, snap.remaining_percent))}
+                      className={cn(
+                        'w-full',
+                        snap.status === 'low' &&
+                          '[&_[data-slot=progress-indicator]]:bg-destructive'
+                      )}
+                    />
+                  </div>
+                  <p className='text-muted-foreground h-3.5 truncate text-[11px] leading-3.5 tabular-nums'>
+                    {snap.total_cny != null
+                      ? t('Total: {{amount}}', {
+                          amount: formatCNY(snap.total_cny, props.locale),
+                        })
+                      : '\u00A0'}
+                  </p>
+                </>
               ) : (
-                <p className='text-muted-foreground text-xs'>
+                <p className='text-muted-foreground line-clamp-2 h-6 text-[11px] leading-3'>
                   {t(
                     'Set a reference budget in site settings to track remaining percentage.'
                   )}
                 </p>
               )}
-              {snap.total_cny != null ? (
-                <p className='text-muted-foreground text-xs tabular-nums'>
-                  {t('Total: {{amount}}', {
-                    amount: formatCNY(snap.total_cny, props.locale),
-                  })}
-                </p>
-              ) : null}
+            </>
+          )}
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <Card
+      data-slot='upstream-balance-site-card'
+      className={cn(
+        'gap-0 py-0 transition-colors',
+        isLow && 'ring-destructive/50',
+        isIgnored && 'opacity-70'
+      )}
+    >
+      <div
+        data-slot='upstream-balance-site-summary'
+        className='flex h-[316px] flex-col justify-between gap-3 p-4'
+      >
+        <div className='flex h-[64px] shrink-0 flex-col justify-between'>
+          <div className='flex h-[38px] items-start justify-between gap-2'>
+            <div className='min-w-0 flex-1 space-y-0.5'>
+              <div className='flex h-5 items-center gap-1.5'>
+                <Globe
+                  className='text-muted-foreground h-4 w-4 shrink-0'
+                  aria-hidden='true'
+                />
+                <h3
+                  className='truncate text-sm leading-5 font-semibold'
+                  title={site.display_name}
+                >
+                  {site.display_name}
+                </h3>
+              </div>
+              <p
+                className='text-muted-foreground h-4 truncate text-xs leading-4'
+                title={subtitleText}
+              >
+                <span className='font-mono'>{site.site_key}</span>
+                {site.config.note ? <span> · {site.config.note}</span> : null}
+              </p>
             </div>
 
-            <div className='space-y-1.5 text-xs'>
-              <div className='flex items-center gap-1.5'>
-                <Bell className='text-muted-foreground h-3.5 w-3.5' />
-                <span className='text-muted-foreground'>
-                  {t('Alert Rules:')}
-                </span>
-                <span
-                  className={cn(
-                    site.effective_alert_enabled &&
-                      alertRuleParts.length > 0 &&
-                      'font-medium tabular-nums'
-                  )}
+            <div className='flex shrink-0 items-center gap-1'>
+              {!isUnconfigured && !isIgnored ? (
+                <Button
+                  type='button'
+                  size='icon-sm'
+                  variant='outline'
+                  disabled={isThisSiteRefreshing}
+                  onClick={() => props.onRefreshSite(site.site_key)}
+                  aria-label={t('Refresh')}
+                  title={t('Refresh')}
                 >
-                  {alertRuleText}
-                </span>
-              </div>
-              <div className='text-muted-foreground flex items-center gap-1.5'>
-                <Clock className='h-3.5 w-3.5' />
-                <span>
-                  {t('Checked: {{time}}', {
-                    time: formatCheckTime(snap.checked_at, props.locale),
-                  })}
-                </span>
-              </div>
-              {snap.last_alert_at ? (
-                <p className='text-amber-600 dark:text-amber-400'>
-                  {t('Last alerted: {{time}}', {
-                    time: formatCheckTime(snap.last_alert_at, props.locale),
-                  })}
-                </p>
+                  <RefreshCw
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      isThisSiteRefreshing && 'animate-spin'
+                    )}
+                    aria-hidden='true'
+                  />
+                </Button>
+              ) : null}
+
+              {props.isRoot ? (
+                <Button
+                  type='button'
+                  size='icon-sm'
+                  variant='outline'
+                  onClick={() => props.onEditSite(site)}
+                  aria-label={t('Configure')}
+                  title={t('Configure')}
+                >
+                  <Settings2 className='h-3.5 w-3.5' aria-hidden='true' />
+                </Button>
               ) : null}
             </div>
           </div>
-        ) : null}
 
-        {snap.error ? (
-          <div className='bg-destructive/10 text-destructive border-destructive/25 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs'>
-            <span className='break-words'>{snap.error}</span>
-            {props.isRoot ? (
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => props.onEditSite(site)}
-              >
-                {t('Check site settings')}
-              </Button>
+          <div className='flex h-5 items-center gap-1.5 overflow-hidden'>
+            <Badge variant='secondary' className='shrink-0'>
+              {getProviderLabel(site.effective_provider, t)}
+            </Badge>
+            <StatusBadge status={snap.status} />
+            {site.low_channel_count > 0 ? (
+              <Badge variant='destructive' className='shrink-0'>
+                {t('{{count}} channel low', {
+                  count: site.low_channel_count,
+                })}
+              </Badge>
             ) : null}
           </div>
-        ) : null}
+        </div>
 
+        <div className='bg-muted/35 flex h-[144px] shrink-0 flex-col justify-between rounded-lg border p-3'>
+          {renderBalancePanel()}
+        </div>
+
+        <div className='flex h-[52px] shrink-0 flex-col justify-between text-xs'>
+          <div className='text-muted-foreground flex h-4 items-center justify-between gap-2 leading-4'>
+            <span className='truncate'>
+              {t('{{enabled}}/{{total}} enabled channels', {
+                enabled: site.enabled_channel_count,
+                total: site.channels.length,
+              })}
+            </span>
+            <span className='shrink-0 tabular-nums'>
+              1 USD = ¥{formatRate(site.effective_cny_rate, props.locale)}
+              {site.custom_cny_rate ? ` (${t('Custom')})` : ''}
+            </span>
+          </div>
+
+          <div className='flex h-4 items-center justify-between gap-2 leading-4'>
+            <div className='flex min-w-0 items-center gap-1'>
+              <Bell
+                className='text-muted-foreground h-3.5 w-3.5 shrink-0'
+                aria-hidden='true'
+              />
+              <span className='text-muted-foreground shrink-0'>
+                {t('Alert Rules:')}
+              </span>
+              <span
+                className={cn(
+                  'truncate',
+                  !isUnconfigured &&
+                    !isIgnored &&
+                    site.effective_alert_enabled &&
+                    alertRuleParts.length > 0 &&
+                    'font-medium tabular-nums'
+                )}
+              >
+                {alertRuleText}
+              </span>
+            </div>
+            <div className='text-muted-foreground flex shrink-0 items-center gap-1 tabular-nums'>
+              <Clock className='h-3.5 w-3.5 shrink-0' aria-hidden='true' />
+              <span>
+                {t('Checked: {{time}}', {
+                  time: formatCheckTime(snap.checked_at, props.locale),
+                })}
+              </span>
+            </div>
+          </div>
+
+          <p
+            className={cn(
+              'h-4 truncate leading-4 tabular-nums',
+              snap.last_alert_at
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-muted-foreground/60'
+            )}
+          >
+            {t('Last alerted: {{time}}', {
+              time: formatCheckTime(snap.last_alert_at, props.locale),
+            })}
+          </p>
+        </div>
+      </div>
+
+      <div className='border-t px-4 py-2'>
         <Collapsible open={expanded} onOpenChange={setExpanded}>
           <CollapsibleTrigger
             render={
@@ -398,20 +685,22 @@ export function SiteCard(props: SiteCardProps) {
                 type='button'
                 variant='ghost'
                 size='sm'
-                className='text-muted-foreground hover:text-foreground -ml-2 h-8 px-2 text-xs'
+                className='text-muted-foreground hover:text-foreground h-7 w-full justify-between px-1.5 text-xs'
               />
             }
           >
-            {expanded ? (
-              <ChevronDown className='mr-1 h-4 w-4' />
-            ) : (
-              <ChevronRight className='mr-1 h-4 w-4' />
-            )}
-            {t('Associated channels ({{count}})', {
-              count: site.channels.length,
-            })}
+            <span className='flex items-center gap-1'>
+              {expanded ? (
+                <ChevronDown className='h-3.5 w-3.5' aria-hidden='true' />
+              ) : (
+                <ChevronRight className='h-3.5 w-3.5' aria-hidden='true' />
+              )}
+              {t('Associated channels ({{count}})', {
+                count: site.channels.length,
+              })}
+            </span>
             {site.limited_channel_count > 0 ? (
-              <Badge variant='secondary' className='ml-2 text-[11px]'>
+              <Badge variant='secondary' className='text-[11px]'>
                 {t('{{count}} with independent limit', {
                   count: site.limited_channel_count,
                 })}
@@ -420,187 +709,24 @@ export function SiteCard(props: SiteCardProps) {
           </CollapsibleTrigger>
 
           <CollapsibleContent className='mt-2 space-y-2'>
-            {site.channels.map((channel) => {
-              const chSnap = channel.snapshot
-              const isChRefreshing =
-                props.isRefreshing &&
-                props.refreshingChannelId === channel.channel_id
-              const chPercentSrc = getPercentSourceLabel(
-                chSnap.percent_source,
-                t
-              )
-
-              return (
-                <div
-                  key={channel.channel_id}
-                  className={cn(
-                    'flex flex-col gap-2.5 rounded-lg border p-3',
-                    chSnap.status === 'low' &&
-                      'border-destructive/50 bg-destructive/5'
-                  )}
-                >
-                  <div className='flex flex-wrap items-start justify-between gap-2'>
-                    <div className='min-w-0 space-y-1'>
-                      <div className='flex flex-wrap items-center gap-1.5'>
-                        <span className='text-sm font-medium'>
-                          {channel.channel_name}
-                        </span>
-                        <span className='text-muted-foreground font-mono text-xs'>
-                          #{channel.channel_id}
-                        </span>
-                        <Badge variant='outline' className='text-[11px]'>
-                          {channel.channel_type_name}
-                        </Badge>
-                        {channel.group ? (
-                          <GroupBadge group={channel.group} />
-                        ) : null}
-                        <ChannelStatusTag
-                          channelStatus={channel.channel_status}
-                        />
-                        <StatusBadge status={chSnap.status} />
-                      </div>
-
-                      {chSnap.has_independent_limit && (
-                        <div className='flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
-                          <span
-                            className={cn(
-                              'font-semibold tabular-nums',
-                              chSnap.status === 'low' && 'text-destructive'
-                            )}
-                          >
-                            {t('Channel quota: {{cny}}', {
-                              cny: formatCNY(chSnap.balance_cny, props.locale),
-                            })}
-                            {chSnap.balance_usd != null
-                              ? ` (${formatUSD(chSnap.balance_usd, props.locale)})`
-                              : ''}
-                          </span>
-                          {chSnap.total_cny != null ? (
-                            <span className='text-muted-foreground tabular-nums'>
-                              {t('Limit: {{cny}}', {
-                                cny: formatCNY(chSnap.total_cny, props.locale),
-                              })}
-                            </span>
-                          ) : null}
-                          {chSnap.remaining_percent != null ? (
-                            <span className='text-muted-foreground tabular-nums'>
-                              {t('Remaining: {{pct}}', {
-                                pct: formatPercentValue(
-                                  chSnap.remaining_percent,
-                                  props.locale
-                                ),
-                              })}
-                              {chPercentSrc ? ` (${chPercentSrc})` : ''}
-                            </span>
-                          ) : null}
-                          {chSnap.expires_at ? (
-                            <span className='text-muted-foreground'>
-                              {t('Expires: {{time}}', {
-                                time: formatCheckTime(
-                                  chSnap.expires_at,
-                                  props.locale
-                                ),
-                              })}
-                            </span>
-                          ) : null}
-                        </div>
-                      )}
-                      {!chSnap.has_independent_limit &&
-                      chSnap.follows_site_balance ? (
-                        <p className='text-muted-foreground text-xs'>
-                          {t(
-                            'Unlimited API key — spends directly from site account balance.'
-                          )}
-                        </p>
-                      ) : null}
-
-                      {chSnap.has_independent_limit &&
-                      chSnap.remaining_percent != null ? (
-                        <div className='max-w-xs pt-0.5'>
-                          <Progress
-                            value={Math.max(
-                              0,
-                              Math.min(100, chSnap.remaining_percent)
-                            )}
-                            className={cn(
-                              chSnap.status === 'low' &&
-                                '[&_[data-slot=progress-indicator]]:bg-destructive'
-                            )}
-                          />
-                        </div>
-                      ) : null}
-
-                      {chSnap.windows && chSnap.windows.length > 0 ? (
-                        <div className='flex flex-wrap gap-1.5 pt-1'>
-                          {chSnap.windows.map((win) => (
-                            <Badge
-                              key={win.period}
-                              variant='secondary'
-                              className='text-[11px] font-normal tabular-nums'
-                            >
-                              {getWindowPeriodLabel(win.period, t)}:{' '}
-                              {win.remaining_cny != null
-                                ? `${formatCNY(win.remaining_cny, props.locale)} / ${formatCNY(win.limit_cny, props.locale)}`
-                                : formatCNY(win.limit_cny, props.locale)}
-                              {win.remaining_percent != null
-                                ? ` (${formatPercentValue(win.remaining_percent, props.locale)})`
-                                : ''}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      {chSnap.error ? (
-                        <p className='text-destructive text-xs break-words'>
-                          {chSnap.error}
-                        </p>
-                      ) : null}
-                    </div>
-
-                    <div className='flex items-center gap-1.5'>
-                      {channel.effective_provider &&
-                      channel.effective_provider !== 'ignore' ? (
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='ghost'
-                          disabled={isChRefreshing}
-                          onClick={() =>
-                            props.onRefreshChannel(channel.channel_id)
-                          }
-                          aria-label={t('Refresh channel {{name}}', {
-                            name: channel.channel_name,
-                          })}
-                        >
-                          <RefreshCw
-                            className={cn(
-                              'h-3.5 w-3.5',
-                              isChRefreshing && 'animate-spin'
-                            )}
-                          />
-                        </Button>
-                      ) : null}
-                      {props.isRoot ? (
-                        <Button
-                          type='button'
-                          size='sm'
-                          variant='ghost'
-                          onClick={() => props.onEditChannel(site, channel)}
-                          aria-label={t('Configure channel {{name}}', {
-                            name: channel.channel_name,
-                          })}
-                        >
-                          <SlidersHorizontal className='h-3.5 w-3.5' />
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
+            {site.channels.map((channel) => (
+              <SiteChannelItem
+                key={channel.channel_id}
+                site={site}
+                channel={channel}
+                locale={props.locale}
+                isRoot={props.isRoot}
+                isRefreshing={
+                  props.isRefreshing &&
+                  props.refreshingChannelId === channel.channel_id
+                }
+                onRefreshChannel={props.onRefreshChannel}
+                onEditChannel={props.onEditChannel}
+              />
+            ))}
           </CollapsibleContent>
         </Collapsible>
-      </CardContent>
+      </div>
     </Card>
   )
 }

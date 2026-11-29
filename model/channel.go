@@ -69,6 +69,9 @@ type Channel struct {
 	// RuntimeMetrics holds live in-memory per-channel latency/load telemetry for
 	// admin inspection without schema changes.
 	RuntimeMetrics *channelrouting.RuntimeSnapshot `json:"runtime_metrics,omitempty" gorm:"-"`
+	// ResponseMetrics holds windowed outlier-trimmed latency statistics derived
+	// from recent successful channel requests for admin display.
+	ResponseMetrics *ChannelResponseMetrics `json:"response_metrics,omitempty" gorm:"-"`
 }
 
 const (

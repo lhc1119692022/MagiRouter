@@ -130,6 +130,8 @@ func resolveEffectiveChannelRowCostRatio(
 type ProfitAnalyticsOptions struct {
 	RecentOrderLimit  int
 	ExcludeAdminUsers *bool
+	RangeKey          string
+	BucketUnit        string
 }
 
 type ProfitPricingReference struct {
@@ -147,37 +149,50 @@ type ProfitCurrencyMeta struct {
 }
 
 type ProfitSummary struct {
-	RangeDays                int     `json:"range_days"`
-	StartTime                int64   `json:"start_time"`
-	EndTime                  int64   `json:"end_time"`
-	ExcludeAdminUsers        bool    `json:"exclude_admin_users"`
-	ExcludedAdminCount       int     `json:"excluded_admin_count"`
-	CashRevenue              float64 `json:"cash_revenue"`
-	WalletTopUpMoney         float64 `json:"wallet_topup_money"`
-	WalletTopUpOrders        int     `json:"wallet_topup_orders"`
-	SubscriptionDirectMoney  float64 `json:"subscription_direct_money"`
-	SubscriptionDirectOrders int     `json:"subscription_direct_orders"`
-	SubscriptionBalanceMoney float64 `json:"subscription_balance_money"`
-	SubscriptionBalanceCount int     `json:"subscription_balance_orders"`
-	PaymentFeeCost           float64 `json:"payment_fee_cost"`
-	NetCashInflow            float64 `json:"net_cash_inflow"`
-	BilledQuota              int64   `json:"billed_quota"`
-	BilledUSD                float64 `json:"billed_usd"`
-	BilledLocal              float64 `json:"billed_local"`
-	TotalRequests            int64   `json:"total_requests"`
-	TotalTokens              int64   `json:"total_tokens"`
-	PayingUsers              int     `json:"paying_users"`
-	ActiveUsers              int     `json:"active_users"`
-	UpstreamVariableCost     float64 `json:"upstream_variable_cost"`
-	ChannelFixedCost         float64 `json:"channel_fixed_cost"`
-	PlatformFixedCost        float64 `json:"platform_fixed_cost"`
-	TotalEstimatedCost       float64 `json:"total_estimated_cost"`
-	CashNetProfit            float64 `json:"cash_net_profit"`
-	CashNetMargin            float64 `json:"cash_net_margin"`
-	BilledGrossProfit        float64 `json:"billed_gross_profit"`
-	BilledGrossMargin        float64 `json:"billed_gross_margin"`
-	BilledNetProfit          float64 `json:"billed_net_profit"`
-	BilledNetMargin          float64 `json:"billed_net_margin"`
+	RangeDays                int      `json:"range_days"`
+	RangeKey                 string   `json:"range_key,omitempty"`
+	BucketUnit               string   `json:"bucket_unit,omitempty"`
+	StartTime                int64    `json:"start_time"`
+	EndTime                  int64    `json:"end_time"`
+	ExcludeAdminUsers        bool     `json:"exclude_admin_users"`
+	ExcludedAdminCount       int      `json:"excluded_admin_count"`
+	CashRevenue              float64  `json:"cash_revenue"`
+	PrevCashRevenue          float64  `json:"prev_cash_revenue"`
+	CashRevenueChangePct     *float64 `json:"cash_revenue_change_pct,omitempty"`
+	WalletTopUpMoney         float64  `json:"wallet_topup_money"`
+	WalletTopUpOrders        int      `json:"wallet_topup_orders"`
+	SubscriptionDirectMoney  float64  `json:"subscription_direct_money"`
+	SubscriptionDirectOrders int      `json:"subscription_direct_orders"`
+	SubscriptionBalanceMoney float64  `json:"subscription_balance_money"`
+	SubscriptionBalanceCount int      `json:"subscription_balance_orders"`
+	PaymentFeeCost           float64  `json:"payment_fee_cost"`
+	NetCashInflow            float64  `json:"net_cash_inflow"`
+	BilledQuota              int64    `json:"billed_quota"`
+	BilledUSD                float64  `json:"billed_usd"`
+	BilledLocal              float64  `json:"billed_local"`
+	PrevBilledLocal          float64  `json:"prev_billed_local"`
+	BilledLocalChangePct     *float64 `json:"billed_local_change_pct,omitempty"`
+	TotalRequests            int64    `json:"total_requests"`
+	TotalTokens              int64    `json:"total_tokens"`
+	PayingUsers              int      `json:"paying_users"`
+	ActiveUsers              int      `json:"active_users"`
+	UpstreamVariableCost     float64  `json:"upstream_variable_cost"`
+	PrevUpstreamVariableCost float64  `json:"prev_upstream_variable_cost"`
+	UpstreamCostChangePct    *float64 `json:"upstream_cost_change_pct,omitempty"`
+	ChannelFixedCost         float64  `json:"channel_fixed_cost"`
+	PlatformFixedCost        float64  `json:"platform_fixed_cost"`
+	TotalEstimatedCost       float64  `json:"total_estimated_cost"`
+	PrevTotalEstimatedCost   float64  `json:"prev_total_estimated_cost"`
+	CashNetProfit            float64  `json:"cash_net_profit"`
+	PrevCashNetProfit        float64  `json:"prev_cash_net_profit"`
+	CashNetMargin            float64  `json:"cash_net_margin"`
+	BilledGrossProfit        float64  `json:"billed_gross_profit"`
+	PrevBilledGrossProfit    float64  `json:"prev_billed_gross_profit"`
+	BilledGrossMargin        float64  `json:"billed_gross_margin"`
+	BilledNetProfit          float64  `json:"billed_net_profit"`
+	BilledNetMargin          float64  `json:"billed_net_margin"`
+	CashVsBilledDiff         float64  `json:"cash_vs_billed_diff"`
+	CashCoverageRatio        float64  `json:"cash_coverage_ratio"`
 }
 
 type ProfitLiabilitySnapshot struct {
@@ -225,11 +240,16 @@ type ProfitChannelBreakdown struct {
 	Status                  int      `json:"status"`
 	ChannelDeleted          bool     `json:"channel_deleted,omitempty"`
 	Balance                 float64  `json:"balance"`
+	BalanceLocal            float64  `json:"balance_local"`
+	BalanceUpdatedTime      int64    `json:"balance_updated_time"`
+	UsedQuotaTotal          int64    `json:"used_quota_total"`
+	ActiveUsers             int      `json:"active_users"`
 	Requests                int64    `json:"requests"`
 	Tokens                  int64    `json:"tokens"`
 	BilledQuota             int64    `json:"billed_quota"`
 	BilledUSD               float64  `json:"billed_usd"`
 	BilledLocal             float64  `json:"billed_local"`
+	PrevBilledLocal         float64  `json:"prev_billed_local"`
 	CostRatio               float64  `json:"cost_ratio"`
 	CustomCostRatio         bool     `json:"custom_cost_ratio"`
 	CostSource              string   `json:"cost_source,omitempty"`
@@ -242,12 +262,81 @@ type ProfitChannelBreakdown struct {
 	SuggestedUnitPrice      float64  `json:"suggested_unit_price,omitempty"`
 	SuggestedUnitPriceModel string   `json:"suggested_unit_price_model,omitempty"`
 	VariableCost            float64  `json:"variable_cost"`
+	VariableCostUSD         float64  `json:"variable_cost_usd"`
+	PrevVariableCost        float64  `json:"prev_variable_cost"`
+	VariableCostDelta       float64  `json:"variable_cost_delta"`
+	VariableCostChangePct   *float64 `json:"variable_cost_change_pct,omitempty"`
+	CostSharePct            float64  `json:"cost_share_pct"`
+	EstimatedRunwayDays     *float64 `json:"estimated_runway_days,omitempty"`
 	MonthlyFixedCost        float64  `json:"monthly_fixed_cost"`
 	AmortizedFixedCost      float64  `json:"amortized_fixed_cost"`
 	GrossProfit             float64  `json:"gross_profit"`
 	NetProfit               float64  `json:"net_profit"`
 	MarginRate              float64  `json:"margin_rate"`
 	Note                    string   `json:"note"`
+}
+
+type ProfitChannelFinanceSummary struct {
+	TotalChannels          int      `json:"total_channels"`
+	ActiveChannels         int      `json:"active_channels"`
+	BalanceTrackedChannels int      `json:"balance_tracked_channels"`
+	TotalBalanceUSD        float64  `json:"total_balance_usd"`
+	TotalBalanceLocal      float64  `json:"total_balance_local"`
+	PeriodUpstreamDrainUSD float64  `json:"period_upstream_drain_usd"`
+	PeriodUpstreamDrain    float64  `json:"period_upstream_drain"`
+	PrevUpstreamDrain      float64  `json:"prev_upstream_drain"`
+	UpstreamDrainDelta     float64  `json:"upstream_drain_delta"`
+	UpstreamDrainChangePct *float64 `json:"upstream_drain_change_pct,omitempty"`
+	LowBalanceChannels     int      `json:"low_balance_channels"`
+	LastBalanceUpdatedAt   int64    `json:"last_balance_updated_at"`
+}
+
+type ProfitUserChannelItem struct {
+	ChannelId     int     `json:"channel_id"`
+	ChannelName   string  `json:"channel_name"`
+	Requests      int64   `json:"requests"`
+	BilledLocal   float64 `json:"billed_local"`
+	EstimatedCost float64 `json:"estimated_cost"`
+}
+
+type ProfitUserModelItem struct {
+	ModelName     string  `json:"model_name"`
+	Requests      int64   `json:"requests"`
+	BilledLocal   float64 `json:"billed_local"`
+	EstimatedCost float64 `json:"estimated_cost"`
+}
+
+type ProfitUserBreakdown struct {
+	UserId                   int                     `json:"user_id"`
+	Username                 string                  `json:"username"`
+	DisplayName              string                  `json:"display_name"`
+	Group                    string                  `json:"group"`
+	Status                   int                     `json:"status"`
+	UserDeleted              bool                    `json:"user_deleted,omitempty"`
+	CashPaid                 float64                 `json:"cash_paid"`
+	WalletTopUpMoney         float64                 `json:"wallet_topup_money"`
+	SubscriptionDirectMoney  float64                 `json:"subscription_direct_money"`
+	SubscriptionBalanceMoney float64                 `json:"subscription_balance_money"`
+	PaymentFee               float64                 `json:"payment_fee"`
+	NetCashPaid              float64                 `json:"net_cash_paid"`
+	PaidOrders               int                     `json:"paid_orders"`
+	Requests                 int64                   `json:"requests"`
+	Tokens                   int64                   `json:"tokens"`
+	BilledQuota              int64                   `json:"billed_quota"`
+	BilledUSD                float64                 `json:"billed_usd"`
+	BilledLocal              float64                 `json:"billed_local"`
+	EstimatedCost            float64                 `json:"estimated_cost"`
+	GrossProfit              float64                 `json:"gross_profit"`
+	MarginRate               float64                 `json:"margin_rate"`
+	CashNetContribution      float64                 `json:"cash_net_contribution"`
+	CashVsBilledDiff         float64                 `json:"cash_vs_billed_diff"`
+	RemainingWalletLocal     float64                 `json:"remaining_wallet_local"`
+	RemainingSubLocal        float64                 `json:"remaining_sub_local"`
+	TotalRemainingLocal      float64                 `json:"total_remaining_local"`
+	RedeemedLocal            float64                 `json:"redeemed_local"`
+	CheckinLocal             float64                 `json:"checkin_local"`
+	TopChannels              []ProfitUserChannelItem `json:"top_channels,omitempty"`
+	TopModels                []ProfitUserModelItem   `json:"top_models,omitempty"`
 }
 
 type ProfitModelBreakdown struct {
@@ -375,9 +464,11 @@ type ProfitAnalyticsReport struct {
 	CostSettings         operation_setting.ProfitAnalyticsSetting `json:"cost_settings"`
 	Summary              ProfitSummary                            `json:"summary"`
 	Liability            ProfitLiabilitySnapshot                  `json:"liability"`
+	ChannelFinance       ProfitChannelFinanceSummary              `json:"channel_finance"`
 	OrphanedDeletedUsers ProfitDeletedUserOrphanSummary           `json:"orphaned_deleted_users"`
 	DailyTrend           []ProfitDailyTrendPoint                  `json:"daily_trend"`
 	Channels             []ProfitChannelBreakdown                 `json:"channels"`
+	Users                []ProfitUserBreakdown                    `json:"users"`
 	Models               []ProfitModelBreakdown                   `json:"models"`
 	Groups               []ProfitGroupBreakdown                   `json:"groups"`
 	PaymentMethods       []ProfitPaymentMethodBreakdown           `json:"payment_methods"`
@@ -403,6 +494,14 @@ func roundRatio6(value float64) float64 {
 		return 0
 	}
 	return math.Round(value*1e6) / 1e6
+}
+
+func profitPctChange(current float64, previous float64) *float64 {
+	if previous <= 0 {
+		return nil
+	}
+	delta := roundPercent((current - previous) / previous * 100)
+	return &delta
 }
 
 func loadProfitLocation() *time.Location {
@@ -496,20 +595,70 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	startDay := time.Date(startDate.Year(), startDate.Month(), startDate.Day(), 0, 0, 0, 0, loc)
 	endDay := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 0, 0, 0, 0, loc)
 
+	bucketUnit := strings.ToLower(strings.TrimSpace(opts.BucketUnit))
+	if bucketUnit != "hour" && bucketUnit != "day" {
+		if endTime-startTime <= 48*3600 && startDay.Equal(endDay) {
+			bucketUnit = "hour"
+		} else {
+			bucketUnit = "day"
+		}
+	}
+
 	dailyOrder := make([]string, 0, 32)
 	dailyMap := make(map[string]*ProfitDailyTrendPoint)
-	for cursor := startDay; !cursor.After(endDay); cursor = cursor.AddDate(0, 0, 1) {
-		dateKey := cursor.Format("2006-01-02")
-		dailyOrder = append(dailyOrder, dateKey)
-		dailyMap[dateKey] = &ProfitDailyTrendPoint{Date: dateKey}
+	var rangeDays int
+	if bucketUnit == "hour" {
+		startHour := time.Date(startDate.Year(), startDate.Month(), startDate.Day(), startDate.Hour(), 0, 0, 0, loc)
+		endHour := time.Date(endDate.Year(), endDate.Month(), endDate.Day(), endDate.Hour(), 0, 0, 0, loc)
+		for cursor := startHour; !cursor.After(endHour); cursor = cursor.Add(time.Hour) {
+			dateKey := cursor.Format("2006-01-02 15:00")
+			dailyOrder = append(dailyOrder, dateKey)
+			dailyMap[dateKey] = &ProfitDailyTrendPoint{Date: dateKey}
+		}
+		rangeDays = max(1, int(math.Ceil(float64(max(int64(3600), endTime-startTime))/86400.0)))
+	} else {
+		for cursor := startDay; !cursor.After(endDay); cursor = cursor.AddDate(0, 0, 1) {
+			dateKey := cursor.Format("2006-01-02")
+			dailyOrder = append(dailyOrder, dateKey)
+			dailyMap[dateKey] = &ProfitDailyTrendPoint{Date: dateKey}
+		}
+		rangeDays = max(1, len(dailyOrder))
 	}
-	rangeDays := max(1, len(dailyOrder))
+
+	rangeKey := strings.TrimSpace(opts.RangeKey)
+	if rangeKey == "" {
+		if bucketUnit == "hour" && startDay.Equal(endDay) {
+			rangeKey = "today"
+		} else if bucketUnit == "hour" {
+			rangeKey = "24h"
+		} else {
+			rangeKey = strconv.Itoa(rangeDays) + "d"
+		}
+	}
+
 	ensureDailyPoint := func(ts int64) *ProfitDailyTrendPoint {
-		dateKey := time.Unix(ts, 0).In(loc).Format("2006-01-02")
+		tm := time.Unix(ts, 0).In(loc)
+		dateKey := tm.Format("2006-01-02")
+		if bucketUnit == "hour" {
+			dateKey = tm.Format("2006-01-02 15:00")
+		}
 		if point, ok := dailyMap[dateKey]; ok {
 			return point
 		}
 		return nil
+	}
+
+	var prevStartTime, prevEndTime int64
+	if bucketUnit == "hour" && rangeKey == "today" {
+		prevStartTime = startTime - 24*3600
+		prevEndTime = endTime - 24*3600
+	} else if bucketUnit == "hour" {
+		span := max(int64(3600), endTime-startTime+1)
+		prevStartTime = startTime - span
+		prevEndTime = startTime - 1
+	} else {
+		prevStartTime = startDay.AddDate(0, 0, -rangeDays).Unix()
+		prevEndTime = startDay.Unix() - 1
 	}
 
 	// 1. Load completed subscription orders in range.
@@ -583,6 +732,8 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 
 	summary := ProfitSummary{
 		RangeDays:          rangeDays,
+		RangeKey:           rangeKey,
+		BucketUnit:         bucketUnit,
 		StartTime:          startTime,
 		EndTime:            endTime,
 		ExcludeAdminUsers:  excludeAdmins,
@@ -590,6 +741,15 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	}
 	payingUserSet := make(map[int]struct{})
 	methodMap := make(map[string]*ProfitPaymentMethodBreakdown)
+	userBreakdownMap := make(map[int]*ProfitUserBreakdown)
+	ensureUserEntry := func(userID int) *ProfitUserBreakdown {
+		if entry, ok := userBreakdownMap[userID]; ok {
+			return entry
+		}
+		entry := &ProfitUserBreakdown{UserId: userID}
+		userBreakdownMap[userID] = entry
+		return entry
+	}
 	recordMethod := func(rawMethod string, money float64, isInternal bool) float64 {
 		method := strings.ToLower(strings.TrimSpace(rawMethod))
 		if method == "" {
@@ -636,6 +796,12 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		if topUp.UserId > 0 {
 			payingUserSet[topUp.UserId] = struct{}{}
 			orderUserIdSet[topUp.UserId] = struct{}{}
+			uEntry := ensureUserEntry(topUp.UserId)
+			uEntry.WalletTopUpMoney += topUp.Money
+			uEntry.CashPaid += topUp.Money
+			uEntry.PaymentFee += fee
+			uEntry.NetCashPaid += topUp.Money - fee
+			uEntry.PaidOrders++
 		}
 		if point := ensureDailyPoint(ts); point != nil {
 			point.WalletTopUpMoney += topUp.Money
@@ -669,6 +835,10 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 			recordMethod(PaymentMethodBalance, order.Money, true)
 			summary.SubscriptionBalanceMoney += order.Money
 			summary.SubscriptionBalanceCount++
+			if order.UserId > 0 {
+				uEntry := ensureUserEntry(order.UserId)
+				uEntry.SubscriptionBalanceMoney += order.Money
+			}
 		} else {
 			fee := recordMethod(order.PaymentMethod, order.Money, false)
 			summary.SubscriptionDirectMoney += order.Money
@@ -676,6 +846,12 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 			summary.PaymentFeeCost += fee
 			if order.UserId > 0 {
 				payingUserSet[order.UserId] = struct{}{}
+				uEntry := ensureUserEntry(order.UserId)
+				uEntry.SubscriptionDirectMoney += order.Money
+				uEntry.CashPaid += order.Money
+				uEntry.PaymentFee += fee
+				uEntry.NetCashPaid += order.Money - fee
+				uEntry.PaidOrders++
 			}
 			if point := ensureDailyPoint(ts); point != nil {
 				point.SubscriptionDirectMoney += order.Money
@@ -791,19 +967,21 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 
 	// 3. Load channel metadata for cost & display mapping.
 	type channelRow struct {
-		Id      int
-		Name    string
-		Type    int
-		Group   string
-		Models  string
-		Tag     *string
-		Status  int
-		Balance float64
-		Setting *string
+		Id                 int
+		Name               string
+		Type               int
+		Group              string
+		Models             string
+		Tag                *string
+		Status             int
+		Balance            float64
+		BalanceUpdatedTime int64
+		UsedQuota          int64
+		Setting            *string
 	}
 	var channelRows []channelRow
 	if err := DB.Model(&Channel{}).
-		Select("id", "name", "type", "group", "models", "tag", "status", "balance", "setting").
+		Select("id", "name", "type", "group", "models", "tag", "status", "balance", "balance_updated_time", "used_quota", "setting").
 		Find(&channelRows).Error; err != nil {
 		return nil, err
 	}
@@ -812,6 +990,108 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	for _, row := range channelRows {
 		channelMeta[row.Id] = row
 		channelUpstreamMap[row.Id] = parseChannelUpstreamRatio(row.Setting, row.Group)
+	}
+
+	// 3b. Previous period cash & channel consumption for period-over-period comparisons.
+	var prevSubOrders []SubscriptionOrder
+	if err := DB.Where(
+		"status = ? AND ((complete_time > 0 AND complete_time >= ? AND complete_time <= ?) OR (complete_time = 0 AND create_time >= ? AND create_time <= ?))",
+		common.TopUpStatusSuccess, prevStartTime, prevEndTime, prevStartTime, prevEndTime,
+	).Find(&prevSubOrders).Error; err != nil {
+		return nil, err
+	}
+	var prevTopUps []TopUp
+	if err := DB.Where(
+		"status = ? AND ((complete_time > 0 AND complete_time >= ? AND complete_time <= ?) OR (complete_time = 0 AND create_time >= ? AND create_time <= ?))",
+		common.TopUpStatusSuccess, prevStartTime, prevEndTime, prevStartTime, prevEndTime,
+	).Find(&prevTopUps).Error; err != nil {
+		return nil, err
+	}
+	prevSubTradeNos := make(map[string]struct{}, len(prevSubOrders))
+	for _, order := range prevSubOrders {
+		if order.TradeNo != "" {
+			prevSubTradeNos[order.TradeNo] = struct{}{}
+		}
+	}
+	if len(prevTopUps) > 0 {
+		prevCandidateTradeNos := make([]string, 0, len(prevTopUps))
+		for _, topUp := range prevTopUps {
+			if topUp.TradeNo != "" {
+				if _, alreadyKnown := prevSubTradeNos[topUp.TradeNo]; !alreadyKnown {
+					prevCandidateTradeNos = append(prevCandidateTradeNos, topUp.TradeNo)
+				}
+			}
+		}
+		if len(prevCandidateTradeNos) > 0 {
+			var mirroredPrevTradeNos []string
+			if err := DB.Model(&SubscriptionOrder{}).
+				Where("trade_no IN ?", prevCandidateTradeNos).
+				Pluck("trade_no", &mirroredPrevTradeNos).Error; err != nil {
+				return nil, err
+			}
+			for _, tradeNo := range mirroredPrevTradeNos {
+				prevSubTradeNos[tradeNo] = struct{}{}
+			}
+		}
+	}
+	var prevCashRevenue, prevPaymentFeeCost float64
+	for _, topUp := range prevTopUps {
+		if _, isSubMirror := prevSubTradeNos[topUp.TradeNo]; isSubMirror {
+			continue
+		}
+		if isExcludedAdmin(topUp.UserId) {
+			continue
+		}
+		prevCashRevenue += topUp.Money
+		method := strings.ToLower(strings.TrimSpace(topUp.PaymentMethod))
+		prevPaymentFeeCost += topUp.Money * costCfg.EffectivePaymentFeeRate(method)
+	}
+	for _, order := range prevSubOrders {
+		if isExcludedAdmin(order.UserId) {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(order.PaymentMethod), PaymentMethodBalance) {
+			continue
+		}
+		prevCashRevenue += order.Money
+		method := strings.ToLower(strings.TrimSpace(order.PaymentMethod))
+		prevPaymentFeeCost += order.Money * costCfg.EffectivePaymentFeeRate(method)
+	}
+
+	startBucket := startTime - (startTime % 3600)
+	prevStartBucket := prevStartTime - (prevStartTime % 3600)
+	prevEndBucket := prevEndTime
+	if prevEndTime < startTime && prevEndBucket >= startBucket {
+		prevEndBucket = startBucket - 1
+	}
+	type prevChannelQuotaRow struct {
+		ChannelID int
+		UseGroup  string
+		Quota     int64
+	}
+	var prevQuotaRows []prevChannelQuotaRow
+	if prevEndBucket >= prevStartBucket {
+		prevQuotaQuery := DB.Model(&QuotaData{}).
+			Select("channel_id, use_group, SUM(quota) AS quota").
+			Where("created_at >= ? AND created_at <= ?", prevStartBucket, prevEndBucket)
+		if excludeAdmins && len(adminUserIDs) > 0 {
+			prevQuotaQuery = prevQuotaQuery.Where("user_id NOT IN (?)", adminUserSubQuery())
+		}
+		if err := prevQuotaQuery.Group("channel_id, use_group").Scan(&prevQuotaRows).Error; err != nil {
+			return nil, err
+		}
+	}
+	var prevBilledLocal, prevUpstreamVariableCost float64
+	prevChannelBilledLocal := make(map[int]float64)
+	prevChannelVarCost := make(map[int]float64)
+	for _, row := range prevQuotaRows {
+		_, rowLocal := quotaToUSDAndLocal(row.Quota, currency)
+		ratio, _ := resolveEffectiveChannelRowCostRatio(costCfg, channelUpstreamMap, groupRatios, defaultGroupRatio, row.ChannelID, row.UseGroup)
+		rowVarCost := rowLocal * ratio
+		prevBilledLocal += rowLocal
+		prevUpstreamVariableCost += rowVarCost
+		prevChannelBilledLocal[row.ChannelID] += rowLocal
+		prevChannelVarCost[row.ChannelID] += rowVarCost
 	}
 
 	// 4. Query aggregated usage from quota_data (hourly granularity, cross-DB portable).
@@ -824,7 +1104,6 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		Count     int64
 		TokenUsed int64
 	}
-	startBucket := startTime - (startTime % 3600)
 	var quotaRows []quotaAggRow
 	quotaQuery := DB.Model(&QuotaData{}).
 		Select("created_at, channel_id, model_name, use_group, SUM(quota) AS quota, SUM(count) AS count, SUM(token_used) AS token_used").
@@ -909,6 +1188,9 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 			}
 			entry.Status = meta.Status
 			entry.Balance = meta.Balance
+			entry.BalanceLocal = roundMoney(meta.Balance * currency.USDToCurrencyRate)
+			entry.BalanceUpdatedTime = meta.BalanceUpdatedTime
+			entry.UsedQuotaTotal = meta.UsedQuota
 		} else {
 			entry.ChannelDeleted = true
 		}
@@ -943,6 +1225,7 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		chEntry.BilledUSD += billedUSD
 		chEntry.BilledLocal += billedLocal
 		chEntry.VariableCost += varCost
+		chEntry.VariableCostUSD += billedUSD * ratio
 
 		modelName := strings.TrimSpace(row.ModelName)
 		if modelName == "" {
@@ -994,6 +1277,92 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		gEntry.EstimatedCost += varCost
 	}
 
+	// 4b. User-level consumption, cost attribution, and per-channel active user counts.
+	type userQuotaAggRow struct {
+		UserID    int
+		Username  string
+		ChannelID int
+		ModelName string
+		UseGroup  string
+		Quota     int64
+		Count     int64
+		TokenUsed int64
+	}
+	var userQuotaRows []userQuotaAggRow
+	userQuotaAggQuery := DB.Model(&QuotaData{}).
+		Select("user_id, MAX(username) AS username, channel_id, model_name, use_group, SUM(quota) AS quota, SUM(count) AS count, SUM(token_used) AS token_used").
+		Where("created_at >= ? AND created_at <= ? AND user_id > 0", startBucket, endTime)
+	if excludeAdmins && len(adminUserIDs) > 0 {
+		userQuotaAggQuery = userQuotaAggQuery.Where("user_id NOT IN (?)", adminUserSubQuery())
+	}
+	if err := userQuotaAggQuery.Group("user_id, channel_id, model_name, use_group").Scan(&userQuotaRows).Error; err != nil {
+		return nil, err
+	}
+	channelActiveUserSets := make(map[int]map[int]struct{})
+	userChannelMap := make(map[int]map[int]*ProfitUserChannelItem)
+	userModelMap := make(map[int]map[string]*ProfitUserModelItem)
+	for _, row := range userQuotaRows {
+		if isExcludedAdmin(row.UserID) {
+			continue
+		}
+		billedUSD, billedLocal := quotaToUSDAndLocal(row.Quota, currency)
+		ratio, _ := resolveEffectiveChannelRowCostRatio(costCfg, channelUpstreamMap, groupRatios, defaultGroupRatio, row.ChannelID, row.UseGroup)
+		varCost := billedLocal * ratio
+
+		uEntry := ensureUserEntry(row.UserID)
+		if uEntry.Username == "" && strings.TrimSpace(row.Username) != "" {
+			uEntry.Username = strings.TrimSpace(row.Username)
+		}
+		uEntry.Requests += row.Count
+		uEntry.Tokens += row.TokenUsed
+		uEntry.BilledQuota += row.Quota
+		uEntry.BilledUSD += billedUSD
+		uEntry.BilledLocal += billedLocal
+		uEntry.EstimatedCost += varCost
+
+		if channelActiveUserSets[row.ChannelID] == nil {
+			channelActiveUserSets[row.ChannelID] = make(map[int]struct{})
+		}
+		channelActiveUserSets[row.ChannelID][row.UserID] = struct{}{}
+
+		if userChannelMap[row.UserID] == nil {
+			userChannelMap[row.UserID] = make(map[int]*ProfitUserChannelItem)
+		}
+		chItem, ok := userChannelMap[row.UserID][row.ChannelID]
+		if !ok {
+			chName := fmt.Sprintf("#%d", row.ChannelID)
+			if row.ChannelID == 0 {
+				chName = "Unattributed"
+			} else if meta, exists := channelMeta[row.ChannelID]; exists && strings.TrimSpace(meta.Name) != "" {
+				chName = meta.Name
+			}
+			chItem = &ProfitUserChannelItem{
+				ChannelId:   row.ChannelID,
+				ChannelName: chName,
+			}
+			userChannelMap[row.UserID][row.ChannelID] = chItem
+		}
+		chItem.Requests += row.Count
+		chItem.BilledLocal += billedLocal
+		chItem.EstimatedCost += varCost
+
+		modelName := strings.TrimSpace(row.ModelName)
+		if modelName == "" {
+			modelName = "unknown"
+		}
+		if userModelMap[row.UserID] == nil {
+			userModelMap[row.UserID] = make(map[string]*ProfitUserModelItem)
+		}
+		mItem, ok := userModelMap[row.UserID][modelName]
+		if !ok {
+			mItem = &ProfitUserModelItem{ModelName: modelName}
+			userModelMap[row.UserID][modelName] = mItem
+		}
+		mItem.Requests += row.Count
+		mItem.BilledLocal += billedLocal
+		mItem.EstimatedCost += varCost
+	}
+
 	// Include channels with configured fixed cost or custom cost even if they had zero traffic in range.
 	for rawChannelID, cfg := range costCfg.ChannelCosts {
 		if cfg.MonthlyFixedCost <= 0 && cfg.CostRatio == nil {
@@ -1013,6 +1382,25 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	}
 
 	amortizeFactor := float64(rangeDays) / 30.0
+	elapsedDays := max(float64(endTime-startTime)/86400.0, 1.0/24.0)
+	totalUpstreamVarCost := summary.UpstreamVariableCost
+	channelFinance := ProfitChannelFinanceSummary{
+		TotalChannels: len(channelRows),
+	}
+	for _, row := range channelRows {
+		if row.BalanceUpdatedTime > channelFinance.LastBalanceUpdatedAt {
+			channelFinance.LastBalanceUpdatedAt = row.BalanceUpdatedTime
+		}
+		if row.BalanceUpdatedTime > 0 || row.Balance > 0 {
+			channelFinance.BalanceTrackedChannels++
+		}
+		if row.Balance > 0 {
+			channelFinance.TotalBalanceUSD += row.Balance
+		}
+	}
+	channelFinance.TotalBalanceUSD = roundMoney(channelFinance.TotalBalanceUSD)
+	channelFinance.TotalBalanceLocal = roundMoney(channelFinance.TotalBalanceUSD * currency.USDToCurrencyRate)
+
 	channels := make([]ProfitChannelBreakdown, 0, len(channelBreakdownMap))
 	for _, entry := range channelBreakdownMap {
 		suggestedRatio := 0.0
@@ -1134,14 +1522,44 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		if entry.BilledLocal > 0 {
 			entry.MarginRate = roundPercent((entry.NetProfit / entry.BilledLocal) * 100)
 		}
+		entry.ActiveUsers = len(channelActiveUserSets[entry.ChannelId])
+		entry.PrevBilledLocal = roundMoney(prevChannelBilledLocal[entry.ChannelId])
+		entry.PrevVariableCost = roundMoney(prevChannelVarCost[entry.ChannelId])
+		entry.VariableCostDelta = roundMoney(entry.VariableCost - prevChannelVarCost[entry.ChannelId])
+		entry.VariableCostChangePct = profitPctChange(entry.VariableCost, prevChannelVarCost[entry.ChannelId])
+		if totalUpstreamVarCost > 0 && entry.VariableCost > 0 {
+			entry.CostSharePct = roundPercent((entry.VariableCost / totalUpstreamVarCost) * 100)
+		}
+		if entry.Requests > 0 {
+			channelFinance.ActiveChannels++
+		}
+		channelFinance.PeriodUpstreamDrainUSD += entry.VariableCostUSD
+		if entry.Balance > 0 && entry.VariableCostUSD > 0 {
+			dailyBurnUSD := entry.VariableCostUSD / elapsedDays
+			if dailyBurnUSD > 0 {
+				runway := math.Round((entry.Balance/dailyBurnUSD)*10) / 10
+				entry.EstimatedRunwayDays = &runway
+			}
+		}
+		if !entry.ChannelDeleted && entry.Requests > 0 && (entry.BalanceUpdatedTime > 0 || entry.Balance > 0) {
+			if (entry.EstimatedRunwayDays != nil && *entry.EstimatedRunwayDays <= 7.0) || (entry.BalanceUpdatedTime > 0 && entry.Balance <= 10) {
+				channelFinance.LowBalanceChannels++
+			}
+		}
 		entry.BilledUSD = roundMoney(entry.BilledUSD)
 		entry.BilledLocal = roundMoney(entry.BilledLocal)
 		entry.VariableCost = roundMoney(entry.VariableCost)
+		entry.VariableCostUSD = roundMoney(entry.VariableCostUSD)
 		entry.AmortizedFixedCost = roundMoney(entry.AmortizedFixedCost)
 		entry.GrossProfit = roundMoney(entry.GrossProfit)
 		entry.NetProfit = roundMoney(entry.NetProfit)
 		channels = append(channels, *entry)
 	}
+	channelFinance.PeriodUpstreamDrainUSD = roundMoney(channelFinance.PeriodUpstreamDrainUSD)
+	channelFinance.PeriodUpstreamDrain = roundMoney(summary.UpstreamVariableCost)
+	channelFinance.PrevUpstreamDrain = roundMoney(prevUpstreamVariableCost)
+	channelFinance.UpstreamDrainDelta = roundMoney(summary.UpstreamVariableCost - prevUpstreamVariableCost)
+	channelFinance.UpstreamDrainChangePct = profitPctChange(summary.UpstreamVariableCost, prevUpstreamVariableCost)
 	slices.SortFunc(channels, func(a, b ProfitChannelBreakdown) int {
 		if res := cmp.Compare(b.BilledLocal, a.BilledLocal); res != 0 {
 			return res
@@ -1160,12 +1578,12 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	}
 
 	totalFixedCost := summary.ChannelFixedCost + summary.PlatformFixedCost
-	dailyFixedCost := totalFixedCost / float64(rangeDays)
+	bucketFixedCost := totalFixedCost / float64(max(1, len(dailyOrder)))
 
 	dailyTrend := make([]ProfitDailyTrendPoint, 0, len(dailyOrder))
 	for _, dateKey := range dailyOrder {
 		point := dailyMap[dateKey]
-		point.FixedCost = dailyFixedCost
+		point.FixedCost = bucketFixedCost
 		point.TotalCost = point.UpstreamCost + point.FixedCost + point.PaymentFee
 		point.CashNetProfit = point.CashRevenue - point.TotalCost
 		point.BilledGrossProfit = point.BilledLocal - point.UpstreamCost
@@ -1257,6 +1675,20 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 	if summary.BilledLocal > 0 {
 		summary.BilledNetMargin = roundPercent((summary.BilledNetProfit / summary.BilledLocal) * 100)
 	}
+	prevTotalEstimatedCost := prevUpstreamVariableCost + summary.ChannelFixedCost + summary.PlatformFixedCost + prevPaymentFeeCost
+	summary.PrevCashRevenue = roundMoney(prevCashRevenue)
+	summary.CashRevenueChangePct = profitPctChange(summary.CashRevenue, prevCashRevenue)
+	summary.PrevBilledLocal = roundMoney(prevBilledLocal)
+	summary.BilledLocalChangePct = profitPctChange(summary.BilledLocal, prevBilledLocal)
+	summary.PrevUpstreamVariableCost = roundMoney(prevUpstreamVariableCost)
+	summary.UpstreamCostChangePct = profitPctChange(summary.UpstreamVariableCost, prevUpstreamVariableCost)
+	summary.PrevTotalEstimatedCost = roundMoney(prevTotalEstimatedCost)
+	summary.PrevCashNetProfit = roundMoney(prevCashRevenue - prevTotalEstimatedCost)
+	summary.PrevBilledGrossProfit = roundMoney(prevBilledLocal - prevUpstreamVariableCost)
+	summary.CashVsBilledDiff = roundMoney(summary.NetCashInflow - summary.BilledLocal)
+	if summary.BilledLocal > 0 {
+		summary.CashCoverageRatio = roundPercent((summary.CashRevenue / summary.BilledLocal) * 100)
+	}
 
 	summary.CashRevenue = roundMoney(summary.CashRevenue)
 	summary.WalletTopUpMoney = roundMoney(summary.WalletTopUpMoney)
@@ -1344,6 +1776,174 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		liability.CheckinLocal = roundMoney(local)
 	}
 
+	// 5b. Enrich user-level profit breakdown with profile, remaining balances, giveaways, and top attributions.
+	users := make([]ProfitUserBreakdown, 0, len(userBreakdownMap))
+	if len(userBreakdownMap) > 0 {
+		allUserIDs := make([]int, 0, len(userBreakdownMap))
+		for uid := range userBreakdownMap {
+			if uid > 0 {
+				allUserIDs = append(allUserIDs, uid)
+			}
+		}
+		if len(allUserIDs) > 0 {
+			var userProfiles []User
+			if err := DB.Unscoped().Model(&User{}).
+				Select("id", "username", "display_name", "group", "status", "quota", "deleted_at").
+				Where("id IN ?", allUserIDs).
+				Find(&userProfiles).Error; err == nil {
+				profileByID := make(map[int]User, len(userProfiles))
+				for _, profile := range userProfiles {
+					profileByID[profile.Id] = profile
+				}
+				for _, uid := range allUserIDs {
+					entry := userBreakdownMap[uid]
+					if profile, ok := profileByID[uid]; ok {
+						if strings.TrimSpace(profile.Username) != "" {
+							entry.Username = profile.Username
+						}
+						entry.DisplayName = profile.DisplayName
+						entry.Group = profile.Group
+						entry.Status = profile.Status
+						if profile.DeletedAt.Valid {
+							entry.UserDeleted = true
+						} else if profile.Quota > 0 {
+							_, remLocal := quotaToUSDAndLocal(int64(profile.Quota), currency)
+							entry.RemainingWalletLocal = roundMoney(remLocal)
+						}
+					} else {
+						entry.UserDeleted = true
+					}
+				}
+			}
+
+			type userQuotaSumRow struct {
+				UserId int
+				Total  int64
+			}
+			var userSubRemRows []userQuotaSumRow
+			if err := DB.Model(&UserSubscription{}).
+				Select("user_id, COALESCE(SUM(CASE WHEN amount_total > amount_used THEN amount_total - amount_used ELSE 0 END), 0) AS total").
+				Where("user_id IN ? AND status = ? AND (end_time = 0 OR end_time > ?)", allUserIDs, "active", nowUnix).
+				Group("user_id").
+				Scan(&userSubRemRows).Error; err == nil {
+				for _, row := range userSubRemRows {
+					if entry, ok := userBreakdownMap[row.UserId]; ok && row.Total > 0 {
+						_, remLocal := quotaToUSDAndLocal(row.Total, currency)
+						entry.RemainingSubLocal = roundMoney(remLocal)
+					}
+				}
+			}
+
+			var userRedemptionRows []userQuotaSumRow
+			if err := DB.Model(&Redemption{}).
+				Select("used_user_id AS user_id, COALESCE(SUM(quota), 0) AS total").
+				Where("status = ? AND redeemed_time >= ? AND redeemed_time <= ? AND used_user_id IN ?", common.RedemptionCodeStatusUsed, startTime, endTime, allUserIDs).
+				Group("used_user_id").
+				Scan(&userRedemptionRows).Error; err == nil {
+				for _, row := range userRedemptionRows {
+					if entry, ok := userBreakdownMap[row.UserId]; ok && row.Total > 0 {
+						_, local := quotaToUSDAndLocal(row.Total, currency)
+						entry.RedeemedLocal = roundMoney(local)
+					}
+				}
+			}
+
+			var userCheckinRows []userQuotaSumRow
+			if err := DB.Model(&Checkin{}).
+				Select("user_id, COALESCE(SUM(quota_awarded), 0) AS total").
+				Where("created_at >= ? AND created_at <= ? AND user_id IN ?", startTime, endTime, allUserIDs).
+				Group("user_id").
+				Scan(&userCheckinRows).Error; err == nil {
+				for _, row := range userCheckinRows {
+					if entry, ok := userBreakdownMap[row.UserId]; ok && row.Total > 0 {
+						_, local := quotaToUSDAndLocal(row.Total, currency)
+						entry.CheckinLocal = roundMoney(local)
+					}
+				}
+			}
+		}
+
+		for _, entry := range userBreakdownMap {
+			entry.GrossProfit = entry.BilledLocal - entry.EstimatedCost
+			if entry.BilledLocal > 0 {
+				entry.MarginRate = roundPercent((entry.GrossProfit / entry.BilledLocal) * 100)
+			}
+			entry.CashNetContribution = entry.NetCashPaid - entry.EstimatedCost
+			entry.CashVsBilledDiff = entry.NetCashPaid - entry.BilledLocal
+			entry.TotalRemainingLocal = roundMoney(entry.RemainingWalletLocal + entry.RemainingSubLocal)
+
+			if chMap := userChannelMap[entry.UserId]; len(chMap) > 0 {
+				topCh := make([]ProfitUserChannelItem, 0, len(chMap))
+				for _, item := range chMap {
+					item.BilledLocal = roundMoney(item.BilledLocal)
+					item.EstimatedCost = roundMoney(item.EstimatedCost)
+					topCh = append(topCh, *item)
+				}
+				slices.SortFunc(topCh, func(a, b ProfitUserChannelItem) int {
+					if res := cmp.Compare(b.BilledLocal, a.BilledLocal); res != 0 {
+						return res
+					}
+					return cmp.Compare(a.ChannelId, b.ChannelId)
+				})
+				if len(topCh) > 5 {
+					topCh = topCh[:5]
+				}
+				entry.TopChannels = topCh
+			}
+
+			if mMap := userModelMap[entry.UserId]; len(mMap) > 0 {
+				topModels := make([]ProfitUserModelItem, 0, len(mMap))
+				for _, item := range mMap {
+					item.BilledLocal = roundMoney(item.BilledLocal)
+					item.EstimatedCost = roundMoney(item.EstimatedCost)
+					topModels = append(topModels, *item)
+				}
+				slices.SortFunc(topModels, func(a, b ProfitUserModelItem) int {
+					if res := cmp.Compare(b.BilledLocal, a.BilledLocal); res != 0 {
+						return res
+					}
+					return cmp.Compare(a.ModelName, b.ModelName)
+				})
+				if len(topModels) > 5 {
+					topModels = topModels[:5]
+				}
+				entry.TopModels = topModels
+			}
+
+			entry.CashPaid = roundMoney(entry.CashPaid)
+			entry.WalletTopUpMoney = roundMoney(entry.WalletTopUpMoney)
+			entry.SubscriptionDirectMoney = roundMoney(entry.SubscriptionDirectMoney)
+			entry.SubscriptionBalanceMoney = roundMoney(entry.SubscriptionBalanceMoney)
+			entry.PaymentFee = roundMoney(entry.PaymentFee)
+			entry.NetCashPaid = roundMoney(entry.NetCashPaid)
+			entry.BilledUSD = roundMoney(entry.BilledUSD)
+			entry.BilledLocal = roundMoney(entry.BilledLocal)
+			entry.EstimatedCost = roundMoney(entry.EstimatedCost)
+			entry.GrossProfit = roundMoney(entry.GrossProfit)
+			entry.CashNetContribution = roundMoney(entry.CashNetContribution)
+			entry.CashVsBilledDiff = roundMoney(entry.CashVsBilledDiff)
+			users = append(users, *entry)
+		}
+
+		slices.SortFunc(users, func(a, b ProfitUserBreakdown) int {
+			aActivity := max(a.BilledLocal, a.CashPaid)
+			bActivity := max(b.BilledLocal, b.CashPaid)
+			if res := cmp.Compare(bActivity, aActivity); res != 0 {
+				return res
+			}
+			if res := cmp.Compare(b.BilledLocal, a.BilledLocal); res != 0 {
+				return res
+			}
+			if res := cmp.Compare(b.CashPaid, a.CashPaid); res != 0 {
+				return res
+			}
+			return cmp.Compare(a.UserId, b.UserId)
+		})
+		if len(users) > 100 {
+			users = users[:100]
+		}
+	}
+
 	orphanPreview, err := buildProfitDeletedUserRecordsPreview(currency)
 	if err != nil {
 		return nil, err
@@ -1355,9 +1955,11 @@ func GetProfitAnalytics(startTime, endTime int64, opts ProfitAnalyticsOptions) (
 		CostSettings:         costCfg,
 		Summary:              summary,
 		Liability:            liability,
+		ChannelFinance:       channelFinance,
 		OrphanedDeletedUsers: orphanPreview.Summary,
 		DailyTrend:           dailyTrend,
 		Channels:             channels,
+		Users:                users,
 		Models:               models,
 		Groups:               groups,
 		PaymentMethods:       paymentMethods,

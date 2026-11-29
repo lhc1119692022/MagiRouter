@@ -101,6 +101,7 @@ func QuerySiteOverviewMetrics(
 	prevEndTs int64,
 	bucketUnit string,
 	loc *time.Location,
+	allowedModels map[string]struct{},
 ) (SiteOverviewPerfResult, error) {
 	if loc == nil {
 		loc = time.Local
@@ -109,73 +110,39 @@ func QuerySiteOverviewMetrics(
 		bucketUnit = "day"
 	}
 
+	if allowedModels != nil && len(allowedModels) == 0 {
+		return SiteOverviewPerfResult{
+			Buckets:    make(map[string]SiteOverviewPerfBucket),
+			Models:     make(map[string]SiteOverviewPerfModel),
+			PerfAlerts: make([]SiteOverviewPerfModel, 0),
+			Groups:     make(map[string]SiteOverviewPerfGroup),
+		}, nil
+	}
+
+	modelAllowed := func(modelName string) bool {
+		if allowedModels == nil {
+			return true
+		}
+		_, ok := allowedModels[modelName]
+		return ok
+	}
+
 	bucketCounters := make(map[string]counters)
 	groupCounters := make(map[string]counters)
 	modelCounters := make(map[string]counters)
 	var currentTotal counters
 	var prevTotal counters
 
-	currentBuckets, err := model.GetPerfMetricsGroupBuckets(startTs, endTs, nil)
-	if err != nil {
-		return SiteOverviewPerfResult{}, err
-	}
-	for _, row := range currentBuckets {
-		val := counters{
-			requestCount:   row.RequestCount,
-			successCount:   row.SuccessCount,
-			totalLatencyMs: row.TotalLatencyMs,
-			ttftSumMs:      row.TtftSumMs,
-			ttftCount:      row.TtftCount,
-			outputTokens:   row.OutputTokens,
-			generationMs:   row.GenerationMs,
-			tpsCount:       row.TpsCount,
-			promptTokens:   row.PromptTokens,
-			cachedTokens:   row.CachedTokens,
+	if allowedModels != nil {
+		currentRows, err := model.GetPerfMetricsGroupModelBuckets(startTs, endTs, nil)
+		if err != nil {
+			return SiteOverviewPerfResult{}, err
 		}
-		if val.requestCount <= 0 {
-			continue
-		}
-		currentTotal = addCounters(currentTotal, val)
-		label := perfBucketLabel(row.BucketTs, bucketUnit, loc)
-		bucketCounters[label] = addCounters(bucketCounters[label], val)
-		if row.Group != "" {
-			groupCounters[row.Group] = addCounters(groupCounters[row.Group], val)
-		}
-	}
-
-	currentModelRows, err := model.GetPerfMetricsGroupModelSummaries(startTs, endTs, nil)
-	if err != nil {
-		return SiteOverviewPerfResult{}, err
-	}
-	for _, row := range currentModelRows {
-		if row.ModelName == "" || row.RequestCount <= 0 {
-			continue
-		}
-		val := counters{
-			requestCount:   row.RequestCount,
-			successCount:   row.SuccessCount,
-			totalLatencyMs: row.TotalLatencyMs,
-			ttftSumMs:      row.TtftSumMs,
-			ttftCount:      row.TtftCount,
-			outputTokens:   row.OutputTokens,
-			generationMs:   row.GenerationMs,
-			tpsCount:       row.TpsCount,
-			promptTokens:   row.PromptTokens,
-			cachedTokens:   row.CachedTokens,
-		}
-		modelCounters[row.ModelName] = addCounters(modelCounters[row.ModelName], val)
-	}
-
-	if prevStartTs > 0 && prevEndTs >= prevStartTs {
-		prevBuckets, prevErr := model.GetPerfMetricsGroupBuckets(prevStartTs, prevEndTs, nil)
-		if prevErr != nil {
-			return SiteOverviewPerfResult{}, prevErr
-		}
-		for _, row := range prevBuckets {
-			if row.RequestCount <= 0 {
+		for _, row := range currentRows {
+			if row.RequestCount <= 0 || !modelAllowed(row.ModelName) {
 				continue
 			}
-			prevTotal = addCounters(prevTotal, counters{
+			val := counters{
 				requestCount:   row.RequestCount,
 				successCount:   row.SuccessCount,
 				totalLatencyMs: row.TotalLatencyMs,
@@ -186,14 +153,121 @@ func QuerySiteOverviewMetrics(
 				tpsCount:       row.TpsCount,
 				promptTokens:   row.PromptTokens,
 				cachedTokens:   row.CachedTokens,
-			})
+			}
+			currentTotal = addCounters(currentTotal, val)
+			label := perfBucketLabel(row.BucketTs, bucketUnit, loc)
+			bucketCounters[label] = addCounters(bucketCounters[label], val)
+			if row.Group != "" {
+				groupCounters[row.Group] = addCounters(groupCounters[row.Group], val)
+			}
+			if row.ModelName != "" {
+				modelCounters[row.ModelName] = addCounters(modelCounters[row.ModelName], val)
+			}
+		}
+		if prevStartTs > 0 && prevEndTs >= prevStartTs {
+			prevRows, prevErr := model.GetPerfMetricsGroupModelBuckets(prevStartTs, prevEndTs, nil)
+			if prevErr != nil {
+				return SiteOverviewPerfResult{}, prevErr
+			}
+			for _, row := range prevRows {
+				if row.RequestCount <= 0 || !modelAllowed(row.ModelName) {
+					continue
+				}
+				prevTotal = addCounters(prevTotal, counters{
+					requestCount:   row.RequestCount,
+					successCount:   row.SuccessCount,
+					totalLatencyMs: row.TotalLatencyMs,
+					ttftSumMs:      row.TtftSumMs,
+					ttftCount:      row.TtftCount,
+					outputTokens:   row.OutputTokens,
+					generationMs:   row.GenerationMs,
+					tpsCount:       row.TpsCount,
+					promptTokens:   row.PromptTokens,
+					cachedTokens:   row.CachedTokens,
+				})
+			}
+		}
+	} else {
+		currentBuckets, err := model.GetPerfMetricsGroupBuckets(startTs, endTs, nil)
+		if err != nil {
+			return SiteOverviewPerfResult{}, err
+		}
+		for _, row := range currentBuckets {
+			val := counters{
+				requestCount:   row.RequestCount,
+				successCount:   row.SuccessCount,
+				totalLatencyMs: row.TotalLatencyMs,
+				ttftSumMs:      row.TtftSumMs,
+				ttftCount:      row.TtftCount,
+				outputTokens:   row.OutputTokens,
+				generationMs:   row.GenerationMs,
+				tpsCount:       row.TpsCount,
+				promptTokens:   row.PromptTokens,
+				cachedTokens:   row.CachedTokens,
+			}
+			if val.requestCount <= 0 {
+				continue
+			}
+			currentTotal = addCounters(currentTotal, val)
+			label := perfBucketLabel(row.BucketTs, bucketUnit, loc)
+			bucketCounters[label] = addCounters(bucketCounters[label], val)
+			if row.Group != "" {
+				groupCounters[row.Group] = addCounters(groupCounters[row.Group], val)
+			}
+		}
+
+		currentModelRows, err := model.GetPerfMetricsGroupModelSummaries(startTs, endTs, nil)
+		if err != nil {
+			return SiteOverviewPerfResult{}, err
+		}
+		for _, row := range currentModelRows {
+			if row.ModelName == "" || row.RequestCount <= 0 {
+				continue
+			}
+			val := counters{
+				requestCount:   row.RequestCount,
+				successCount:   row.SuccessCount,
+				totalLatencyMs: row.TotalLatencyMs,
+				ttftSumMs:      row.TtftSumMs,
+				ttftCount:      row.TtftCount,
+				outputTokens:   row.OutputTokens,
+				generationMs:   row.GenerationMs,
+				tpsCount:       row.TpsCount,
+				promptTokens:   row.PromptTokens,
+				cachedTokens:   row.CachedTokens,
+			}
+			modelCounters[row.ModelName] = addCounters(modelCounters[row.ModelName], val)
+		}
+
+		if prevStartTs > 0 && prevEndTs >= prevStartTs {
+			prevBuckets, prevErr := model.GetPerfMetricsGroupBuckets(prevStartTs, prevEndTs, nil)
+			if prevErr != nil {
+				return SiteOverviewPerfResult{}, prevErr
+			}
+			for _, row := range prevBuckets {
+				if row.RequestCount <= 0 {
+					continue
+				}
+				prevTotal = addCounters(prevTotal, counters{
+					requestCount:   row.RequestCount,
+					successCount:   row.SuccessCount,
+					totalLatencyMs: row.TotalLatencyMs,
+					ttftSumMs:      row.TtftSumMs,
+					ttftCount:      row.TtftCount,
+					outputTokens:   row.OutputTokens,
+					generationMs:   row.GenerationMs,
+					tpsCount:       row.TpsCount,
+					promptTokens:   row.PromptTokens,
+					cachedTokens:   row.CachedTokens,
+				})
+			}
 		}
 	}
 
 	hotBuckets.Range(func(key, value any) bool {
 		bucket := key.(bucketKey)
 		snap := value.(*atomicBucket).snapshot()
-		if snap.requestCount <= 0 {
+		if snap.requestCount <= 0 || !modelAllowed(bucket.model) {
 			return true
 		}
 		if bucket.bucketTs >= startTs && bucket.bucketTs <= endTs {

@@ -39,6 +39,7 @@ export type HealthSettings = {
   'monitor_setting.channel_test_sample_percent': number
   'monitor_setting.channel_test_exclude_models': string
   'monitor_setting.channel_test_idle_minutes': number
+  'monitor_setting.channel_test_passive_fallback_minutes': number
   'monitor_setting.channel_notify_only_critical': boolean
   'monitor_setting.channel_notify_on_enable': boolean
   'monitor_setting.channel_notify_cooldown_minutes': number
@@ -64,7 +65,8 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_test_model_strategy': 'fixed',
   'monitor_setting.channel_test_sample_percent': 100,
   'monitor_setting.channel_test_exclude_models': '',
-  'monitor_setting.channel_test_idle_minutes': 30,
+  'monitor_setting.channel_test_idle_minutes': 15,
+  'monitor_setting.channel_test_passive_fallback_minutes': 120,
   'monitor_setting.channel_notify_only_critical': true,
   'monitor_setting.channel_notify_on_enable': false,
   'monitor_setting.channel_notify_cooldown_minutes': 240,

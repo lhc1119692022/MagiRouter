@@ -3,12 +3,14 @@ package controller
 import (
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,6 +74,12 @@ func TestSiteOverviewPermissionsAndRuntimeVisibility(t *testing.T) {
 	}
 
 	t.Run("runtime snapshot exposed only to root", func(t *testing.T) {
+		logDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(logDir, "oneapi-20261128.log"), []byte("line1\nline2\n"), 0o600))
+		prevLogDir := *common.LogDir
+		*common.LogDir = logDir
+		t.Cleanup(func() { *common.LogDir = prevLogDir })
+
 		adminResp := accessTokenRequest(router, http.MethodGet, "/api/data/site-overview?range=24h", adminSession, "", "")
 		require.Equal(t, http.StatusOK, adminResp.Code)
 		var adminBody struct {
@@ -92,6 +100,9 @@ func TestSiteOverviewPermissionsAndRuntimeVisibility(t *testing.T) {
 		assert.True(t, rootBody.Success)
 		require.NotNil(t, rootBody.Data.Runtime)
 		assert.Greater(t, rootBody.Data.Runtime.NumGoroutine, 0)
+		assert.True(t, rootBody.Data.Runtime.LogFilesEnabled)
+		assert.Equal(t, 1, rootBody.Data.Runtime.LogFileCount)
+		assert.Equal(t, int64(len("line1\nline2\n")), rootBody.Data.Runtime.LogFilesTotalBytes)
 	})
 }
 
@@ -108,12 +119,21 @@ func TestSiteOverviewAggregationDatabaseMatrix(t *testing.T) {
 			}
 
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			prevLogDB := model.LOG_DB
+			model.LOG_DB = db
+			t.Cleanup(func() {
+				model.LOG_DB = prevLogDB
+				channelrouting.ResetForTest()
+			})
+			channelrouting.ResetForTest()
+
 			require.NoError(t, db.AutoMigrate(
 				&model.UserSession{},
 				&model.TopUp{},
 				&model.SubscriptionOrder{},
 				&model.QuotaData{},
 				&model.PerfMetric{},
+				&model.Log{},
 			))
 
 			admin := &model.User{
@@ -322,6 +342,16 @@ func TestSiteOverviewAggregationDatabaseMatrix(t *testing.T) {
 					TpsCount:       10,
 				},
 				{
+					ModelName:      "admin-only-test-model",
+					Group:          "default",
+					BucketTs:       currentBucket,
+					RequestCount:   15,
+					SuccessCount:   3,
+					TotalLatencyMs: 45_000,
+					TtftSumMs:      15_000,
+					TtftCount:      15,
+				},
+				{
 					ModelName:      "gpt-4o",
 					Group:          "vip",
 					BucketTs:       prevWindowBucket,
@@ -345,12 +375,36 @@ func TestSiteOverviewAggregationDatabaseMatrix(t *testing.T) {
 			for idx := range channels {
 				require.NoError(t, db.Create(&channels[idx]).Error)
 			}
+			primaryChannelID := channels[0].Id
+
+			// Record upstream errors for primary channel: 2 user errors + 3 admin test errors + 1 old log (>30d).
+			logRows := []model.Log{
+				{UserId: oldUser.Id, Username: oldUser.Username, CreatedAt: now.Add(-15 * time.Minute).Unix(), Type: model.LogTypeError, ChannelId: primaryChannelID, ModelName: "gpt-4o", Content: "upstream 502"},
+				{UserId: newUser.Id, Username: newUser.Username, CreatedAt: now.Add(-10 * time.Minute).Unix(), Type: model.LogTypeError, ChannelId: primaryChannelID, ModelName: "gpt-4o", Content: "upstream timeout"},
+				{UserId: admin.Id, Username: admin.Username, CreatedAt: now.Add(-5 * time.Minute).Unix(), Type: model.LogTypeError, ChannelId: primaryChannelID, ModelName: "admin-only-test-model", Content: "admin test error"},
+				{UserId: oldUser.Id, Username: oldUser.Username, CreatedAt: now.AddDate(0, 0, -45).Unix(), Type: model.LogTypeConsume, ChannelId: primaryChannelID, ModelName: "gpt-4o"},
+			}
+			for idx := range logRows {
+				require.NoError(t, db.Create(&logRows[idx]).Error)
+			}
+			channelrouting.RecordAttempt(primaryChannelID, channelrouting.AttemptSample{TtftMs: 1200, LatencyMs: 2400, Success: false, IsTimeout: true})
+
+			rootUser := &model.User{
+				Username:    "overview-root-" + dialect.kind,
+				Role:        common.RoleRootUser,
+				Status:      common.UserStatusEnabled,
+				Group:       "default",
+				AuthVersion: 1,
+				AffCode:     "ov-root-" + dialect.kind,
+			}
+			require.NoError(t, db.Create(rootUser).Error)
+			_, rootSession := createAccessTokenTestSession(t, rootUser.Id, "overview-root-"+dialect.kind)
 
 			_, adminSession := createAccessTokenTestSession(t, admin.Id, "overview-admin-"+dialect.kind)
 			router := gin.New()
 			router.GET("/api/data/site-overview", middleware.AdminAuth(), GetSiteOverview)
 
-			resp := accessTokenRequest(router, http.MethodGet, "/api/data/site-overview?range=7d&exclude_admins=true", adminSession, "", "")
+			resp := accessTokenRequest(router, http.MethodGet, "/api/data/site-overview?range=7d&exclude_admins=true", rootSession, "", "")
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 
 			var body struct {
@@ -417,13 +471,28 @@ func TestSiteOverviewAggregationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int64(333), data.Performance.AvgTtftMs)
 			require.NotNil(t, data.Performance.PrevAvgLatencyMs)
 			assert.Equal(t, int64(1000), *data.Performance.PrevAvgLatencyMs)
+			for _, alert := range data.PerfAlerts {
+				assert.NotEqual(t, "admin-only-test-model", alert.ModelName, "admin-only tested model must be excluded from PerfAlerts")
+			}
 
 			assert.Equal(t, int64(3), data.Channels.Total)
 			assert.Equal(t, int64(1), data.Channels.Enabled)
 			assert.Equal(t, int64(1), data.Channels.AutoDisabled)
 			assert.Equal(t, int64(1), data.Channels.ManuallyDisabled)
+			assert.Equal(t, int64(1), data.Channels.Degraded)
+			assert.Equal(t, int64(2), data.Channels.PeriodErrorLogs)
 			assert.Len(t, data.Channels.DisabledChannels, 2)
 			assert.Equal(t, "broken-claude", data.Channels.DisabledChannels[0].Name)
+			require.Len(t, data.Channels.UnstableChannels, 3)
+			assert.Equal(t, "auto_disabled", data.Channels.UnstableChannels[0].IssueKind)
+			assert.Equal(t, "high_error", data.Channels.UnstableChannels[1].IssueKind)
+			assert.Equal(t, "primary-openai", data.Channels.UnstableChannels[1].Name)
+			assert.Equal(t, int64(2), data.Channels.UnstableChannels[1].ErrorCount)
+
+			require.NotNil(t, data.Runtime)
+			assert.True(t, data.Runtime.DBLogStatsReady)
+			assert.Equal(t, int64(4), data.Runtime.DBLogTotalCount)
+			assert.Equal(t, int64(1), data.Runtime.DBLogOlder30dCount)
 
 			require.Len(t, data.TopModels, 2)
 			assert.Equal(t, "gpt-4o", data.TopModels[0].ModelName)
@@ -447,6 +516,15 @@ func TestSiteOverviewAggregationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int64(80), inclBody.Data.Usage.TotalRequests)
 			assert.Equal(t, int64(3), inclBody.Data.Users.ActiveUsers)
 			assert.InDelta(t, 280.0, inclBody.Data.Finance.CashRevenue, 0.01)
+			assert.Equal(t, int64(3), inclBody.Data.Channels.PeriodErrorLogs)
+			foundAdminModel := false
+			for _, alert := range inclBody.Data.PerfAlerts {
+				if alert.ModelName == "admin-only-test-model" {
+					foundAdminModel = true
+					break
+				}
+			}
+			assert.True(t, foundAdminModel, "admin-only model should appear when exclude_admins=false")
 		})
 	}
 }

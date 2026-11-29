@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -80,6 +81,33 @@ func clearChannelInfo(channel *model.Channel) {
 	if channel.ChannelInfo.IsMultiKey {
 		channel.ChannelInfo.MultiKeyDisabledReason = nil
 		channel.ChannelInfo.MultiKeyDisabledTime = nil
+	}
+}
+
+func attachChannelResponseMetrics(channels []*model.Channel) {
+	if len(channels) == 0 {
+		return
+	}
+	ids := channelIDsFromChannels(channels)
+	byChannel := model.GetChannelResponseMetrics(ids)
+	for _, channel := range channels {
+		if channel == nil || channel.Id <= 0 {
+			continue
+		}
+		metrics := byChannel[channel.Id]
+		lastTraffic := perfmetrics.GetChannelLastTrafficTime(channel.Id)
+		if metrics == nil {
+			if lastTraffic > 0 {
+				channel.ResponseMetrics = &model.ChannelResponseMetrics{
+					LastActiveAt: lastTraffic,
+				}
+			}
+			continue
+		}
+		if lastTraffic > metrics.LastActiveAt {
+			metrics.LastActiveAt = lastTraffic
+		}
+		channel.ResponseMetrics = metrics
 	}
 }
 
@@ -313,6 +341,7 @@ func GetAllChannels(c *gin.Context) {
 	for _, datum := range channelData {
 		clearChannelInfo(datum)
 	}
+	attachChannelResponseMetrics(channelData)
 
 	countQuery := buildChannelListQuery(groupFilter, statusFilter, -1)
 	var results []struct {
@@ -511,6 +540,7 @@ func SearchChannels(c *gin.Context) {
 	for _, datum := range pagedData {
 		clearChannelInfo(datum)
 	}
+	attachChannelResponseMetrics(pagedData)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -537,6 +567,7 @@ func GetChannel(c *gin.Context) {
 	}
 	if channel != nil {
 		clearChannelInfo(channel)
+		attachChannelResponseMetrics([]*model.Channel{channel})
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

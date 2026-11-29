@@ -57,7 +57,7 @@
 }
 .console-onboarding-board {
   display: grid;
-  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.02fr) minmax(0, 1.55fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.02fr) minmax(0, 1.18fr);
 }
 .console-onboarding-step {
   min-width: 0;
@@ -167,6 +167,9 @@ html[data-theme='dark'] .console-onboarding-status.is-done,
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.console-onboarding-step-connect .console-onboarding-inline-actions {
+  margin-top: auto;
 }
 .console-onboarding-key-summary {
   display: flex;
@@ -334,19 +337,28 @@ html[data-theme='dark'] .console-onboarding-cred-hint,
 .console-onboarding-copy-btn:hover {
   background: var(--bg-cream);
 }
-.console-onboarding-app-section {
+.console-onboarding-app-panel {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border-top: var(--hairline) solid var(--divider-color);
+}
+.console-onboarding-app-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 .console-onboarding-apps {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 .console-onboarding-app-chip {
-  height: 30px;
-  padding: 0 10px 0 8px;
+  height: 32px;
+  padding: 0 11px 0 9px;
   border: 0;
   border-radius: 8px;
   background: var(--bg-subtle);
@@ -383,26 +395,50 @@ html[data-theme='dark'] .console-onboarding-cred-hint,
   border-radius: 4px;
   object-fit: contain;
 }
+.console-onboarding-app-asset.is-sm {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
 .console-onboarding-app-name {
   white-space: nowrap;
 }
+.console-onboarding-app-guide {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+@media (max-width: 759px) {
+  .console-onboarding-app-guide {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
 .console-onboarding-app-tip {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--ink-body);
 }
 .console-onboarding-app-tip-name {
   display: inline-flex;
   align-items: center;
-  margin-right: 6px;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--bg-subtle);
+  flex-shrink: 0;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
   color: var(--ink-strong);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  vertical-align: 1px;
+  white-space: nowrap;
 }
 .console-onboarding-dev-bar {
   display: flex;

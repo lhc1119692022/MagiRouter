@@ -14,8 +14,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func resolveProfitTimeRange(c *gin.Context) (int64, int64, bool) {
+func resolveProfitTimeRange(c *gin.Context) (int64, int64, string, string, bool) {
 	now := time.Now()
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil || loc == nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	nowLocal := now.In(loc)
+	todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
+
 	startRaw := c.Query("start_timestamp")
 	endRaw := c.Query("end_timestamp")
 	if startRaw != "" || endRaw != "" {
@@ -23,14 +30,40 @@ func resolveProfitTimeRange(c *gin.Context) (int64, int64, bool) {
 		endTs, endErr := strconv.ParseInt(endRaw, 10, 64)
 		if startErr != nil || endErr != nil || startTs <= 0 || endTs <= 0 || endTs < startTs {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid time range"))
-			return 0, 0, false
+			return 0, 0, "", "", false
 		}
 		const maxRangeSeconds = int64(366 * 24 * 3600)
 		if endTs-startTs > maxRangeSeconds {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Time range cannot exceed 366 days"))
-			return 0, 0, false
+			return 0, 0, "", "", false
 		}
-		return startTs, endTs, true
+		bucketUnit := "day"
+		if endTs-startTs <= 48*3600 {
+			bucketUnit = "hour"
+		}
+		return startTs, endTs, "custom", bucketUnit, true
+	}
+
+	if rangeRaw := strings.ToLower(strings.TrimSpace(c.Query("range"))); rangeRaw != "" {
+		switch rangeRaw {
+		case "today":
+			return todayStart.Unix(), now.Unix(), "today", "hour", true
+		case "24h":
+			endHour := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), nowLocal.Hour(), 0, 0, 0, loc)
+			startHour := endHour.Add(-23 * time.Hour)
+			return startHour.Unix(), now.Unix(), "24h", "hour", true
+		case "7d":
+			return todayStart.AddDate(0, 0, -6).Unix(), now.Unix(), "7d", "day", true
+		case "14d":
+			return todayStart.AddDate(0, 0, -13).Unix(), now.Unix(), "14d", "day", true
+		case "30d":
+			return todayStart.AddDate(0, 0, -29).Unix(), now.Unix(), "30d", "day", true
+		case "90d":
+			return todayStart.AddDate(0, 0, -89).Unix(), now.Unix(), "90d", "day", true
+		default:
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return 0, 0, "", "", false
+		}
 	}
 
 	days := 30
@@ -38,21 +71,19 @@ func resolveProfitTimeRange(c *gin.Context) (int64, int64, bool) {
 		parsed, err := strconv.Atoi(daysRaw)
 		if err != nil || parsed < 1 || parsed > 366 {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
-			return 0, 0, false
+			return 0, 0, "", "", false
 		}
 		days = parsed
 	}
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil || loc == nil {
-		loc = time.FixedZone("CST", 8*3600)
+	startDay := todayStart.AddDate(0, 0, -(days - 1))
+	if days == 1 {
+		return startDay.Unix(), now.Unix(), "today", "hour", true
 	}
-	nowLocal := now.In(loc)
-	startDay := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(days - 1))
-	return startDay.Unix(), now.Unix(), true
+	return startDay.Unix(), now.Unix(), strconv.Itoa(days) + "d", "day", true
 }
 
 func GetProfitAnalytics(c *gin.Context) {
-	startTs, endTs, ok := resolveProfitTimeRange(c)
+	startTs, endTs, rangeKey, bucketUnit, ok := resolveProfitTimeRange(c)
 	if !ok {
 		return
 	}
@@ -74,6 +105,8 @@ func GetProfitAnalytics(c *gin.Context) {
 	report, err := model.GetProfitAnalytics(startTs, endTs, model.ProfitAnalyticsOptions{
 		RecentOrderLimit:  limit,
 		ExcludeAdminUsers: excludeAdmins,
+		RangeKey:          rangeKey,
+		BucketUnit:        bucketUnit,
 	})
 	if err != nil {
 		common.ApiError(c, err)

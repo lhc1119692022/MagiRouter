@@ -1,11 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -152,6 +146,8 @@ const MOCK_REPORT: SiteOverviewResponse = {
     manually_disabled: 1,
     auto_disabled: 1,
     unknown: 0,
+    degraded: 2,
+    period_error_logs: 47,
     disabled_channels: [
       {
         id: 14,
@@ -162,6 +158,38 @@ const MOCK_REPORT: SiteOverviewResponse = {
         response_time: 4820,
         test_time: 1700600000,
         priority: 5,
+      },
+    ],
+    unstable_channels: [
+      {
+        id: 14,
+        name: 'claude-backup-jp',
+        type: 14,
+        group: 'vip',
+        status: 3,
+        issue_kind: 'auto_disabled',
+        error_count: 19,
+        requests: 200,
+        error_rate_pct: 8.7,
+        avg_latency_ms: 4820,
+        soft_demoted: false,
+        response_time: 4820,
+        test_time: 1700600000,
+      },
+      {
+        id: 21,
+        name: 'openai-relay-sg',
+        type: 1,
+        group: 'default',
+        status: 1,
+        issue_kind: 'soft_demoted',
+        error_count: 28,
+        requests: 950,
+        error_rate_pct: 2.9,
+        avg_latency_ms: 3600,
+        soft_demoted: true,
+        response_time: 1200,
+        test_time: 1700600000,
       },
     ],
   },
@@ -289,7 +317,23 @@ const MOCK_REPORT: SiteOverviewResponse = {
     cpu_usage: 21.4,
     memory_usage: 48.2,
     disk_usage: 36.5,
+    disk_total_bytes: 100 * 1024 * 1024 * 1024,
+    disk_used_bytes: 36.5 * 1024 * 1024 * 1024,
+    disk_free_bytes: 63.5 * 1024 * 1024 * 1024,
+    monitor_enabled: true,
     monitor_sampled: true,
+    cpu_threshold: 85,
+    memory_threshold: 85,
+    disk_threshold: 90,
+    cpu_overloaded: false,
+    memory_overloaded: false,
+    disk_overloaded: false,
+    log_files_enabled: true,
+    log_file_count: 35,
+    log_files_total_bytes: 620 * 1024 * 1024,
+    db_log_stats_ready: true,
+    db_log_total_count: 640_000,
+    db_log_older_30d_count: 180_000,
   },
 }
 
@@ -318,7 +362,7 @@ afterEach(() => {
 })
 
 describe('SiteOverview page', () => {
-  it('renders site-wide KPIs, channel alerts, runtime snapshot, and switches breakdown tabs and filters', async () => {
+  it('renders streamlined KPIs without estimated profit, highlights active range, surfaces upstream and system log health, and filters breakdown tabs', async () => {
     const user = userEvent.setup()
     const getSpy = vi.spyOn(api, 'get').mockResolvedValue({
       data: {
@@ -333,26 +377,36 @@ describe('SiteOverview page', () => {
     expect(await screen.findByText('Site Overview')).toBeVisible()
     expect(await screen.findByText('98.80%')).toBeVisible()
     expect(screen.getByText('¥1,250.00')).toBeVisible()
-    expect(screen.getByText('+¥792.50')).toBeVisible()
-    expect(screen.getByText('Margin 63.4%')).toBeVisible()
+    expect(screen.queryByText('Estimated Profit')).not.toBeInTheDocument()
+    expect(screen.queryByText('Revenue & Profit')).not.toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /Profit Analysis/i })
     ).toHaveAttribute('href', '/profit-analytics')
-    const totalUsersValue = screen.getByText('420')
-    expect(totalUsersValue).toBeVisible()
-    const totalUsersRow = within(totalUsersValue.parentElement as HTMLElement)
-    expect(totalUsersRow.getByText('+28')).toBeVisible()
-    expect(totalUsersRow.getByText('-3')).toBeVisible()
+
+    // Active range button exposes pressed state and high-contrast styling
+    const btn7d = screen.getByRole('button', { name: '7d' })
+    const btn30d = screen.getByRole('button', { name: '30d' })
+    expect(btn7d).toHaveAttribute('aria-pressed', 'true')
+    expect(btn30d).toHaveAttribute('aria-pressed', 'false')
+
+    // Upstream channel stability and system / log backlog health
+    expect(screen.getByText('Upstream Channel Health')).toBeVisible()
     expect(screen.getByText('claude-backup-jp')).toBeVisible()
+    expect(screen.getByText('openai-relay-sg')).toBeVisible()
+    expect(screen.getByText('Soft demoted')).toBeVisible()
+    expect(screen.getByText('System Status & Log Storage')).toBeVisible()
+    expect(screen.getByText('Attention needed')).toBeVisible()
+    expect(screen.getAllByText('Cleanup suggested')).toHaveLength(2)
     expect(screen.getByText(/Goroutines 128/)).toBeVisible()
+    expect(screen.getByText('Admins excluded')).toBeVisible()
     expect(screen.getByText('gpt-4o')).toBeVisible()
 
-    // Switch trend chart to Revenue & Profit mode
-    await user.click(screen.getByRole('button', { name: 'Revenue & Profit' }))
+    // Switch trend chart to Latency & Success mode and verify aria-pressed
+    const latencyBtn = screen.getByRole('button', { name: 'Latency & Success' })
+    await user.click(latencyBtn)
+    expect(latencyBtn).toHaveAttribute('aria-pressed', 'true')
     expect(
-      screen.getByText(
-        'Cash receipts, estimated total cost, and net cash profit trend'
-      )
+      screen.getByText('Response latency, TTFT, and request success rate trend')
     ).toBeVisible()
 
     // Switch to Performance Watchlist tab
@@ -372,7 +426,9 @@ describe('SiteOverview page', () => {
     expect(await screen.findByText('No user consumption records')).toBeVisible()
 
     // Switch range to 30d and verify API query param
-    await user.click(screen.getByRole('button', { name: '30d' }))
+    await user.click(btn30d)
+    expect(btn30d).toHaveAttribute('aria-pressed', 'true')
+    expect(btn7d).toHaveAttribute('aria-pressed', 'false')
     await waitFor(() =>
       expect(getSpy).toHaveBeenCalledWith('/api/data/site-overview', {
         params: { range: '30d' },

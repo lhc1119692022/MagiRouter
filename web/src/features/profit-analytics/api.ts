@@ -7,6 +7,7 @@ import type {
   ProfitDeletedUserCleanupRequest,
   ProfitDeletedUserCleanupResult,
   ProfitDeletedUserRecordsPreview,
+  ProfitRangeKey,
 } from './types'
 
 interface ApiEnvelope<T> {
@@ -16,6 +17,7 @@ interface ApiEnvelope<T> {
 }
 
 export async function getProfitAnalytics(params: {
+  range?: ProfitRangeKey
   days?: number
   start_timestamp?: number
   end_timestamp?: number

@@ -7,18 +7,21 @@ import { useTheme } from '@/context/theme-provider'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
-import type { ProfitDailyTrendPoint } from '../types'
+import { formatTrendAxisLabel } from '../lib/format'
+import type { ProfitBucketUnit, ProfitDailyTrendPoint } from '../types'
 
 let themeManagerPromise: Promise<
   (typeof import('@visactor/vchart'))['ThemeManager']
 > | null = null
 
-export type ProfitChartBasis = 'cash' | 'billed'
+export type ProfitChartBasis = 'flow' | 'cash' | 'billed'
 
 interface ProfitTrendChartProps {
   data: ProfitDailyTrendPoint[]
   symbol: string
   basis: ProfitChartBasis
+  bucketUnit?: ProfitBucketUnit
+  rangeKey?: string
 }
 
 export function ProfitTrendChart(props: ProfitTrendChartProps) {
@@ -58,39 +61,74 @@ export function ProfitTrendChart(props: ProfitTrendChartProps) {
   )
 
   const spec = useMemo(() => {
-    const revenueLabel =
-      props.basis === 'cash' ? t('Cash revenue') : t('Billed consumption')
-    const costLabel =
-      props.basis === 'cash'
-        ? t('Estimated total cost')
-        : t('Upstream variable cost')
-    const profitLabel =
-      props.basis === 'cash' ? t('Net cash profit') : t('Billed gross profit')
+    const bucketUnit = props.bucketUnit ?? 'day'
+    let firstBarLabel = t('Cash revenue')
+    let secondBarLabel = t('Estimated total cost')
+    let lineLabel = t('Net cash profit')
+    let colors = ['#2563eb', '#f59e0b', '#10b981']
 
-    const barValues = props.data.flatMap((point) => [
-      {
-        date: point.date.slice(5),
-        fullDate: point.date,
-        series: revenueLabel,
-        value: props.basis === 'cash' ? point.cash_revenue : point.billed_local,
-      },
-      {
-        date: point.date.slice(5),
-        fullDate: point.date,
-        series: costLabel,
-        value: props.basis === 'cash' ? point.total_cost : point.upstream_cost,
-      },
-    ])
+    if (props.basis === 'flow') {
+      firstBarLabel = t('Cash revenue')
+      secondBarLabel = t('Billed consumption')
+      lineLabel = t('Upstream variable cost')
+      colors = ['#2563eb', '#10b981', '#f59e0b']
+    } else if (props.basis === 'billed') {
+      firstBarLabel = t('Billed consumption')
+      secondBarLabel = t('Upstream variable cost')
+      lineLabel = t('Billed gross profit')
+      colors = ['#10b981', '#f59e0b', '#2563eb']
+    }
 
-    const lineValues = props.data.map((point) => ({
-      date: point.date.slice(5),
-      fullDate: point.date,
-      series: profitLabel,
-      value:
-        props.basis === 'cash'
-          ? point.cash_net_profit
-          : point.billed_gross_profit,
-    }))
+    const barValues = props.data.flatMap((point) => {
+      const axisLabel = formatTrendAxisLabel(
+        point.date,
+        bucketUnit,
+        props.rangeKey
+      )
+      let firstVal = point.cash_revenue
+      let secondVal = point.total_cost
+      if (props.basis === 'flow') {
+        firstVal = point.cash_revenue
+        secondVal = point.billed_local
+      } else if (props.basis === 'billed') {
+        firstVal = point.billed_local
+        secondVal = point.upstream_cost
+      }
+      return [
+        {
+          date: axisLabel,
+          fullDate: point.date,
+          series: firstBarLabel,
+          value: firstVal,
+        },
+        {
+          date: axisLabel,
+          fullDate: point.date,
+          series: secondBarLabel,
+          value: secondVal,
+        },
+      ]
+    })
+
+    const lineValues = props.data.map((point) => {
+      const axisLabel = formatTrendAxisLabel(
+        point.date,
+        bucketUnit,
+        props.rangeKey
+      )
+      let lineVal = point.cash_net_profit
+      if (props.basis === 'flow') {
+        lineVal = point.upstream_cost
+      } else if (props.basis === 'billed') {
+        lineVal = point.billed_gross_profit
+      }
+      return {
+        date: axisLabel,
+        fullDate: point.date,
+        series: lineLabel,
+        value: lineVal,
+      }
+    })
 
     return {
       type: 'common',
@@ -132,7 +170,7 @@ export function ProfitTrendChart(props: ProfitTrendChartProps) {
           },
         },
       ],
-      color: ['#2563eb', '#f59e0b', '#10b981'],
+      color: colors,
       axes: [
         {
           orient: 'bottom',
@@ -192,7 +230,15 @@ export function ProfitTrendChart(props: ProfitTrendChartProps) {
         },
       },
     }
-  }, [locale, props.basis, props.data, props.symbol, t])
+  }, [
+    locale,
+    props.basis,
+    props.bucketUnit,
+    props.data,
+    props.rangeKey,
+    props.symbol,
+    t,
+  ])
 
   if (!hasActivity) {
     return (
@@ -215,7 +261,7 @@ export function ProfitTrendChart(props: ProfitTrendChartProps) {
   return (
     <div className='h-[300px] w-full'>
       <VChart
-        key={`${resolvedTheme}-${props.basis}`}
+        key={`${resolvedTheme}-${props.basis}-${props.bucketUnit ?? 'day'}`}
         spec={spec as never}
         style={{ height: '100%', width: '100%' }}
       />

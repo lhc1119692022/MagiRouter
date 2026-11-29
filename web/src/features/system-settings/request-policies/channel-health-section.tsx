@@ -81,7 +81,10 @@ const MIN_CHANNEL_TEST_SAMPLE_PERCENT = 1
 const MAX_CHANNEL_TEST_SAMPLE_PERCENT = 100
 const MIN_CHANNEL_TEST_IDLE_MINUTES = 0
 const MAX_CHANNEL_TEST_IDLE_MINUTES = 1440
-const DEFAULT_CHANNEL_TEST_IDLE_MINUTES = 30
+const DEFAULT_CHANNEL_TEST_IDLE_MINUTES = 15
+const MIN_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 0
+const MAX_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 1440
+const DEFAULT_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 120
 const MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 0
 const MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 1440
 const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 240
@@ -128,7 +131,10 @@ const createChannelHealthSchema = (
           ),
         channel_test_exclude_models: z
           .string()
-          .max(2000, t('Excluded model keywords cannot exceed 2000 characters')),
+          .max(
+            2000,
+            t('Excluded model keywords cannot exceed 2000 characters')
+          ),
         channel_test_idle_minutes: z.coerce
           .number()
           .int(t('Enter a non-negative integer'))
@@ -139,6 +145,17 @@ const createChannelHealthSchema = (
           .max(
             MAX_CHANNEL_TEST_IDLE_MINUTES,
             t('Idle cooldown must be between 0 and 1440 minutes')
+          ),
+        channel_test_passive_fallback_minutes: z.coerce
+          .number()
+          .int(t('Enter a non-negative integer'))
+          .min(
+            MIN_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES,
+            t('Fallback probe interval must be between 0 and 1440 minutes')
+          )
+          .max(
+            MAX_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES,
+            t('Fallback probe interval must be between 0 and 1440 minutes')
           ),
         channel_notify_only_critical: z.boolean(),
         channel_notify_on_enable: z.boolean(),
@@ -207,6 +224,7 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_test_sample_percent': number
   'monitor_setting.channel_test_exclude_models': string
   'monitor_setting.channel_test_idle_minutes': number
+  'monitor_setting.channel_test_passive_fallback_minutes': number
   'monitor_setting.channel_notify_only_critical': boolean
   'monitor_setting.channel_notify_on_enable': boolean
   'monitor_setting.channel_notify_cooldown_minutes': number
@@ -256,6 +274,9 @@ const buildFormDefaults = (
     channel_test_idle_minutes:
       defaults['monitor_setting.channel_test_idle_minutes'] ??
       DEFAULT_CHANNEL_TEST_IDLE_MINUTES,
+    channel_test_passive_fallback_minutes:
+      defaults['monitor_setting.channel_test_passive_fallback_minutes'] ??
+      DEFAULT_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES,
     channel_notify_only_critical:
       defaults['monitor_setting.channel_notify_only_critical'] ?? true,
     channel_notify_on_enable:
@@ -302,6 +323,9 @@ const normalizeDefaults = (
   'monitor_setting.channel_test_idle_minutes':
     defaults['monitor_setting.channel_test_idle_minutes'] ??
     DEFAULT_CHANNEL_TEST_IDLE_MINUTES,
+  'monitor_setting.channel_test_passive_fallback_minutes':
+    defaults['monitor_setting.channel_test_passive_fallback_minutes'] ??
+    DEFAULT_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES,
   'monitor_setting.channel_notify_only_critical':
     defaults['monitor_setting.channel_notify_only_critical'] ?? true,
   'monitor_setting.channel_notify_on_enable':
@@ -341,6 +365,8 @@ const normalizeFormValues = (
     values.monitor_setting.channel_test_exclude_models.trim(),
   'monitor_setting.channel_test_idle_minutes':
     values.monitor_setting.channel_test_idle_minutes,
+  'monitor_setting.channel_test_passive_fallback_minutes':
+    values.monitor_setting.channel_test_passive_fallback_minutes,
   'monitor_setting.channel_notify_only_critical':
     values.monitor_setting.channel_notify_only_critical,
   'monitor_setting.channel_notify_on_enable':
@@ -391,7 +417,7 @@ export function ChannelHealthSection({
       break
     case 'passive_recovery':
       channelTestModeDescription = t(
-        'Does not check healthy channels. It only rechecks auto-disabled channels and restores them after they recover.'
+        'Rechecks auto-disabled channels to restore them, and runs fallback probes on enabled channels that stay idle beyond the configured fallback window.'
       )
       break
     default:
@@ -672,7 +698,9 @@ export function ChannelHealthSection({
                 name='monitor_setting.channel_test_exclude_models'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Excluded models for random test')}</FormLabel>
+                    <FormLabel>
+                      {t('Excluded models for random test')}
+                    </FormLabel>
                     <FormControl>
                       <Input
                         placeholder={t('Optional — leave empty by default')}
@@ -690,32 +718,61 @@ export function ChannelHealthSection({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name='monitor_setting.channel_test_idle_minutes'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Idle cooldown before probing (minutes)')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={MIN_CHANNEL_TEST_IDLE_MINUTES}
-                        max={MAX_CHANNEL_TEST_IDLE_MINUTES}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Skip active probing while a channel has successful real user traffic within this window (0-1440). Set to 0 to always probe on schedule.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {channelTestMode === 'passive_recovery' ? (
+                <FormField
+                  control={form.control}
+                  name='monitor_setting.channel_test_passive_fallback_minutes'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Idle fallback probe interval (minutes)')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={MIN_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES}
+                          max={MAX_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES}
+                          step={1}
+                          {...safeNumberFieldProps(field)}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Probe enabled channels that have had neither successful traffic nor a test within this window (0-1440). Set to 0 to only recheck auto-disabled channels.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ) : (
+                <FormField
+                  control={form.control}
+                  name='monitor_setting.channel_test_idle_minutes'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Idle cooldown before probing (minutes)')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={MIN_CHANNEL_TEST_IDLE_MINUTES}
+                          max={MAX_CHANNEL_TEST_IDLE_MINUTES}
+                          step={1}
+                          {...safeNumberFieldProps(field)}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Skip active probing while a channel has successful real user traffic within this window (0-1440). Set to 0 to always probe on schedule.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               <FormField
                 control={form.control}

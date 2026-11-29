@@ -1561,9 +1561,20 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	if strings.TrimSpace(mode) == "" {
 		mode = operation_setting.GetMonitorSetting().ChannelTestMode
 	}
-	selected := selectChannelsForAutomaticTest(channels, mode)
 	monitorSetting := operation_setting.GetMonitorSetting()
 	automaticOnly := !notify
+	nowUnix := time.Now().Unix()
+	var selected []*model.Channel
+	if automaticOnly {
+		selected = selectChannelsForAutomaticTestWithPassiveFallback(
+			channels,
+			mode,
+			monitorSetting.ChannelTestPassiveFallbackMinutes,
+			nowUnix,
+		)
+	} else {
+		selected = selectChannelsForAutomaticTest(channels, mode)
+	}
 	capabilityHints := collectChannelModelCapabilityHints(selected)
 	selected = filterChannelsWithAutomaticTestModel(
 		selected,
@@ -1572,13 +1583,12 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 		capabilityHints,
 	)
 	if automaticOnly {
-		nowUnix := time.Now().Unix()
 		selected = filterChannelsByScheduledCooldown(selected, mode, monitorSetting.AutoTestChannelMinutes, nowUnix)
 		selected = filterChannelsByIdleTraffic(selected, mode, monitorSetting.ChannelTestIdleMinutes, nowUnix)
 		selected = filterChannelsByRecoveryBackoff(selected, monitorSetting.AutoTestChannelMinutes, monitorSetting.RecoveryBackoffMaxMinutes, nowUnix)
 		selected = sampleChannelsForScheduledTest(selected, monitorSetting.ChannelTestSamplePercent)
 	}
-	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
+	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery || (automaticOnly && monitorSetting.ChannelTestPassiveFallbackMinutes > 0)
 	recordRecoveryBackoff := !notify && monitorSetting.RecoveryBackoffMaxMinutes > 0
 	concurrency := monitorSetting.ChannelTestConcurrency
 	summary := performChannelTestsWithOptions(ctx, selected, testUserID, allowDisable, recordRecoveryBackoff, concurrency, true, capabilityHints, report)
@@ -1603,6 +1613,31 @@ func selectChannelsForAutomaticTest(channels []*model.Channel, mode string) []*m
 			continue
 		}
 		selected = append(selected, channel)
+	}
+	return selected
+}
+
+func selectChannelsForAutomaticTestWithPassiveFallback(channels []*model.Channel, mode string, passiveFallbackMinutes int, nowUnix int64) []*model.Channel {
+	if mode != operation_setting.ChannelTestModePassiveRecovery || passiveFallbackMinutes <= 0 {
+		return selectChannelsForAutomaticTest(channels, mode)
+	}
+	fallbackSeconds := int64(passiveFallbackMinutes) * 60
+	selected := make([]*model.Channel, 0, len(channels))
+	for _, channel := range channels {
+		if channel == nil || channel.Status == common.ChannelStatusManuallyDisabled {
+			continue
+		}
+		if channel.Status == common.ChannelStatusAutoDisabled {
+			selected = append(selected, channel)
+			continue
+		}
+		if channel.Status != common.ChannelStatusEnabled {
+			continue
+		}
+		lastVerified := max(channel.TestTime, perfmetrics.GetChannelLastTrafficTime(channel.Id))
+		if lastVerified <= 0 || nowUnix-lastVerified >= fallbackSeconds {
+			selected = append(selected, channel)
+		}
 	}
 	return selected
 }

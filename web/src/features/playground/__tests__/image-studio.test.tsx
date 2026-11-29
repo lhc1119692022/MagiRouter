@@ -29,8 +29,15 @@ async function renderImagePlayground(
     role?: number
     autoSelectKey?: boolean
     supportedEndpointTypes?: string[]
+    initialMode?: 'image' | 'video'
   }
 ) {
+  const initialMode = options?.initialMode ?? 'image'
+  const outputModalities = initialMode === 'video' ? ['video'] : ['image']
+  const defaultEndpoints =
+    initialMode === 'video'
+      ? ['openai-video']
+      : ['image-generation', 'image-edits']
   useAuthStore.getState().auth.setUser({
     id: 37,
     username: 'studio-user',
@@ -77,10 +84,9 @@ async function renderImagePlayground(
               quota_type: 1,
               model_price: 0.01,
               input_modalities: ['text', 'image'],
-              output_modalities: ['image'],
+              output_modalities: outputModalities,
               supported_endpoint_types: options?.supportedEndpointTypes ?? [
-                'image-generation',
-                'image-edits',
+                ...defaultEndpoints,
               ],
               enable_groups: ['default'],
             },
@@ -113,7 +119,7 @@ async function renderImagePlayground(
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
-        <Playground initialMode='image' initialModel={modelName} />
+        <Playground initialMode={initialMode} initialModel={modelName} />
       ),
     }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -919,7 +925,7 @@ describe('Image Playground Studio', () => {
     })
   })
 
-  it('animates the preview stage with live elapsed wait timer, task progress bar, and cancel action while running', async () => {
+  it('shows a flat breathing preview stage with seconds-only timer, concise description, no progress bar, and cancel action while running', async () => {
     const user = await renderImagePlayground('gpt-image-2.5-flare')
     vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: { key: 'live-stage-key' } },
@@ -937,29 +943,36 @@ describe('Image Playground Studio', () => {
       screen.getByRole('textbox', { name: /Prompt/ }),
       'Warm sunset lighthouse illustration'
     )
+    const realNow = Date.now.bind(Date)
+    let extraElapsedMs = 0
+    const dateNowSpy = vi
+      .spyOn(Date, 'now')
+      .mockImplementation(() => realNow() + extraElapsedMs)
+
     await user.click(screen.getByRole('button', { name: /^Generate/ }))
 
     const runningOverlay = await screen.findByTestId('pg-stage-running-overlay')
     expect(runningOverlay).toBeVisible()
-    expect(runningOverlay.closest('#create-stage-box')).toHaveClass(
-      'is-running'
-    )
-    expect(
-      within(runningOverlay).getByRole('progressbar', { name: 'Task progress' })
-    ).toBeVisible()
-    expect(screen.getByTestId('pg-stage-elapsed-pill')).toHaveTextContent(
-      /Elapsed \d+\.\ds/
-    )
+    const stageBox = runningOverlay.closest('#create-stage-box')
+    expect(stageBox).toHaveClass('is-running')
+    expect(within(runningOverlay).queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByTestId('pg-stage-elapsed-pill')).toBeNull()
+    expect(runningOverlay.querySelector('.pg-stage-breath-mark')).not.toBeNull()
+    expect(within(runningOverlay).getByText('Generating image…')).toBeVisible()
     const clockEl = screen.getByTestId('pg-stage-elapsed-clock')
     expect(clockEl).toHaveTextContent(/^\d+\.\ds$/)
+    expect(clockEl).not.toHaveTextContent(/m/)
 
+    extraElapsedMs = 71_000
     await waitFor(
       () => {
-        expect(Number.parseFloat(clockEl.textContent ?? '0')).toBeGreaterThan(0)
+        expect(clockEl).toHaveTextContent(/^7[1-9]\.\ds$/)
+        expect(clockEl).not.toHaveTextContent(/m/)
       },
       { timeout: 1500 }
     )
 
+    dateNowSpy.mockRestore()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() =>
       expect(screen.queryByTestId('pg-stage-running-overlay')).toBeNull()
@@ -981,5 +994,48 @@ describe('Image Playground Studio', () => {
     expect(
       screen.getByRole('img', { name: 'Warm sunset lighthouse illustration' })
     ).toHaveAttribute('src', 'https://cdn.example.test/lighthouse.png')
+  })
+
+  it('uses minute units on the flat breathing stage during video generation', async () => {
+    const user = await renderImagePlayground('seedance-1.5', {
+      initialMode: 'video',
+      supportedEndpointTypes: ['openai-video'],
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'live-video-key' } },
+    })
+    const gateway = vi
+      .fn()
+      .mockImplementation(() => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Ocean waves crashing in slow motion at sunset'
+    )
+    const realNow = Date.now.bind(Date)
+    let extraElapsedMs = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + extraElapsedMs)
+
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    const runningOverlay = await screen.findByTestId('pg-stage-running-overlay')
+    expect(within(runningOverlay).queryByRole('progressbar')).toBeNull()
+    expect(within(runningOverlay).getByText('Generating video…')).toBeVisible()
+    const clockEl = screen.getByTestId('pg-stage-elapsed-clock')
+    expect(clockEl).toHaveTextContent(/^0m \d{2}s$/)
+
+    extraElapsedMs = 71_000
+    await waitFor(
+      () => {
+        expect(clockEl).toHaveTextContent(/^1m 1[1-5]s$/)
+      },
+      { timeout: 1500 }
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('pg-stage-running-overlay')).toBeNull()
+    )
   })
 })

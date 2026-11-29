@@ -1819,36 +1819,6 @@ html[data-theme='dark'] .pg-field-error,
   border-radius: 5px;
   display: block;
 }
-@keyframes pgStageAurora {
-  0% {
-    transform: translate3d(-6%, -4%, 0) scale(1);
-    opacity: 0.72;
-  }
-  50% {
-    transform: translate3d(6%, 5%, 0) scale(1.08);
-    opacity: 1;
-  }
-  100% {
-    transform: translate3d(-6%, -4%, 0) scale(1);
-    opacity: 0.72;
-  }
-}
-@keyframes pgStageShimmer {
-  0% {
-    transform: translateX(-110%) skewX(-18deg);
-  }
-  100% {
-    transform: translateX(210%) skewX(-18deg);
-  }
-}
-@keyframes pgStageOrbitSpin {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
 @keyframes pgStagePulseDot {
   0%,
   100% {
@@ -1860,23 +1830,46 @@ html[data-theme='dark'] .pg-field-error,
     transform: scale(0.8);
   }
 }
-@keyframes pgStageArtBreathe {
+@keyframes pgStageCanvasBreathe {
   0%,
   100% {
-    opacity: 0.72;
-    transform: scale(1);
+    opacity: 0.35;
+    transform: scale(0.96);
   }
   50% {
     opacity: 1;
-    transform: scale(1.025);
+    transform: scale(1.04);
   }
 }
-@keyframes pgStageProgressSheen {
-  0% {
-    background-position: 0% 50%;
-  }
+@keyframes pgStageCornersBreathe {
+  0%,
   100% {
-    background-position: 200% 50%;
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.56;
+  }
+}
+@keyframes pgStageOrbBreathe {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.86;
+    transform: scale(1.06);
+  }
+}
+@keyframes pgStageHorizonBreathe {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: translateY(1px);
+  }
+  50% {
+    opacity: 0.54;
+    transform: translateY(-0.5px);
   }
 }
 .dash-gs-dot.is-running {
@@ -1885,209 +1878,146 @@ html[data-theme='dark'] .pg-field-error,
   animation: pgStagePulseDot 1.4s ease-in-out infinite;
 }
 .create-stage-box.is-running {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 224, 186, 0.34),
-    0 12px 32px rgba(24, 16, 10, 0.16);
+  background: var(--bg-subtle);
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
+  justify-content: center;
+  align-items: center;
 }
-.create-stage-box.is-running > svg.create-stage-art {
-  animation: pgStageArtBreathe 3.4s ease-in-out infinite;
+html[data-theme='dark'] .create-stage-box.is-running,
+.dark .create-stage-box.is-running {
+  background: #151210;
 }
-.pg-stage-art-generating {
-  filter: blur(10px) saturate(1.15);
-  opacity: 0.45;
-  transform: scale(1.03);
-  transition:
-    filter 280ms ease,
-    opacity 280ms ease,
-    transform 280ms ease;
+.create-stage-box.is-running.has-partial-preview {
+  background: #0c0a09;
+  color: #ffffff;
 }
 .pg-stage-art-partial {
   opacity: 0.92;
   transition: opacity 280ms ease;
 }
-.create-stage-box > .pg-stage-aurora {
-  position: absolute;
-  inset: -18%;
-  z-index: 1;
-  pointer-events: none;
-  background:
-    radial-gradient(
-      circle at 24% 32%,
-      rgba(255, 198, 134, 0.36) 0%,
-      transparent 52%
-    ),
-    radial-gradient(
-      circle at 76% 68%,
-      rgba(244, 140, 86, 0.3) 0%,
-      transparent 54%
-    ),
-    radial-gradient(
-      circle at 54% 18%,
-      rgba(255, 232, 200, 0.22) 0%,
-      transparent 44%
-    );
-  animation: pgStageAurora 5.6s ease-in-out infinite;
-}
-.create-stage-box > .pg-stage-shimmer {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  overflow: hidden;
-}
-.create-stage-box > .pg-stage-shimmer::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 44%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 244, 230, 0.16) 50%,
-    transparent 100%
+.pg-stage-breath-veil {
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 46%,
+    rgba(217, 155, 102, 0.14) 0%,
+    rgba(217, 155, 102, 0.04) 48%,
+    transparent 76%
   );
-  animation: pgStageShimmer 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: pgStageCanvasBreathe 3.2s ease-in-out infinite;
 }
-.pg-stage-running-scrim {
-  background: linear-gradient(
-    180deg,
-    rgba(12, 10, 9, 0.42) 0%,
-    rgba(12, 10, 9, 0.26) 48%,
-    rgba(12, 10, 9, 0.72) 100%
+html[data-theme='dark'] .pg-stage-breath-veil,
+.dark .pg-stage-breath-veil {
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 46%,
+    rgba(246, 216, 184, 0.12) 0%,
+    rgba(217, 155, 102, 0.04) 48%,
+    transparent 76%
   );
 }
-.pg-stage-running-top,
-.pg-stage-running-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.pg-stage-live-badge,
-.pg-stage-timer-pill {
-  gap: 6px;
-}
-.pg-stage-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background: #fbbf24;
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
-  animation: pgStagePulseDot 1.25s ease-in-out infinite;
+.pg-stage-partial-scrim {
+  background: rgba(12, 10, 9, 0.36);
 }
 .pg-stage-running-hud {
-  margin: auto;
-  width: min(100%, 340px);
-  padding: 20px 22px;
-  border-radius: 18px;
-  background: rgba(16, 13, 11, 0.56);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 8px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
-.pg-stage-orbit {
-  position: relative;
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.pg-stage-breath-mark {
+  width: 64px;
+  height: 48px;
   margin-bottom: 2px;
+  color: var(--ink-strong);
+  overflow: visible;
 }
-.pg-stage-orbit-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  border-top-color: #fde68a;
-  border-right-color: rgba(251, 191, 36, 0.72);
-  animation: pgStageOrbitSpin 1.15s linear infinite;
+.create-stage-box.has-partial-preview .pg-stage-breath-mark {
+  color: #ffffff;
 }
-.pg-stage-orbit-icon {
-  color: #fef3c7;
+.pg-stage-breath-corners {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: pgStageCornersBreathe 3.2s ease-in-out infinite;
 }
-.pg-stage-running-title {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.94);
+.pg-stage-breath-orb,
+.pg-stage-breath-subject {
+  fill: currentColor;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pgStageOrbBreathe 3.2s ease-in-out infinite;
+}
+.pg-stage-breath-horizon {
+  fill: currentColor;
+  animation: pgStageHorizonBreathe 3.2s ease-in-out 0.45s infinite;
 }
 .pg-stage-running-clock {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-  color: #ffffff;
-  font-family: var(--font-mono);
-}
-.pg-stage-running-phase {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: rgba(255, 255, 255, 0.78);
-}
-.pg-stage-progress-wrap {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-}
-.pg-stage-progress-track {
-  flex: 1;
-  height: 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.16);
-  overflow: hidden;
-}
-.pg-stage-progress-fill {
-  height: 100%;
-  border-radius: 9999px;
-  background: linear-gradient(90deg, #f59e0b 0%, #fde68a 50%, #f59e0b 100%);
-  background-size: 200% 100%;
-  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation: pgStageProgressSheen 2s linear infinite;
-}
-.pg-stage-progress-pct {
-  font-size: 11.5px;
+  font-size: 24px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.86);
-  min-width: 32px;
-  text-align: right;
-}
-.pg-stage-running-spec {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink-strong);
   font-family: var(--font-mono);
 }
-.pg-stage-cancel-btn {
-  gap: 5px;
+.create-stage-box.has-partial-preview .pg-stage-running-clock {
+  color: #ffffff;
+}
+.pg-stage-running-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.create-stage-box.has-partial-preview .pg-stage-running-desc {
+  color: rgba(255, 255, 255, 0.86);
+}
+div.create-stage-box.is-running > .pg-stage-cancel-btn {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--ink-muted);
+  border: var(--hairline) solid var(--ring-strong);
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
+    background-color 140ms var(--ease-default),
+    color 140ms var(--ease-default),
+    border-color 140ms var(--ease-default);
 }
-.pg-stage-cancel-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.45);
+div.create-stage-box.is-running > .pg-stage-cancel-btn:hover {
+  background: var(--bg-cream);
+  color: var(--ink-strong);
+}
+div.create-stage-box.is-running.has-partial-preview > .pg-stage-cancel-btn {
+  background: rgba(12, 10, 9, 0.45);
+  color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+div.create-stage-box.is-running.has-partial-preview
+  > .pg-stage-cancel-btn:hover {
+  background: rgba(12, 10, 9, 0.65);
+  color: #ffffff;
 }
 @media (prefers-reduced-motion: reduce) {
   .dash-gs-dot.is-running,
-  .create-stage-box.is-running > svg.create-stage-art,
-  .create-stage-box > .pg-stage-aurora,
-  .create-stage-box > .pg-stage-shimmer::after,
-  .pg-stage-live-dot,
-  .pg-stage-orbit-ring,
-  .pg-stage-progress-fill {
+  .pg-stage-breath-veil,
+  .pg-stage-breath-corners,
+  .pg-stage-breath-orb,
+  .pg-stage-breath-subject,
+  .pg-stage-breath-horizon {
     animation: none;
   }
 }

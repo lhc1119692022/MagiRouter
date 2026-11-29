@@ -461,6 +461,39 @@ func TestFilterChannelsByIdleTraffic(t *testing.T) {
 	assert.Len(t, allKept, 4)
 }
 
+func TestSelectChannelsForAutomaticTestWithPassiveFallback(t *testing.T) {
+	perfmetrics.ResetChannelTrafficForTest()
+	t.Cleanup(perfmetrics.ResetChannelTrafficForTest)
+
+	now := int64(1795960000)
+	perfmetrics.RecordChannelTraffic(201, now-30*60)  // active 30m ago -> skip when fallback=120m
+	perfmetrics.RecordChannelTraffic(203, now-180*60) // idle 3h ago -> must probe
+
+	channels := []*model.Channel{
+		{Id: 201, Status: common.ChannelStatusEnabled, TestTime: now - 5*3600},
+		{Id: 202, Status: common.ChannelStatusEnabled, TestTime: now - 45*60},  // tested 45m ago -> skip
+		{Id: 203, Status: common.ChannelStatusEnabled, TestTime: now - 5*3600}, // idle 3h & tested 5h ago -> fallback probe
+		{Id: 204, Status: common.ChannelStatusEnabled, TestTime: 0},            // never tested & no traffic -> fallback probe
+		{Id: 205, Status: common.ChannelStatusAutoDisabled, TestTime: now - 10*60},
+		{Id: 206, Status: common.ChannelStatusManuallyDisabled, TestTime: 0},
+	}
+
+	selected := selectChannelsForAutomaticTestWithPassiveFallback(channels, operation_setting.ChannelTestModePassiveRecovery, 120, now)
+	ids := make([]int, 0, len(selected))
+	for _, ch := range selected {
+		ids = append(ids, ch.Id)
+	}
+	assert.Equal(t, []int{203, 204, 205}, ids)
+
+	// passiveFallbackMinutes = 0 preserves pure passive recovery (auto-disabled only)
+	purePassive := selectChannelsForAutomaticTestWithPassiveFallback(channels, operation_setting.ChannelTestModePassiveRecovery, 0, now)
+	pureIDs := make([]int, 0, len(purePassive))
+	for _, ch := range purePassive {
+		pureIDs = append(pureIDs, ch.Id)
+	}
+	assert.Equal(t, []int{205}, pureIDs)
+}
+
 func TestGetPerfMetricsGroupsFiltersOfflineModelsAndUsesRecentTrend(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupChannelStatusTestDB(t)

@@ -430,7 +430,10 @@ export function UpstreamBalance() {
             }
           />
         ) : (
-          <div className='space-y-4'>
+          <div
+            data-slot='upstream-balance-site-grid'
+            className='grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3'
+          >
             {filteredSites.map((site) => (
               <SiteCard
                 key={site.site_key}

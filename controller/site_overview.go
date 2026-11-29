@@ -23,7 +23,23 @@ type SiteOverviewRuntimeSnapshot struct {
 	CPUUsage           float64 `json:"cpu_usage"`
 	MemoryUsage        float64 `json:"memory_usage"`
 	DiskUsage          float64 `json:"disk_usage"`
+	DiskTotalBytes     uint64  `json:"disk_total_bytes"`
+	DiskUsedBytes      uint64  `json:"disk_used_bytes"`
+	DiskFreeBytes      uint64  `json:"disk_free_bytes"`
+	MonitorEnabled     bool    `json:"monitor_enabled"`
 	MonitorSampled     bool    `json:"monitor_sampled"`
+	CPUThreshold       int     `json:"cpu_threshold"`
+	MemoryThreshold    int     `json:"memory_threshold"`
+	DiskThreshold      int     `json:"disk_threshold"`
+	CPUOverloaded      bool    `json:"cpu_overloaded"`
+	MemoryOverloaded   bool    `json:"memory_overloaded"`
+	DiskOverloaded     bool    `json:"disk_overloaded"`
+	LogFilesEnabled    bool    `json:"log_files_enabled"`
+	LogFileCount       int     `json:"log_file_count"`
+	LogFilesTotalBytes int64   `json:"log_files_total_bytes"`
+	DBLogStatsReady    bool    `json:"db_log_stats_ready"`
+	DBLogTotalCount    int64   `json:"db_log_total_count"`
+	DBLogOlder30dCount int64   `json:"db_log_older_30d_count"`
 }
 
 type SiteOverviewResponse struct {
@@ -54,16 +70,40 @@ func parseSiteOverviewExcludeAdmins(c *gin.Context) (*bool, bool) {
 	return &parsed, true
 }
 
-func buildSiteOverviewRuntimeSnapshot() *SiteOverviewRuntimeSnapshot {
+func buildSiteOverviewRuntimeSnapshot(base *model.SiteOverviewBaseReport) *SiteOverviewRuntimeSnapshot {
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
 	diskConfig := common.GetDiskCacheConfig()
 	cacheStats := common.GetDiskCacheStats()
 	sysStatus := common.GetSystemStatus()
+	monitorConfig := common.GetPerformanceMonitorConfig()
+	diskInfo := common.GetDiskSpaceInfo()
 	diskUsage := sysStatus.DiskUsage
 	if diskUsage <= 0 {
-		diskUsage = common.GetDiskSpaceInfo().UsedPercent
+		diskUsage = diskInfo.UsedPercent
+	}
+
+	var logFilesEnabled bool
+	var logFileCount int
+	var logFilesTotalBytes int64
+	if common.LogDir != nil && strings.TrimSpace(*common.LogDir) != "" {
+		logFilesEnabled = true
+		if files, err := getLogFiles(); err == nil {
+			logFileCount = len(files)
+			for _, file := range files {
+				logFilesTotalBytes += file.Size
+			}
+		}
+	}
+
+	var dbLogStatsReady bool
+	var dbLogTotalCount int64
+	var dbLogOlder30dCount int64
+	if base != nil {
+		dbLogStatsReady = base.DBLogStatsReady
+		dbLogTotalCount = base.DBLogTotalCount
+		dbLogOlder30dCount = base.DBLogOlder30dCount
 	}
 
 	return &SiteOverviewRuntimeSnapshot{
@@ -77,7 +117,23 @@ func buildSiteOverviewRuntimeSnapshot() *SiteOverviewRuntimeSnapshot {
 		CPUUsage:           sysStatus.CPUUsage,
 		MemoryUsage:        sysStatus.MemoryUsage,
 		DiskUsage:          diskUsage,
+		DiskTotalBytes:     diskInfo.Total,
+		DiskUsedBytes:      diskInfo.Used,
+		DiskFreeBytes:      diskInfo.Free,
+		MonitorEnabled:     monitorConfig.Enabled,
 		MonitorSampled:     !sysStatus.SampledAt.IsZero(),
+		CPUThreshold:       monitorConfig.CPUThreshold,
+		MemoryThreshold:    monitorConfig.MemoryThreshold,
+		DiskThreshold:      monitorConfig.DiskThreshold,
+		CPUOverloaded:      sysStatus.CPUOverloaded,
+		MemoryOverloaded:   sysStatus.MemoryOverloaded,
+		DiskOverloaded:     sysStatus.DiskOverloaded,
+		LogFilesEnabled:    logFilesEnabled,
+		LogFileCount:       logFileCount,
+		LogFilesTotalBytes: logFilesTotalBytes,
+		DBLogStatsReady:    dbLogStatsReady,
+		DBLogTotalCount:    dbLogTotalCount,
+		DBLogOlder30dCount: dbLogOlder30dCount,
 	}
 }
 
@@ -96,6 +152,11 @@ func GetSiteOverview(c *gin.Context) {
 		return
 	}
 
+	var allowedPerfModels map[string]struct{}
+	if base.Meta.ExcludeAdminUsers && base.Meta.ExcludedAdminCount > 0 {
+		allowedPerfModels = base.AllowedPerfModels
+	}
+
 	perfResult, err := perfmetrics.QuerySiteOverviewMetrics(
 		base.Meta.StartTime,
 		base.Meta.EndTime,
@@ -103,6 +164,7 @@ func GetSiteOverview(c *gin.Context) {
 		base.Meta.PrevEndTime,
 		base.Meta.BucketUnit,
 		base.Location,
+		allowedPerfModels,
 	)
 	if err != nil {
 		common.ApiError(c, err)
@@ -169,7 +231,7 @@ func GetSiteOverview(c *gin.Context) {
 		TopUsers:    base.TopUsers,
 	}
 	if c.GetInt("role") >= common.RoleRootUser {
-		resp.Runtime = buildSiteOverviewRuntimeSnapshot()
+		resp.Runtime = buildSiteOverviewRuntimeSnapshot(base)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

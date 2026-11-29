@@ -10,7 +10,7 @@ import {
   Terminal,
   Wallet,
 } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -120,6 +120,7 @@ export interface ConsoleOnboardingGuideProps {
 
 export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
   const { t } = useTranslation()
+  const appGuideHeadingId = useId()
   const [selectedAppId, setSelectedAppId] = useState<string>(
     APP_GUIDE_TILES[0].id
   )
@@ -446,57 +447,6 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
               </div>
             </div>
 
-            <div className='console-onboarding-app-section'>
-              <span className='console-onboarding-sublabel'>
-                {t('Pick your AI app and paste the two fields above')}
-              </span>
-              <div
-                className='console-onboarding-apps'
-                role='group'
-                aria-label={t('Choose an AI app to see setup steps')}
-              >
-                {APP_GUIDE_TILES.map((app) => {
-                  const selected = app.id === selectedApp.id
-                  return (
-                    <button
-                      key={app.id}
-                      type='button'
-                      aria-pressed={selected}
-                      className={cn(
-                        'console-onboarding-app-chip',
-                        selected && 'is-selected'
-                      )}
-                      onClick={() => setSelectedAppId(app.id)}
-                    >
-                      <span className='console-onboarding-app-icon'>
-                        {app.kind === 'lobe' ? (
-                          getLobeIcon(app.icon, 16)
-                        ) : (
-                          <img
-                            src={app.src}
-                            alt=''
-                            width={16}
-                            height={16}
-                            className='console-onboarding-app-asset'
-                          />
-                        )}
-                      </span>
-                      <span className='console-onboarding-app-name'>
-                        {app.name}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              <p className='console-onboarding-app-tip'>
-                <span className='console-onboarding-app-tip-name'>
-                  {selectedApp.name}
-                </span>
-                <span>{t(selectedApp.tipKey)}</span>
-              </p>
-            </div>
-
             <div className='console-onboarding-inline-actions'>
               <Link
                 to='/playground'
@@ -513,6 +463,77 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
           </div>
         </section>
       </div>
+
+      <section
+        className='console-onboarding-app-panel'
+        aria-labelledby={appGuideHeadingId}
+      >
+        <div className='console-onboarding-app-panel-head'>
+          <span id={appGuideHeadingId} className='console-onboarding-sublabel'>
+            {t('Pick your AI app and paste the two fields above')}
+          </span>
+        </div>
+
+        <div
+          className='console-onboarding-apps'
+          role='group'
+          aria-label={t('Choose an AI app to see setup steps')}
+        >
+          {APP_GUIDE_TILES.map((app) => {
+            const selected = app.id === selectedApp.id
+            return (
+              <button
+                key={app.id}
+                type='button'
+                aria-pressed={selected}
+                className={cn(
+                  'console-onboarding-app-chip',
+                  selected && 'is-selected'
+                )}
+                onClick={() => setSelectedAppId(app.id)}
+              >
+                <span
+                  className='console-onboarding-app-icon'
+                  aria-hidden='true'
+                >
+                  {app.kind === 'lobe' ? (
+                    getLobeIcon(app.icon, 16)
+                  ) : (
+                    <img
+                      src={app.src}
+                      alt=''
+                      width={16}
+                      height={16}
+                      className='console-onboarding-app-asset'
+                    />
+                  )}
+                </span>
+                <span className='console-onboarding-app-name'>{app.name}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className='console-onboarding-app-guide'>
+          <span className='console-onboarding-app-tip-name'>
+            <span className='console-onboarding-app-icon' aria-hidden='true'>
+              {selectedApp.kind === 'lobe' ? (
+                getLobeIcon(selectedApp.icon, 14)
+              ) : (
+                <img
+                  src={selectedApp.src}
+                  alt=''
+                  width={14}
+                  height={14}
+                  className='console-onboarding-app-asset is-sm'
+                />
+              )}
+            </span>
+            <span>{selectedApp.name}</span>
+          </span>
+          <p className='console-onboarding-app-tip'>{t(selectedApp.tipKey)}</p>
+        </div>
+      </section>
 
       <div className='console-onboarding-dev-bar'>
         <button

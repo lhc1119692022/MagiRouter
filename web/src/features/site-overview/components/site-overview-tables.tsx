@@ -52,6 +52,7 @@ interface SiteOverviewTablesProps {
   groups: SiteOverviewGroupItem[]
   topUsers: SiteOverviewUserItem[]
   currencySymbol: string
+  excludeAdminUsers?: boolean
 }
 
 function SuccessRateCell(props: { rate: number | null | undefined }) {
@@ -117,9 +118,16 @@ export function SiteOverviewTables(props: SiteOverviewTablesProps) {
     <Card>
       <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3'>
         <div className='space-y-1'>
-          <CardTitle className='text-base'>
-            {t('Site-wide Breakdown')}
-          </CardTitle>
+          <div className='flex flex-wrap items-center gap-2'>
+            <CardTitle className='text-base'>
+              {t('Site-wide Breakdown')}
+            </CardTitle>
+            {props.excludeAdminUsers && (
+              <Badge variant='secondary' className='font-normal'>
+                {t('Admins excluded')}
+              </Badge>
+            )}
+          </div>
           <CardDescription>
             {t(
               'Inspect top models, slow or degraded models, user groups, and heavy consumers'

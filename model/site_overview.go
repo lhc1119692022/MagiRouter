@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"gorm.io/gorm"
 )
@@ -112,13 +113,33 @@ type SiteOverviewChannelAlert struct {
 	Priority     int64  `json:"priority"`
 }
 
+type SiteOverviewChannelIssue struct {
+	Id           int     `json:"id"`
+	Name         string  `json:"name"`
+	Type         int     `json:"type"`
+	Group        string  `json:"group"`
+	Status       int     `json:"status"`
+	IssueKind    string  `json:"issue_kind"`
+	ErrorCount   int64   `json:"error_count"`
+	Requests     int64   `json:"requests"`
+	ErrorRatePct float64 `json:"error_rate_pct"`
+	AvgLatencyMs int64   `json:"avg_latency_ms"`
+	SoftDemoted  bool    `json:"soft_demoted"`
+	ResponseTime int     `json:"response_time"`
+	TestTime     int64   `json:"test_time"`
+	LastErrorAt  int64   `json:"last_error_at,omitempty"`
+}
+
 type SiteOverviewChannelsSummary struct {
 	Total            int64                      `json:"total"`
 	Enabled          int64                      `json:"enabled"`
 	ManuallyDisabled int64                      `json:"manually_disabled"`
 	AutoDisabled     int64                      `json:"auto_disabled"`
 	Unknown          int64                      `json:"unknown"`
+	Degraded         int64                      `json:"degraded"`
+	PeriodErrorLogs  int64                      `json:"period_error_logs"`
 	DisabledChannels []SiteOverviewChannelAlert `json:"disabled_channels"`
+	UnstableChannels []SiteOverviewChannelIssue `json:"unstable_channels"`
 }
 
 type SiteOverviewTrendPoint struct {
@@ -195,16 +216,20 @@ type SiteOverviewUserItem struct {
 }
 
 type SiteOverviewBaseReport struct {
-	Meta      SiteOverviewMeta            `json:"meta"`
-	Usage     SiteOverviewUsageSummary    `json:"usage"`
-	Finance   SiteOverviewFinanceSummary  `json:"finance"`
-	Users     SiteOverviewUsersSummary    `json:"users"`
-	Channels  SiteOverviewChannelsSummary `json:"channels"`
-	Trend     []SiteOverviewTrendPoint    `json:"trend"`
-	TopModels []SiteOverviewModelItem     `json:"top_models"`
-	Groups    []SiteOverviewGroupItem     `json:"groups"`
-	TopUsers  []SiteOverviewUserItem      `json:"top_users"`
-	Location  *time.Location              `json:"-"`
+	Meta               SiteOverviewMeta            `json:"meta"`
+	Usage              SiteOverviewUsageSummary    `json:"usage"`
+	Finance            SiteOverviewFinanceSummary  `json:"finance"`
+	Users              SiteOverviewUsersSummary    `json:"users"`
+	Channels           SiteOverviewChannelsSummary `json:"channels"`
+	Trend              []SiteOverviewTrendPoint    `json:"trend"`
+	TopModels          []SiteOverviewModelItem     `json:"top_models"`
+	Groups             []SiteOverviewGroupItem     `json:"groups"`
+	TopUsers           []SiteOverviewUserItem      `json:"top_users"`
+	Location           *time.Location              `json:"-"`
+	AllowedPerfModels  map[string]struct{}         `json:"-"`
+	DBLogStatsReady    bool                        `json:"-"`
+	DBLogTotalCount    int64                       `json:"-"`
+	DBLogOlder30dCount int64                       `json:"-"`
 }
 
 func normalizeSiteOverviewRange(raw string) (string, string, int) {
@@ -259,15 +284,28 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 	}
 
 	var adminUserIDs []int
+	var adminUsernames []string
 	adminUserIDSet := make(map[int]struct{})
 	if excludeAdmins {
+		type adminUserRow struct {
+			Id       int
+			Username string
+		}
+		var adminRows []adminUserRow
 		if err := DB.Unscoped().Model(&User{}).
+			Select("id, username").
 			Where("role >= ?", common.RoleAdminUser).
-			Pluck("id", &adminUserIDs).Error; err != nil {
+			Scan(&adminRows).Error; err != nil {
 			return nil, err
 		}
-		for _, uid := range adminUserIDs {
-			adminUserIDSet[uid] = struct{}{}
+		adminUserIDs = make([]int, 0, len(adminRows))
+		adminUsernames = make([]string, 0, len(adminRows))
+		for _, row := range adminRows {
+			adminUserIDs = append(adminUserIDs, row.Id)
+			adminUserIDSet[row.Id] = struct{}{}
+			if trimmed := strings.TrimSpace(row.Username); trimmed != "" {
+				adminUsernames = append(adminUsernames, trimmed)
+			}
 		}
 	}
 	isExcludedAdmin := func(userID int) bool {
@@ -289,7 +327,20 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 	}
 	applyQuotaAdminFilter := func(tx *gorm.DB) *gorm.DB {
 		if hasExcludedAdmins {
-			return tx.Where("user_id NOT IN (?)", adminUserSubQuery())
+			tx = tx.Where("user_id NOT IN (?)", adminUserSubQuery())
+			if len(adminUsernames) > 0 {
+				tx = tx.Where("(user_id > 0 OR username NOT IN ?)", adminUsernames)
+			}
+			return tx
+		}
+		return tx
+	}
+	applyLogAdminFilter := func(tx *gorm.DB) *gorm.DB {
+		if hasExcludedAdmins {
+			tx = tx.Where("user_id NOT IN ?", adminUserIDs)
+			if len(adminUsernames) > 0 {
+				tx = tx.Where("(user_id > 0 OR username NOT IN ?)", adminUsernames)
+			}
 		}
 		return tx
 	}
@@ -375,12 +426,16 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 	var usage SiteOverviewUsageSummary
 	var upstreamVariableCost float64
 	bucketUpstreamCost := make(map[string]float64, len(trendOrder))
+	channelRequests := make(map[int]int64)
 	for _, row := range quotaTrendRows {
 		usage.TotalRequests += row.Requests
 		usage.TotalQuota += row.Quota
 		usage.TotalTokens += row.Tokens
 		usage.CacheReadTokens += row.CacheReadTokens
 		usage.CacheCreationTokens += row.CacheCreationTokens
+		if row.ChannelID > 0 {
+			channelRequests[row.ChannelID] += row.Requests
+		}
 
 		_, rowLocal := quotaToUSDAndLocal(row.Quota, currency)
 		ratio, _ := resolveEffectiveChannelRowCostRatio(costCfg, channelUpstreamMap, groupRatios, defaultGroupRatio, row.ChannelID, row.UseGroup)
@@ -805,11 +860,13 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 		return nil, err
 	}
 	topModels := make([]SiteOverviewModelItem, 0, len(modelRows))
+	allowedPerfModels := make(map[string]struct{}, len(modelRows))
 	for _, row := range modelRows {
 		name := strings.TrimSpace(row.ModelName)
 		if name == "" {
 			continue
 		}
+		allowedPerfModels[name] = struct{}{}
 		mUSD, mLocal := quotaToUSDAndLocal(row.Quota, currency)
 		share := 0.0
 		if usage.TotalQuota > 0 {
@@ -961,37 +1018,64 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 		}
 	}
 
-	// 7. Channels health snapshot.
-	channelsSummary := SiteOverviewChannelsSummary{
-		DisabledChannels: make([]SiteOverviewChannelAlert, 0),
+	// 7. Log storage & period error telemetry (separate LOG_DB compatible).
+	type channelErrorAgg struct {
+		ChannelId   int
+		ErrorCount  int64
+		LastErrorAt int64
 	}
-	if DB.Migrator().HasTable(&Channel{}) {
-		type channelStatusRow struct {
-			Status int
-			Cnt    int64
-		}
-		var channelStatusRows []channelStatusRow
-		if err := DB.Model(&Channel{}).
-			Select("status, COUNT(*) AS cnt").
-			Group("status").
-			Scan(&channelStatusRows).Error; err != nil {
-			return nil, err
-		}
-		for _, row := range channelStatusRows {
-			channelsSummary.Total += row.Cnt
-			switch row.Status {
-			case common.ChannelStatusEnabled:
-				channelsSummary.Enabled += row.Cnt
-			case common.ChannelStatusManuallyDisabled:
-				channelsSummary.ManuallyDisabled += row.Cnt
-			case common.ChannelStatusAutoDisabled:
-				channelsSummary.AutoDisabled += row.Cnt
-			default:
-				channelsSummary.Unknown += row.Cnt
+	channelErrorMap := make(map[int]channelErrorAgg)
+	var periodErrorLogs int64
+	var dbLogStatsReady bool
+	var dbLogTotalCount int64
+	var dbLogOlder30dCount int64
+	if LOG_DB != nil && (common.UsingLogDatabase(common.DatabaseTypeClickHouse) || LOG_DB.Migrator().HasTable(&Log{})) {
+		var errRows []channelErrorAgg
+		if err := applyLogAdminFilter(LOG_DB.Model(&Log{})).
+			Select("channel_id, COUNT(*) AS error_count, MAX(created_at) AS last_error_at").
+			Where("type = ? AND created_at >= ? AND created_at <= ?", LogTypeError, startTs, endTs).
+			Group("channel_id").
+			Scan(&errRows).Error; err == nil {
+			for _, row := range errRows {
+				periodErrorLogs += row.ErrorCount
+				if row.ChannelId > 0 {
+					channelErrorMap[row.ChannelId] = row
+				}
 			}
 		}
+		if excludeAdmins {
+			var errModels []string
+			if err := applyLogAdminFilter(LOG_DB.Model(&Log{})).
+				Distinct("model_name").
+				Where("type = ? AND created_at >= ? AND created_at <= ? AND model_name <> ?", LogTypeError, startTs, endTs, "").
+				Pluck("model_name", &errModels).Error; err == nil {
+				for _, modelName := range errModels {
+					if trimmed := strings.TrimSpace(modelName); trimmed != "" {
+						allowedPerfModels[trimmed] = struct{}{}
+					}
+				}
+			}
+		}
+		var totalCnt int64
+		if err := LOG_DB.Model(&Log{}).Count(&totalCnt).Error; err == nil {
+			var oldCnt int64
+			olderCutoff := now.AddDate(0, 0, -30).Unix()
+			if oldErr := LOG_DB.Model(&Log{}).Where("created_at < ?", olderCutoff).Count(&oldCnt).Error; oldErr == nil {
+				dbLogStatsReady = true
+				dbLogTotalCount = totalCnt
+				dbLogOlder30dCount = oldCnt
+			}
+		}
+	}
 
-		type channelAlertRow struct {
+	// 8. Channels health snapshot (status, live runtime routing telemetry, and period upstream errors).
+	channelsSummary := SiteOverviewChannelsSummary{
+		PeriodErrorLogs:  periodErrorLogs,
+		DisabledChannels: make([]SiteOverviewChannelAlert, 0),
+		UnstableChannels: make([]SiteOverviewChannelIssue, 0),
+	}
+	if DB.Migrator().HasTable(&Channel{}) {
+		type channelOverviewRow struct {
 			Id           int
 			Name         string
 			Type         int
@@ -1001,20 +1085,61 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 			TestTime     int64
 			Priority     *int64
 		}
-		var alertRows []channelAlertRow
+		var allChannels []channelOverviewRow
 		groupCol := perfMetricGroupCol()
 		if err := DB.Model(&Channel{}).
-			Select("id, name, type, "+groupCol+" AS group_name, status, response_time, test_time, priority").
-			Where("status IN ?", []int{common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled}).
-			Order("status DESC, id DESC").
-			Limit(8).
-			Scan(&alertRows).Error; err == nil {
-			for _, row := range alertRows {
+			Select("id, name, type, " + groupCol + " AS group_name, status, response_time, test_time, priority").
+			Scan(&allChannels).Error; err != nil {
+			return nil, err
+		}
+
+		channelIDs := make([]int, 0, len(allChannels))
+		for _, row := range allChannels {
+			channelIDs = append(channelIDs, row.Id)
+			channelsSummary.Total++
+			switch row.Status {
+			case common.ChannelStatusEnabled:
+				channelsSummary.Enabled++
+			case common.ChannelStatusManuallyDisabled:
+				channelsSummary.ManuallyDisabled++
+			case common.ChannelStatusAutoDisabled:
+				channelsSummary.AutoDisabled++
+			default:
+				channelsSummary.Unknown++
+			}
+		}
+		runtimeSnapshots := channelrouting.GetSnapshots(channelIDs)
+
+		disabledRows := make([]SiteOverviewChannelAlert, 0)
+		unstableRows := make([]SiteOverviewChannelIssue, 0)
+		for _, row := range allChannels {
+			snap, hasSnap := runtimeSnapshots[row.Id]
+			errAgg := channelErrorMap[row.Id]
+			reqCount := channelRequests[row.Id]
+
+			var errRatePct float64
+			totalAttempts := reqCount + errAgg.ErrorCount
+			if totalAttempts > 0 && errAgg.ErrorCount > 0 {
+				errRatePct = roundPercent(float64(errAgg.ErrorCount) / float64(totalAttempts) * 100)
+			} else if hasSnap && snap.SampleCount > 0 && snap.ErrorRate > 0 {
+				errRatePct = roundPercent(snap.ErrorRate * 100)
+			}
+
+			avgLatencyMs := int64(row.ResponseTime)
+			if hasSnap {
+				if snap.EwmaLatencyMs > 0 {
+					avgLatencyMs = snap.EwmaLatencyMs
+				} else if snap.EwmaTtftMs > 0 {
+					avgLatencyMs = snap.EwmaTtftMs
+				}
+			}
+
+			if row.Status == common.ChannelStatusAutoDisabled || row.Status == common.ChannelStatusManuallyDisabled {
 				var priority int64
 				if row.Priority != nil {
 					priority = *row.Priority
 				}
-				channelsSummary.DisabledChannels = append(channelsSummary.DisabledChannels, SiteOverviewChannelAlert{
+				disabledRows = append(disabledRows, SiteOverviewChannelAlert{
 					Id:           row.Id,
 					Name:         row.Name,
 					Type:         row.Type,
@@ -1025,7 +1150,81 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 					Priority:     priority,
 				})
 			}
+
+			issueKind := ""
+			switch row.Status {
+			case common.ChannelStatusAutoDisabled:
+				issueKind = "auto_disabled"
+			case common.ChannelStatusEnabled:
+				if hasSnap && snap.SoftDemoted {
+					issueKind = "soft_demoted"
+					channelsSummary.Degraded++
+				} else if errAgg.ErrorCount > 0 || (hasSnap && snap.SampleCount > 0 && snap.ErrorRate >= 0.1) {
+					issueKind = "high_error"
+					channelsSummary.Degraded++
+				}
+			case common.ChannelStatusManuallyDisabled:
+				issueKind = "manual_disabled"
+			}
+			if issueKind != "" {
+				unstableRows = append(unstableRows, SiteOverviewChannelIssue{
+					Id:           row.Id,
+					Name:         row.Name,
+					Type:         row.Type,
+					Group:        row.GroupName,
+					Status:       row.Status,
+					IssueKind:    issueKind,
+					ErrorCount:   errAgg.ErrorCount,
+					Requests:     reqCount,
+					ErrorRatePct: errRatePct,
+					AvgLatencyMs: avgLatencyMs,
+					SoftDemoted:  hasSnap && snap.SoftDemoted,
+					ResponseTime: row.ResponseTime,
+					TestTime:     row.TestTime,
+					LastErrorAt:  errAgg.LastErrorAt,
+				})
+			}
 		}
+
+		slices.SortFunc(disabledRows, func(left, right SiteOverviewChannelAlert) int {
+			if res := cmp.Compare(right.Status, left.Status); res != 0 {
+				return res
+			}
+			return cmp.Compare(right.Id, left.Id)
+		})
+		if len(disabledRows) > 8 {
+			disabledRows = disabledRows[:8]
+		}
+		channelsSummary.DisabledChannels = disabledRows
+
+		issueRank := func(kind string) int {
+			switch kind {
+			case "auto_disabled":
+				return 0
+			case "soft_demoted":
+				return 1
+			case "high_error":
+				return 2
+			default:
+				return 3
+			}
+		}
+		slices.SortFunc(unstableRows, func(left, right SiteOverviewChannelIssue) int {
+			if res := cmp.Compare(issueRank(left.IssueKind), issueRank(right.IssueKind)); res != 0 {
+				return res
+			}
+			if res := cmp.Compare(right.ErrorCount, left.ErrorCount); res != 0 {
+				return res
+			}
+			if res := cmp.Compare(right.ErrorRatePct, left.ErrorRatePct); res != 0 {
+				return res
+			}
+			return cmp.Compare(right.Id, left.Id)
+		})
+		if len(unstableRows) > 10 {
+			unstableRows = unstableRows[:10]
+		}
+		channelsSummary.UnstableChannels = unstableRows
 	}
 
 	// Finalize trend slice with currency conversions.
@@ -1059,14 +1258,18 @@ func GetSiteOverviewBase(opts SiteOverviewOptions) (*SiteOverviewBaseReport, err
 			ExcludedAdminCount: len(adminUserIDs),
 			Currency:           currency,
 		},
-		Usage:     usage,
-		Finance:   finance,
-		Users:     usersSummary,
-		Channels:  channelsSummary,
-		Trend:     trend,
-		TopModels: topModels,
-		Groups:    groups,
-		TopUsers:  topUsers,
-		Location:  loc,
+		Usage:              usage,
+		Finance:            finance,
+		Users:              usersSummary,
+		Channels:           channelsSummary,
+		Trend:              trend,
+		TopModels:          topModels,
+		Groups:             groups,
+		TopUsers:           topUsers,
+		Location:           loc,
+		AllowedPerfModels:  allowedPerfModels,
+		DBLogStatsReady:    dbLogStatsReady,
+		DBLogTotalCount:    dbLogTotalCount,
+		DBLogOlder30dCount: dbLogOlder30dCount,
 	}, nil
 }

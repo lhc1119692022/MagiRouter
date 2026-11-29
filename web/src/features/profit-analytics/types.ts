@@ -1,5 +1,7 @@
 export type ProfitChannelPricingMode = 'percent' | 'ratio' | 'unit_price'
 export type ProfitChannelCostSource = 'override' | 'channel' | 'default'
+export type ProfitRangeKey = 'today' | '24h' | '7d' | '14d' | '30d' | '90d'
+export type ProfitBucketUnit = 'hour' | 'day'
 
 export interface ProfitCurrencyMeta {
   quota_per_unit: number
@@ -44,11 +46,15 @@ export interface ProfitAnalyticsSetting {
 
 export interface ProfitSummary {
   range_days: number
+  range_key?: string
+  bucket_unit?: ProfitBucketUnit
   start_time: number
   end_time: number
   exclude_admin_users: boolean
   excluded_admin_count: number
   cash_revenue: number
+  prev_cash_revenue?: number
+  cash_revenue_change_pct?: number | null
   wallet_topup_money: number
   wallet_topup_orders: number
   subscription_direct_money: number
@@ -60,20 +66,29 @@ export interface ProfitSummary {
   billed_quota: number
   billed_usd: number
   billed_local: number
+  prev_billed_local?: number
+  billed_local_change_pct?: number | null
   total_requests: number
   total_tokens: number
   paying_users: number
   active_users: number
   upstream_variable_cost: number
+  prev_upstream_variable_cost?: number
+  upstream_cost_change_pct?: number | null
   channel_fixed_cost: number
   platform_fixed_cost: number
   total_estimated_cost: number
+  prev_total_estimated_cost?: number
   cash_net_profit: number
+  prev_cash_net_profit?: number
   cash_net_margin: number
   billed_gross_profit: number
+  prev_billed_gross_profit?: number
   billed_gross_margin: number
   billed_net_profit: number
   billed_net_margin: number
+  cash_vs_billed_diff?: number
+  cash_coverage_ratio?: number
 }
 
 export interface ProfitLiabilitySnapshot {
@@ -121,11 +136,16 @@ export interface ProfitChannelBreakdown {
   status: number
   channel_deleted?: boolean
   balance: number
+  balance_local?: number
+  balance_updated_time?: number
+  used_quota_total?: number
+  active_users?: number
   requests: number
   tokens: number
   billed_quota: number
   billed_usd: number
   billed_local: number
+  prev_billed_local?: number
   cost_ratio: number
   custom_cost_ratio: boolean
   cost_source?: ProfitChannelCostSource
@@ -138,12 +158,81 @@ export interface ProfitChannelBreakdown {
   suggested_unit_price?: number
   suggested_unit_price_model?: string
   variable_cost: number
+  variable_cost_usd?: number
+  prev_variable_cost?: number
+  variable_cost_delta?: number
+  variable_cost_change_pct?: number | null
+  cost_share_pct?: number
+  estimated_runway_days?: number | null
   monthly_fixed_cost: number
   amortized_fixed_cost: number
   gross_profit: number
   net_profit: number
   margin_rate: number
   note: string
+}
+
+export interface ProfitChannelFinanceSummary {
+  total_channels: number
+  active_channels: number
+  balance_tracked_channels: number
+  total_balance_usd: number
+  total_balance_local: number
+  period_upstream_drain_usd: number
+  period_upstream_drain: number
+  prev_upstream_drain: number
+  upstream_drain_delta: number
+  upstream_drain_change_pct?: number | null
+  low_balance_channels: number
+  last_balance_updated_at: number
+}
+
+export interface ProfitUserChannelItem {
+  channel_id: number
+  channel_name: string
+  requests: number
+  billed_local: number
+  estimated_cost: number
+}
+
+export interface ProfitUserModelItem {
+  model_name: string
+  requests: number
+  billed_local: number
+  estimated_cost: number
+}
+
+export interface ProfitUserBreakdown {
+  user_id: number
+  username: string
+  display_name: string
+  group: string
+  status: number
+  user_deleted?: boolean
+  cash_paid: number
+  wallet_topup_money: number
+  subscription_direct_money: number
+  subscription_balance_money: number
+  payment_fee: number
+  net_cash_paid: number
+  paid_orders: number
+  requests: number
+  tokens: number
+  billed_quota: number
+  billed_usd: number
+  billed_local: number
+  estimated_cost: number
+  gross_profit: number
+  margin_rate: number
+  cash_net_contribution: number
+  cash_vs_billed_diff: number
+  remaining_wallet_local: number
+  remaining_sub_local: number
+  total_remaining_local: number
+  redeemed_local: number
+  checkin_local: number
+  top_channels?: ProfitUserChannelItem[]
+  top_models?: ProfitUserModelItem[]
 }
 
 export interface ProfitModelBreakdown {
@@ -271,9 +360,11 @@ export interface ProfitAnalyticsReport {
   cost_settings: ProfitAnalyticsSetting
   summary: ProfitSummary
   liability: ProfitLiabilitySnapshot
+  channel_finance?: ProfitChannelFinanceSummary
   orphaned_deleted_users?: ProfitDeletedUserOrphanSummary
   daily_trend: ProfitDailyTrendPoint[]
   channels: ProfitChannelBreakdown[]
+  users?: ProfitUserBreakdown[]
   models: ProfitModelBreakdown[]
   groups: ProfitGroupBreakdown[]
   payment_methods: ProfitPaymentMethodBreakdown[]

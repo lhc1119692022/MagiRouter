@@ -18,6 +18,7 @@ type MonitorSetting struct {
 	ChannelTestSamplePercent           int     `json:"channel_test_sample_percent"`
 	ChannelTestExcludeModels           string  `json:"channel_test_exclude_models"`
 	ChannelTestIdleMinutes             int     `json:"channel_test_idle_minutes"`
+	ChannelTestPassiveFallbackMinutes  int     `json:"channel_test_passive_fallback_minutes"`
 	ConsecutiveFailureDisableThreshold int     `json:"consecutive_failure_disable_threshold"`
 	RecoveryBackoffMaxMinutes          int     `json:"recovery_backoff_max_minutes"`
 	ChannelNotifyOnlyCritical          bool    `json:"channel_notify_only_critical"`
@@ -42,9 +43,13 @@ const (
 	MinChannelTestSamplePercent     = 1
 	MaxChannelTestSamplePercent     = 100
 
-	DefaultChannelTestIdleMinutes = 30
+	DefaultChannelTestIdleMinutes = 15
 	MinChannelTestIdleMinutes     = 0
 	MaxChannelTestIdleMinutes     = 1440
+
+	DefaultChannelTestPassiveFallbackMinutes = 120
+	MinChannelTestPassiveFallbackMinutes     = 0
+	MaxChannelTestPassiveFallbackMinutes     = 1440
 
 	DefaultConsecutiveFailureDisableThreshold = 3
 	MinConsecutiveFailureDisableThreshold     = 0
@@ -73,6 +78,7 @@ var monitorSetting = MonitorSetting{
 	ChannelTestSamplePercent:           DefaultChannelTestSamplePercent,
 	ChannelTestExcludeModels:           "",
 	ChannelTestIdleMinutes:             DefaultChannelTestIdleMinutes,
+	ChannelTestPassiveFallbackMinutes:  DefaultChannelTestPassiveFallbackMinutes,
 	ConsecutiveFailureDisableThreshold: DefaultConsecutiveFailureDisableThreshold,
 	RecoveryBackoffMaxMinutes:          DefaultRecoveryBackoffMaxMinutes,
 	ChannelNotifyOnlyCritical:          true,
@@ -110,6 +116,7 @@ func GetMonitorSetting() *MonitorSetting {
 	monitorSetting.ChannelTestModelStrategy = NormalizeChannelTestModelStrategy(monitorSetting.ChannelTestModelStrategy)
 	monitorSetting.ChannelTestSamplePercent = NormalizeChannelTestSamplePercent(monitorSetting.ChannelTestSamplePercent)
 	monitorSetting.ChannelTestIdleMinutes = NormalizeChannelTestIdleMinutes(monitorSetting.ChannelTestIdleMinutes)
+	monitorSetting.ChannelTestPassiveFallbackMinutes = NormalizeChannelTestPassiveFallbackMinutes(monitorSetting.ChannelTestPassiveFallbackMinutes)
 	monitorSetting.ConsecutiveFailureDisableThreshold = NormalizeConsecutiveFailureDisableThreshold(monitorSetting.ConsecutiveFailureDisableThreshold)
 	monitorSetting.RecoveryBackoffMaxMinutes = NormalizeRecoveryBackoffMaxMinutes(monitorSetting.RecoveryBackoffMaxMinutes)
 	monitorSetting.ChannelNotifyCooldownMinutes = NormalizeChannelNotifyCooldownMinutes(monitorSetting.ChannelNotifyCooldownMinutes)
@@ -185,6 +192,24 @@ func ValidateChannelTestIdleMinutes(value string) error {
 	minutes, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || minutes < MinChannelTestIdleMinutes || minutes > MaxChannelTestIdleMinutes {
 		return fmt.Errorf("channel test idle minutes must be between %d and %d", MinChannelTestIdleMinutes, MaxChannelTestIdleMinutes)
+	}
+	return nil
+}
+
+func NormalizeChannelTestPassiveFallbackMinutes(minutes int) int {
+	if minutes < MinChannelTestPassiveFallbackMinutes {
+		return MinChannelTestPassiveFallbackMinutes
+	}
+	if minutes > MaxChannelTestPassiveFallbackMinutes {
+		return MaxChannelTestPassiveFallbackMinutes
+	}
+	return minutes
+}
+
+func ValidateChannelTestPassiveFallbackMinutes(value string) error {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || minutes < MinChannelTestPassiveFallbackMinutes || minutes > MaxChannelTestPassiveFallbackMinutes {
+		return fmt.Errorf("channel test passive fallback minutes must be between %d and %d", MinChannelTestPassiveFallbackMinutes, MaxChannelTestPassiveFallbackMinutes)
 	}
 	return nil
 }

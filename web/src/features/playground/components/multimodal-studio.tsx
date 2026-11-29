@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   AudioLines,
-  Clock,
   Download,
   Image as ImageIcon,
   KeyRound,
@@ -13,7 +12,6 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react'
 import {
@@ -134,72 +132,18 @@ function formatClock(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
 }
 
-function formatElapsedDuration(elapsedMs: number): string {
+function formatElapsedDuration(
+  elapsedMs: number,
+  mode: MultimodalMode = 'image'
+): string {
   const safeMs = Math.max(0, elapsedMs)
-  if (safeMs < 60_000) {
-    return `${(safeMs / 1000).toFixed(1)}s`
+  if (mode === 'video') {
+    const totalSeconds = Math.floor(safeMs / 1000)
+    const minutes = Math.floor(totalSeconds / 60)
+    const seconds = totalSeconds % 60
+    return `${minutes}m ${String(seconds).padStart(2, '0')}s`
   }
-  const totalSeconds = Math.floor(safeMs / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${minutes}m ${String(seconds).padStart(2, '0')}s`
-}
-
-function computeStageProgressPercent(options: {
-  elapsedMs: number
-  mode: MultimodalMode
-  layerDecomposition: boolean
-  sizeTier: string
-  partialPreviewCount: number
-  expectedPartialImages: number
-}): number {
-  if (options.partialPreviewCount > 0) {
-    const denominator = Math.max(
-      options.partialPreviewCount + 1,
-      options.expectedPartialImages + 1
-    )
-    return Math.min(
-      94,
-      Math.round(18 + (options.partialPreviewCount / denominator) * 76)
-    )
-  }
-  const elapsedSec = Math.max(0, options.elapsedMs / 1000)
-  let tauSeconds = 14
-  if (options.mode === 'video') {
-    tauSeconds = 28
-  } else if (
-    options.layerDecomposition ||
-    options.sizeTier === '4K' ||
-    options.sizeTier === '3K'
-  ) {
-    tauSeconds = 22
-  }
-  const curved = 1 - Math.exp(-elapsedSec / tauSeconds)
-  return Math.min(92, Math.max(8, Math.round(8 + curved * 84)))
-}
-
-function getStageProgressPhaseKey(options: {
-  elapsedMs: number
-  mode: MultimodalMode
-  layerDecomposition: boolean
-}): string {
-  const elapsedSec = options.elapsedMs / 1000
-  if (options.mode === 'video') {
-    if (elapsedSec < 3) return 'Submitting video generation request…'
-    if (elapsedSec < 12) return 'Synthesizing video frames and motion…'
-    return 'Encoding video output, please wait…'
-  }
-  if (options.layerDecomposition) {
-    if (elapsedSec < 3) return 'Uploading image and analyzing layout…'
-    if (elapsedSec < 12) {
-      return 'Segmenting subject, background, and text layers…'
-    }
-    return 'Exporting transparent RGBA layers…'
-  }
-  if (elapsedSec < 2.5) return 'Request sent to model gateway…'
-  if (elapsedSec < 8) return 'Composing layout and rendering image…'
-  if (elapsedSec < 20) return 'Refining lighting, texture, and pixel details…'
-  return 'Rendering high-resolution output, please wait…'
+  return `${(safeMs / 1000).toFixed(1)}s`
 }
 
 function extractShortLabel(url: string): string {
@@ -471,6 +415,88 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
     }
   }
   return fallback
+}
+
+function StageBreathingVisual(props: {
+  mode: 'video' | 'image'
+  layerDecomposition: boolean
+}) {
+  if (props.mode === 'video') {
+    return (
+      <svg
+        className='pg-stage-breath-mark'
+        viewBox='0 0 64 48'
+        fill='none'
+        aria-hidden='true'
+      >
+        <g className='pg-stage-breath-corners'>
+          <path d='M8 15 V10 Q8 8 10 8 H15' />
+          <path d='M49 8 H54 Q56 8 56 10 V15' />
+          <path d='M56 33 V38 Q56 40 54 40 H49' />
+          <path d='M15 40 H10 Q8 40 8 38 V33' />
+        </g>
+        <path
+          d='M28 17.5 L40 24 L28 30.5 Z'
+          className='pg-stage-breath-subject'
+        />
+      </svg>
+    )
+  }
+
+  if (props.layerDecomposition) {
+    return (
+      <svg
+        className='pg-stage-breath-mark'
+        viewBox='0 0 64 48'
+        fill='none'
+        aria-hidden='true'
+      >
+        <g className='pg-stage-breath-corners'>
+          <path d='M8 15 V10 Q8 8 10 8 H15' />
+          <path d='M49 8 H54 Q56 8 56 10 V15' />
+          <path d='M56 33 V38 Q56 40 54 40 H49' />
+          <path d='M15 40 H10 Q8 40 8 38 V33' />
+        </g>
+        <rect
+          x='17'
+          y='19'
+          width='24'
+          height='16'
+          rx='3'
+          className='pg-stage-breath-horizon'
+        />
+        <rect
+          x='23'
+          y='13'
+          width='24'
+          height='16'
+          rx='3'
+          className='pg-stage-breath-subject'
+        />
+      </svg>
+    )
+  }
+
+  return (
+    <svg
+      className='pg-stage-breath-mark'
+      viewBox='0 0 64 48'
+      fill='none'
+      aria-hidden='true'
+    >
+      <g className='pg-stage-breath-corners'>
+        <path d='M8 15 V10 Q8 8 10 8 H15' />
+        <path d='M49 8 H54 Q56 8 56 10 V15' />
+        <path d='M56 33 V38 Q56 40 54 40 H49' />
+        <path d='M15 40 H10 Q8 40 8 38 V33' />
+      </g>
+      <circle cx='23' cy='19' r='4' className='pg-stage-breath-orb' />
+      <path
+        d='M15 34 L26 23.5 Q27.5 22.2 29 23.5 L35.5 29.8 L40.5 25.4 Q42 24.1 43.4 25.5 L49 34 Z'
+        className='pg-stage-breath-horizon'
+      />
+    </svg>
+  )
 }
 
 function StageArtwork(props: { mode: 'video' | 'image' }) {
@@ -1420,7 +1446,10 @@ function MediaSession(
         setPartialPreviewImage(null)
         setPartialPreviewCount(0)
         setRunStatus('done')
-        const durationLabel = formatElapsedDuration(Date.now() - runStartedAt)
+        const durationLabel = formatElapsedDuration(
+          Date.now() - runStartedAt,
+          'image'
+        )
         const activeSize = getActiveImageSize(imageProfile, imageParams)
         const sizeLabel =
           activeSize === 'auto' && imageProfile.isGeminiImage
@@ -1496,7 +1525,14 @@ function MediaSession(
         setGeneratedVideoUrl(directUrl)
         setVideoTaskInfo(null)
         setRunStatus('done')
-        appendRunRecord('done', `视频生成完成 · ${resolution} · ${duration}s`)
+        const durationLabel = formatElapsedDuration(
+          Date.now() - runStartedAt,
+          'video'
+        )
+        appendRunRecord(
+          'done',
+          `视频生成完成 · ${resolution} · ${duration}s · ${durationLabel}`
+        )
       } else {
         const safeTaskId = taskId || 'submitted'
         const statusText = String(json?.status || 'IN_PROGRESS')
@@ -1547,28 +1583,19 @@ function MediaSession(
   const showVideoReferenceZone = props.mode === 'video' && videoTask !== 't2v'
 
   const stageStatusLabel = getStageStatusLabel(runStatus)
-  const elapsedDisplay = formatElapsedDuration(runElapsedMs)
+  const elapsedDisplay = formatElapsedDuration(runElapsedMs, mode)
   const expectedPartialImages =
     mode === 'image' && imageProfile.supportsStream && imageParams.stream
       ? imageParams.partialImages
       : 0
-  const stageProgressPercent = computeStageProgressPercent({
-    elapsedMs: runElapsedMs,
-    mode,
-    layerDecomposition: layerDecompositionEnabled,
-    sizeTier: imageParams.sizeTier,
-    partialPreviewCount,
-    expectedPartialImages,
-  })
-  let stageProgressPhase = t(
-    getStageProgressPhaseKey({
-      elapsedMs: runElapsedMs,
-      mode,
-      layerDecomposition: layerDecompositionEnabled,
-    })
-  )
+  let stageRunningDescription = t('Generating image…')
+  if (mode === 'video') {
+    stageRunningDescription = t('Generating video…')
+  } else if (layerDecompositionEnabled) {
+    stageRunningDescription = t('Decomposing layers…')
+  }
   if (partialPreviewCount > 0) {
-    stageProgressPhase =
+    stageRunningDescription =
       expectedPartialImages > 0
         ? t('Rendering preview frame {{current}} / {{total}}…', {
             current: partialPreviewCount,
@@ -2457,61 +2484,37 @@ function MediaSession(
               )
             }
             const isStageRunning = runStatus === 'running'
-            const runningBackdropImage =
-              mode === 'image'
-                ? (partialPreviewImage ?? activePreviewImage ?? null)
-                : null
-            const runningStatusTitle = (() => {
-              if (mode === 'video') return t('Generating video…')
-              if (layerDecompositionEnabled) return t('Decomposing layers…')
-              return t('Generating image…')
-            })()
+            const runningPartialImage =
+              mode === 'image' ? partialPreviewImage : null
             return (
               <div
                 className={cn(
                   'create-stage-box',
-                  isStageRunning && 'is-running'
+                  isStageRunning && 'is-running',
+                  isStageRunning && runningPartialImage && 'has-partial-preview'
                 )}
                 id='create-stage-box'
               >
                 {isStageRunning && (
                   <>
-                    {runningBackdropImage ? (
-                      <img
-                        src={runningBackdropImage.url}
-                        alt={runningBackdropImage.label || effectivePrompt}
-                        className={cn(
-                          'create-stage-art bg-black/80 object-contain',
-                          partialPreviewImage
-                            ? 'pg-stage-art-partial'
-                            : 'pg-stage-art-generating'
-                        )}
-                      />
-                    ) : (
-                      <StageArtwork mode={mode} />
-                    )}
-                    <div className='pg-stage-aurora' aria-hidden='true' />
-                    <div className='pg-stage-shimmer' aria-hidden='true' />
-                    <div className='create-stage-scrim pg-stage-running-scrim' />
-
-                    <div className='pg-stage-running-top'>
-                      <span className='sr-card-route-tag pg-stage-live-badge'>
-                        <span
-                          className='pg-stage-live-dot'
+                    {runningPartialImage ? (
+                      <>
+                        <img
+                          src={runningPartialImage.url}
+                          alt={runningPartialImage.label || effectivePrompt}
+                          className='create-stage-art pg-stage-art-partial bg-black/80 object-contain'
+                        />
+                        <div
+                          className='create-stage-scrim pg-stage-partial-scrim'
                           aria-hidden='true'
                         />
-                        <span>{stageModeBadge}</span>
-                      </span>
-                      <span
-                        className='sr-card-route-tag pg-stage-timer-pill tabular-nums'
-                        data-testid='pg-stage-elapsed-pill'
-                      >
-                        <Clock size={12} aria-hidden='true' />
-                        <span>
-                          {t('Elapsed {{time}}', { time: elapsedDisplay })}
-                        </span>
-                      </span>
-                    </div>
+                      </>
+                    ) : (
+                      <div
+                        className='create-stage-scrim pg-stage-breath-veil'
+                        aria-hidden='true'
+                      />
+                    )}
 
                     <div
                       className='pg-stage-running-hud'
@@ -2519,58 +2522,29 @@ function MediaSession(
                       role='status'
                       aria-live='polite'
                     >
-                      <div className='pg-stage-orbit' aria-hidden='true'>
-                        <span className='pg-stage-orbit-ring' />
-                        <Sparkles size={18} className='pg-stage-orbit-icon' />
-                      </div>
-                      <div className='pg-stage-running-title'>
-                        {runningStatusTitle}
-                      </div>
+                      <StageBreathingVisual
+                        mode={mode}
+                        layerDecomposition={layerDecompositionEnabled}
+                      />
                       <div
                         className='pg-stage-running-clock tabular-nums'
                         data-testid='pg-stage-elapsed-clock'
                       >
                         {elapsedDisplay}
                       </div>
-                      <p className='pg-stage-running-phase'>
-                        {stageProgressPhase}
+                      <p className='pg-stage-running-desc'>
+                        {stageRunningDescription}
                       </p>
-                      <div className='pg-stage-progress-wrap'>
-                        <div
-                          className='pg-stage-progress-track'
-                          role='progressbar'
-                          aria-label={t('Task progress')}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={stageProgressPercent}
-                        >
-                          <div
-                            className='pg-stage-progress-fill'
-                            style={{ width: `${stageProgressPercent}%` }}
-                          />
-                        </div>
-                        <span className='pg-stage-progress-pct tabular-nums'>
-                          {stageProgressPercent}%
-                        </span>
-                      </div>
                     </div>
 
-                    <div className='pg-stage-running-foot'>
-                      <span className='pg-stage-running-spec tabular-nums'>
-                        {activeModel.id} ·{' '}
-                        {mode === 'video'
-                          ? `${resolution} · ${duration}s · ${aspectRatio}`
-                          : imageStageSpec}
-                      </span>
-                      <button
-                        type='button'
-                        onClick={handleCancelRun}
-                        className='sr-card-route-tag pg-stage-cancel-btn'
-                      >
-                        <X size={12} aria-hidden='true' />
-                        <span>{t('Cancel')}</span>
-                      </button>
-                    </div>
+                    <button
+                      type='button'
+                      onClick={handleCancelRun}
+                      className='pg-stage-cancel-btn'
+                    >
+                      <X size={12} aria-hidden='true' />
+                      <span>{t('Cancel')}</span>
+                    </button>
                   </>
                 )}
                 {!isStageRunning && mode === 'image' && activePreviewImage && (
