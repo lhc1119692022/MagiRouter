@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -63,6 +64,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { getLobeIcon } from '@/lib/lobe-icon'
+import { resolveModelProvider } from '@/lib/model-provider'
 import {
   requireServerSuccess,
   createServerError,
@@ -70,7 +73,13 @@ import {
 } from '@/lib/server-error-message'
 import { invalidatePublishedStatusQueries } from '@/lib/status-query'
 
-import { createModel, updateModel, getModel, getVendors } from '../../api'
+import {
+  createModel,
+  createVendor,
+  updateModel,
+  getModel,
+  getVendors,
+} from '../../api'
 import { getNameRuleOptions } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
@@ -80,10 +89,13 @@ import {
   transformFormDataToModelPayload,
   type ModelFormValues,
 } from '../../lib/model-form'
-import type { Model } from '../../types'
+import type { Model, Vendor } from '../../types'
+import { invalidateVendorData } from '../../vendor-api'
+import { QuickVendorCreateDialog } from '../dialogs/quick-vendor-create-dialog'
 import { ModelConnections } from '../model-connections'
 import { ModelEndpointsEditor } from '../model-endpoints-editor'
 import { ModelTaskCapabilityField } from '../model-task-capability-field'
+import { ModelVideoConstraintsField } from '../model-video-constraints-field'
 
 export function ModelMutateDrawer(props: {
   open: boolean
@@ -115,6 +127,7 @@ export function ModelMutateDrawer(props: {
     null
   )
   const [closeConfirm, setCloseConfirm] = useState(false)
+  const [vendorDialogOpen, setVendorDialogOpen] = useState(false)
   const loadedKey = useRef('')
   const form = useForm({
     resolver: zodResolver(modelFormSchema),
@@ -130,6 +143,37 @@ export function ModelMutateDrawer(props: {
   const selectedVendor = vendors.find(
     (vendor) => vendor.id === form.watch('vendor_id')
   )
+  const watchedModelName = form.watch('model_name')
+  const suggestedProvider = watchedModelName
+    ? resolveModelProvider(watchedModelName)
+    : null
+  const matchingSavedVendor = suggestedProvider
+    ? vendors.find(
+        (vendor) =>
+          vendor.name.trim().toLowerCase() ===
+          suggestedProvider.name.trim().toLowerCase()
+      )
+    : undefined
+  const quickCreateVendor = useMutation({
+    mutationFn: async (preset: { name: string; icon: string }) => {
+      const response = await createVendor({
+        name: preset.name,
+        icon: preset.icon,
+      })
+      if (!response.success || !response.data) {
+        throw createServerError(response, t('Operation failed'))
+      }
+      return response.data
+    },
+    onSuccess: async (vendor) => {
+      await invalidateVendorData(queryClient)
+      form.setValue('vendor_id', vendor.id, { shouldDirty: true })
+      toast.success(t('Vendor created successfully'))
+    },
+    onError: (error) => {
+      toast.error(getServerErrorMessage(error, t('Operation failed')))
+    },
+  })
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
     queryFn: async () => {
@@ -152,6 +196,7 @@ export function ModelMutateDrawer(props: {
     setPricingDirty(false)
     setPendingPricingName(null)
     setCloseConfirm(false)
+    setVendorDialogOpen(false)
   }, [
     props.open,
     props.initialSection,
@@ -355,6 +400,21 @@ export function ModelMutateDrawer(props: {
 
                       <FormField
                         control={form.control}
+                        name='video_constraints'
+                        render={({ field }) => (
+                          <ModelVideoConstraintsField
+                            value={field.value}
+                            onChange={(constraints) =>
+                              form.setValue('video_constraints', constraints, {
+                                shouldDirty: true,
+                              })
+                            }
+                          />
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
                         name='description'
                         render={({ field }) => (
                           <FormItem>
@@ -397,12 +457,27 @@ export function ModelMutateDrawer(props: {
                         name='vendor_id'
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>{t('Vendor')}</FormLabel>
+                            <div className='flex items-center justify-between gap-2'>
+                              <FormLabel>{t('Vendor')}</FormLabel>
+                              <Button
+                                type='button'
+                                variant='ghost'
+                                size='sm'
+                                className='h-7 px-2 text-xs'
+                                onClick={() => setVendorDialogOpen(true)}
+                              >
+                                <Plus className='mr-1 size-3.5' />
+                                {t('Add Vendor')}
+                              </Button>
+                            </div>
                             <FormControl>
                               <Combobox
                                 options={vendors.map((vendor) => ({
                                   value: String(vendor.id),
                                   label: vendor.name,
+                                  icon: vendor.icon
+                                    ? getLobeIcon(vendor.icon, 16)
+                                    : undefined,
                                 }))}
                                 onValueChange={(value) =>
                                   field.onChange(
@@ -410,10 +485,58 @@ export function ModelMutateDrawer(props: {
                                   )
                                 }
                                 value={field.value ? String(field.value) : null}
+                                showSelectedIcon
                                 className='w-full'
                                 placeholder={t('Select vendor')}
                               />
                             </FormControl>
+                            {!field.value && suggestedProvider && (
+                              <div className='flex flex-wrap items-center gap-2 pt-1 text-xs'>
+                                <span className='text-muted-foreground inline-flex items-center gap-1.5'>
+                                  {getLobeIcon(suggestedProvider.icon, 14)}
+                                  {t('Detected vendor: {{vendor}}', {
+                                    vendor: suggestedProvider.name,
+                                  })}
+                                </span>
+                                {matchingSavedVendor ? (
+                                  <Button
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-6 px-2 text-xs'
+                                    onClick={() =>
+                                      form.setValue(
+                                        'vendor_id',
+                                        matchingSavedVendor.id,
+                                        { shouldDirty: true }
+                                      )
+                                    }
+                                  >
+                                    {t('Use {{vendor}}', {
+                                      vendor: matchingSavedVendor.name,
+                                    })}
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    type='button'
+                                    variant='outline'
+                                    size='sm'
+                                    className='h-6 px-2 text-xs'
+                                    disabled={quickCreateVendor.isPending}
+                                    onClick={() =>
+                                      quickCreateVendor.mutate({
+                                        name: suggestedProvider.name,
+                                        icon: suggestedProvider.icon,
+                                      })
+                                    }
+                                  >
+                                    {t('Create & select {{vendor}}', {
+                                      vendor: suggestedProvider.name,
+                                    })}
+                                  </Button>
+                                )}
+                              </div>
+                            )}
                             <FormMessage />
                           </FormItem>
                         )}
@@ -683,6 +806,21 @@ export function ModelMutateDrawer(props: {
           } else {
             props.onOpenChange(false)
           }
+        }}
+      />
+      <QuickVendorCreateDialog
+        open={vendorDialogOpen}
+        onOpenChange={setVendorDialogOpen}
+        initialValues={
+          !matchingSavedVendor && suggestedProvider
+            ? {
+                name: suggestedProvider.name,
+                icon: suggestedProvider.icon,
+              }
+            : null
+        }
+        onSaved={(vendor: Vendor) => {
+          form.setValue('vendor_id', vendor.id, { shouldDirty: true })
         }}
       />
     </>

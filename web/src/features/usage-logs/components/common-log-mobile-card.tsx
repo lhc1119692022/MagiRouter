@@ -32,7 +32,14 @@ import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import {
+  formatModelName,
+  getLogDurationSeconds,
+  getLogTokenSummary,
+  getLogTokensPerSecond,
+  logTokenName,
+  parseLogOther,
+} from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -136,19 +143,17 @@ export function CommonLogMobileCard<TData>(props: {
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
-  const cacheRead = other?.cache_tokens || 0
-  const cacheWrite =
-    (other?.cache_creation_tokens_5m || 0) +
-      (other?.cache_creation_tokens_1h || 0) ||
-    other?.cache_creation_tokens ||
-    0
+  const tokenSummary = getLogTokenSummary(log, other)
+  const cacheRead = tokenSummary.cacheReadTokens
+  const cacheWrite = tokenSummary.cacheWriteTokens
+  const displayInputTokens =
+    tokenSummary.isAdditiveInput && (cacheRead > 0 || cacheWrite > 0)
+      ? tokenSummary.totalInputTokens
+      : tokenSummary.promptTokens
   const showTokens =
-    displayable &&
-    props.cells.has('prompt_tokens') &&
-    (log.prompt_tokens > 0 ||
-      log.completion_tokens > 0 ||
-      cacheRead > 0 ||
-      cacheWrite > 0)
+    displayable && props.cells.has('prompt_tokens') && tokenSummary.hasTokens
+  const tokensPerSecond = getLogTokensPerSecond(log, other)
+  const durationSec = getLogDurationSeconds(log, other)
 
   return (
     <div className='min-w-0 space-y-2.5 text-sm leading-5'>
@@ -205,17 +210,13 @@ export function CommonLogMobileCard<TData>(props: {
                   isStream={log.is_stream}
                   isTask={other?.is_task === true}
                   isSyncTask={other?.task_sync === true}
-                  tokensPerSecond={
-                    log.use_time > 0 && log.completion_tokens > 0
-                      ? log.completion_tokens / log.use_time
-                      : null
-                  }
+                  tokensPerSecond={tokensPerSecond}
                   streamStatus={other?.stream_status}
                 />
               )}
               {props.cells.has('use_time') && (
                 <TimingMetricsCell
-                  useTimeSec={log.use_time}
+                  useTimeSec={durationSec}
                   completionTokens={log.completion_tokens}
                   frtMs={other?.frt}
                   isStream={log.is_stream}
@@ -303,7 +304,7 @@ export function CommonLogMobileCard<TData>(props: {
           <span>
             {t('Input')}{' '}
             <span className='text-foreground tabular-nums'>
-              {log.prompt_tokens.toLocaleString()}
+              {displayInputTokens.toLocaleString()}
             </span>
           </span>
           <span>

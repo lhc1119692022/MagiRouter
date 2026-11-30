@@ -1,3 +1,9 @@
+import {
+  encodeVideoConstraintDeclaration,
+  isVideoConstraintDeclaration,
+  type VideoModelConstraints,
+} from './video-model-constraints'
+
 export const MODEL_TASK_CAPABILITIES = [
   'speech-to-text',
   'text-to-image',
@@ -89,7 +95,11 @@ function isCategoryDeclaration(tag: string): boolean {
 }
 
 export function isModelCatalogDeclaration(tag: string): boolean {
-  return isCategoryDeclaration(tag) || isModelTaskDeclaration(tag)
+  return (
+    isCategoryDeclaration(tag) ||
+    isModelTaskDeclaration(tag) ||
+    isVideoConstraintDeclaration(tag)
+  )
 }
 
 export function hasConfiguredModelCategoryDeclaration(tags?: string): boolean {
@@ -167,11 +177,13 @@ export function getConfiguredModelCategories(
 export function encodeModelCategoryTags(
   ordinaryTags: readonly string[],
   categories?: readonly ModelCapabilityCategory[],
-  previousTags?: string
+  previousTags?: string,
+  videoConstraints?: VideoModelConstraints | null
 ): string {
   const previous =
     previousTags?.split(TAG_DELIMITER).map((tag) => tag.trim()) ?? []
   const legacy = previous.find(isModelTaskDeclaration)
+  const previousVideoConstraint = previous.find(isVideoConstraintDeclaration)
   const hasCategory = previous.some(isCategoryDeclaration)
   const tags: string[] = []
   const seen = new Set<string>()
@@ -199,6 +211,15 @@ export function encodeModelCategoryTags(
     ) {
       tags.push(CATEGORY_PREFIX + (codes || 'none'))
     }
+  }
+  if (videoConstraints === undefined) {
+    if (previousVideoConstraint) {
+      tags.push(previousVideoConstraint)
+    }
+  } else {
+    const encodedVideoConstraint =
+      encodeVideoConstraintDeclaration(videoConstraints)
+    if (encodedVideoConstraint) tags.push(encodedVideoConstraint)
   }
   return tags.filter(Boolean).join(',')
 }

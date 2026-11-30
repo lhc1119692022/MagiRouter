@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
 import {
-  type CSSProperties,
   type FocusEvent,
   useCallback,
   useEffect,
@@ -340,11 +339,6 @@ export function Hero(props: HeroProps) {
             className='showcase-shell'
             data-carousel-active={carouselEnabled ? 'true' : 'false'}
             data-carousel-paused={isCarouselPaused ? 'true' : 'false'}
-            style={
-              {
-                '--showcase-interval-ms': `${carouselIntervalSeconds * 1000}ms`,
-              } as CSSProperties
-            }
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
             onFocus={handleShowcaseFocus}
@@ -380,13 +374,6 @@ export function Hero(props: HeroProps) {
                     <path d='M8 13h5' />
                   </svg>
                   <span>语言模型</span>
-                  {carouselEnabled && activeCapability === 'text' && (
-                    <span
-                      key={`text-${rotationKey}`}
-                      className='showcase-tab-progress'
-                      aria-hidden='true'
-                    />
-                  )}
                 </button>
                 <button
                   type='button'
@@ -412,13 +399,6 @@ export function Hero(props: HeroProps) {
                     <path d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' />
                   </svg>
                   <span>图片生成</span>
-                  {carouselEnabled && activeCapability === 'image' && (
-                    <span
-                      key={`image-${rotationKey}`}
-                      className='showcase-tab-progress'
-                      aria-hidden='true'
-                    />
-                  )}
                 </button>
                 <button
                   type='button'
@@ -443,13 +423,6 @@ export function Hero(props: HeroProps) {
                     <path d='m10 9 5 3-5 3z' />
                   </svg>
                   <span>视频生成</span>
-                  {carouselEnabled && activeCapability === 'video' && (
-                    <span
-                      key={`video-${rotationKey}`}
-                      className='showcase-tab-progress'
-                      aria-hidden='true'
-                    />
-                  )}
                 </button>
                 <button
                   type='button'
@@ -477,13 +450,6 @@ export function Hero(props: HeroProps) {
                     <path d='M20 10v4' />
                   </svg>
                   <span>音频生成</span>
-                  {carouselEnabled && activeCapability === 'audio' && (
-                    <span
-                      key={`audio-${rotationKey}`}
-                      className='showcase-tab-progress'
-                      aria-hidden='true'
-                    />
-                  )}
                 </button>
               </div>
             </div>

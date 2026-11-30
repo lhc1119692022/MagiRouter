@@ -39,9 +39,17 @@ const image = z.strictObject({
 })
 const video = z.strictObject({
   videoTask: z.enum(['t2v', 'i2v', 'ref2v']).optional(),
-  resolution: z.enum(['480p', '720p', '1080p']).optional(),
-  aspectRatio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']).optional(),
-  duration: z.number().int().min(4).max(15).optional(),
+  resolution: z
+    .enum(['480p', '720p', '1080p', '4k', '480P', '720P', '1080P'])
+    .optional(),
+  aspectRatio: z
+    .enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'])
+    .optional(),
+  duration: z
+    .number()
+    .int()
+    .refine((value) => value === -1 || (value >= 1 && value <= 60))
+    .optional(),
   nativeAudio: z.boolean().optional(),
   cameraFixed: z.boolean().optional(),
 })
@@ -265,7 +273,7 @@ export function supportsStudioTask(
       if (task === 'edit') return false
       capability =
         task === 'i2v' || task === 'ref2v' ? 'image-to-video' : 'text-to-video'
-      compatible = ['openai-video', '/v1/video/generations']
+      compatible = ['openai-video', '/v1/videos', '/v1/video/generations']
       break
     case 'audio':
       capability = 'text-to-speech'

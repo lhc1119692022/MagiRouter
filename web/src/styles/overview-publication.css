@@ -1,44 +1,291 @@
+.overview-routes {
+  flex: 1;
+  container-type: inline-size;
+  container-name: route-lines;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--el-blue-500) 6%, var(--bg-elevated)) 0%,
+    var(--bg-elevated) 52%
+  );
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--el-blue-500) 16%, var(--ring-strong)),
+    var(--shadow-sm);
+}
+:is(.dark, html[data-theme='dark']) .overview-routes {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--el-blue-500) 10%, #161413) 0%,
+    #161413 54%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(96, 165, 250, 0.2),
+    var(--shadow-sm);
+}
 .overview-routes .dash-panel-head {
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
-.overview-routes .dash-route-url {
-  line-height: 14px;
+.overview-routes .dash-route-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.overview-routes .dash-route-note {
-  line-height: 16px;
+.overview-routes .dash-route-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--el-blue-500) 11%, transparent);
+  color: var(--el-blue-500);
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-head-icon {
+  background: color-mix(in srgb, #60a5fa 16%, transparent);
+  color: #60a5fa;
 }
 .overview-routes .dash-panel-link {
-  height: auto;
-  min-height: 24px;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  text-decoration: none;
+}
+.overview-routes .dash-panel-link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink-strong) 5%, transparent);
+  text-decoration: none;
+}
+.overview-routes .dash-route-list {
+  gap: 8px;
+}
+.overview-routes .dash-route-row {
+  position: relative;
+  gap: 12px;
+  padding: 11px 12px 11px 16px;
+  border-top: none;
+  border-radius: 12px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--el-blue-500) 6.5%, var(--bg-subtle)) 0%,
+    var(--bg-elevated) 78%
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--el-blue-500) 20%, var(--ring-color));
+  transition:
+    background-color 160ms var(--ease-default),
+    box-shadow 160ms var(--ease-default),
+    transform 160ms var(--ease-default);
+}
+.overview-routes .dash-route-row:first-child,
+.overview-routes .dash-route-row:last-child {
+  padding: 11px 12px 11px 16px;
+}
+.overview-routes .dash-route-row:hover,
+.overview-routes .dash-route-row:focus-within {
+  background: var(--bg-elevated);
+  box-shadow:
+    inset 0 0 0 1px
+      color-mix(in srgb, var(--el-blue-500) 46%, var(--ring-strong)),
+    0 6px 16px -6px rgba(43, 127, 255, 0.22);
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-row {
+  background: linear-gradient(
+    135deg,
+    rgba(59, 130, 246, 0.12) 0%,
+    rgba(255, 255, 255, 0.035) 75%
+  );
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.18);
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-row:hover,
+:is(.dark, html[data-theme='dark'])
+  .overview-routes
+  .dash-route-row:focus-within {
+  background: rgba(59, 130, 246, 0.15);
+  box-shadow:
+    inset 0 0 0 1px rgba(96, 165, 250, 0.44),
+    0 4px 14px -4px rgba(0, 0, 0, 0.45);
+}
+.overview-routes .dash-route-accent {
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  bottom: 10px;
+  width: 3.5px;
+  border-radius: 999px;
+  opacity: 0.95;
+}
+.overview-routes .dash-route-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  color: #0b2447;
+  text-decoration: none;
+  overflow: visible;
+  transition: color 140ms var(--ease-default);
+}
+.overview-routes .dash-route-url-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overview-routes .dash-route-url:hover {
+  color: #1d4ed8;
+}
+.overview-routes .dash-route-url:hover .dash-route-url-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.overview-routes .dash-route-url:focus-visible {
+  outline: 2px solid var(--el-blue-500);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-url {
+  color: #ffffff;
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-url:hover {
+  color: #93c5fd;
+}
+.overview-routes .dash-route-external {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--ink-subtle);
+  transition:
+    color 140ms var(--ease-default),
+    transform 140ms var(--ease-default);
+}
+.overview-routes .dash-route-row:hover .dash-route-external {
+  color: var(--el-blue-500);
+  transform: translate(1px, -1px);
+}
+:is(.dark, html[data-theme='dark'])
+  .overview-routes
+  .dash-route-row:hover
+  .dash-route-external {
+  color: #60a5fa;
+}
+.overview-routes .dash-route-note {
+  margin-top: 6px;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 18px;
 }
 .overview-routes .dash-route-actions button {
-  height: 26px;
+  height: 28px;
   border-radius: 999px;
   padding: 0 11px;
   font-size: 12px;
 }
-.overview-routes .dash-ping-badge {
-  font: 500 11px var(--font-mono);
-  white-space: nowrap;
+.overview-routes .dash-route-test-btn {
+  color: var(--ink-muted);
 }
-.overview-routes .dash-ping-badge[data-measured='true'] {
+.overview-routes .dash-route-test-btn:hover:not(:disabled) {
+  color: var(--ink-strong);
+}
+.overview-routes .dash-route-copy-btn {
+  gap: 5px;
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+}
+.overview-routes .dash-route-copy-btn .text-success {
+  color: #34d399;
+}
+:is(.dark, html[data-theme='dark'])
+  .overview-routes
+  .dash-route-copy-btn
+  .text-success {
   color: #047857;
 }
-html[data-theme='dark']
+.overview-routes .dash-ping-badge {
+  display: inline-flex;
+  align-items: center;
+  font: 500 11px var(--font-mono);
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+.overview-routes .dash-ping-badge[data-measured='true'] {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  color: #047857;
+  font-weight: 600;
+}
+.overview-routes .dash-ping-badge[data-testing='true'] {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--el-blue-500) 11%, transparent);
+  color: #1d4ed8;
+}
+.overview-routes .dash-ping-badge[data-error='true'] {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #e11d48 11%, transparent);
+  color: #be123c;
+}
+:is(.dark, html[data-theme='dark'])
   .overview-routes
   .dash-ping-badge[data-measured='true'] {
+  background: color-mix(in srgb, #34d399 16%, transparent);
   color: #6ee7b7;
+}
+:is(.dark, html[data-theme='dark'])
+  .overview-routes
+  .dash-ping-badge[data-testing='true'] {
+  background: color-mix(in srgb, #60a5fa 16%, transparent);
+  color: #93c5fd;
+}
+:is(.dark, html[data-theme='dark'])
+  .overview-routes
+  .dash-ping-badge[data-error='true'] {
+  background: color-mix(in srgb, #fb7185 16%, transparent);
+  color: #fda4af;
 }
 .overview-routes .dash-route-details {
   min-width: 0;
-  height: auto;
+  height: 20px;
   flex-shrink: 1;
-  gap: 3px;
-  padding: 0;
-  color: inherit;
-  font: inherit;
+  gap: 4px;
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
+  color: var(--ink-body);
+  font-size: 11.5px;
+  font-weight: 500;
   border: 0;
+  text-decoration: none;
+}
+.overview-routes .dash-route-details:hover {
+  color: var(--ink-strong);
+  box-shadow: inset 0 0 0 var(--hairline) var(--ring-strong);
+  text-decoration: none;
+}
+:is(.dark, html[data-theme='dark']) .overview-routes .dash-route-details {
+  background: rgba(255, 255, 255, 0.06);
+}
+@container route-lines (max-width: 340px) {
+  .overview-routes .dash-route-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .overview-routes .dash-route-actions {
+    justify-content: flex-end;
+  }
 }
 .overview-group-status .dash-group-status-list {
   display: flex;

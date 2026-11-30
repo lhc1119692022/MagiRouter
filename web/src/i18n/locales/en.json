@@ -10324,6 +10324,9 @@
     "Select low-ratio groups (< 1x)": "Select low-ratio groups (< 1x)",
     "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.": "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.",
     "Upstream quality inspection": "Upstream quality inspection",
-    "{{count}} excluded": "{{count}} excluded"
+    "{{count}} excluded": "{{count}} excluded",
+    "Detected vendor: {{vendor}}": "Detected vendor: {{vendor}}",
+    "Use {{vendor}}": "Use {{vendor}}",
+    "Create & select {{vendor}}": "Create & select {{vendor}}"
   }
 }

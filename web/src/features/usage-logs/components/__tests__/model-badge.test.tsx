@@ -200,6 +200,8 @@ const providers = [
       'llama2',
       'llama3',
       'meta-custom',
+      'muse',
+      'meta/muse',
       'meta/muse-spark-1.3-contributor',
       'muse-spark-1.3',
       'meta/muse-spark-1.2',
@@ -247,6 +249,7 @@ const providers = [
   },
   { category: 'Kling', models: ['kling-v2'] },
   { category: 'Vidu', models: ['vidu-q2'] },
+  { category: 'Sand.ai', models: ['magi-2', 'sand.ai/magi-2'] },
   { category: 'Suno', models: ['suno-v4'] },
   { category: 'Jimeng', models: ['jimeng-v3'] },
 ]

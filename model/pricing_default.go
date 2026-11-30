@@ -33,6 +33,13 @@ var defaultVendorRules = map[string]string{
 	"mistral":  "Mistral",
 	"grok":     "xAI",
 	"llama":    "Meta",
+	"muse-":    "Meta",
+	"muse_":    "Meta",
+	"sand.ai/": "Sand.ai",
+	"sandai/":  "Sand.ai",
+	"sand-ai/": "Sand.ai",
+	"magi-":    "Sand.ai",
+	"magi_":    "Sand.ai",
 	"doubao":   "字节跳动",
 	"kling":    "快手",
 	"jimeng":   "即梦",
@@ -59,7 +66,8 @@ var defaultVendorIcons = map[string]string{
 	"Jina":       "Jina",
 	"Mistral":    "Mistral.Color",
 	"xAI":        "XAI",
-	"Meta":       "Ollama",
+	"Meta":       "Meta.Color",
+	"Sand.ai":    "SandAI",
 	"字节跳动":       "Doubao.Color",
 	"快手":         "Kling.Color",
 	"即梦":         "Jimeng.Color",
@@ -90,11 +98,23 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 		// 匹配供应商
 		vendorID := 0
 		modelLower := strings.ToLower(modelName)
+		shortLower := modelLower
+		if slash := strings.LastIndex(shortLower, "/"); slash >= 0 {
+			shortLower = shortLower[slash+1:]
+		}
 		for _, pattern := range patterns {
 			vendorName := defaultVendorRules[pattern]
 			if strings.Contains(modelLower, pattern) {
 				vendorID = getDisplayVendor(vendorName, vendorMap)
 				break
+			}
+		}
+		if vendorID == 0 {
+			switch shortLower {
+			case "muse":
+				vendorID = getDisplayVendor("Meta", vendorMap)
+			case "magi":
+				vendorID = getDisplayVendor("Sand.ai", vendorMap)
 			}
 		}
 
@@ -123,6 +143,7 @@ var defaultVendorDisplayIDs = map[string]int{
 	"Mistral":    -1010,
 	"Moonshot":   -1011,
 	"OpenAI":     -1012,
+	"Sand.ai":    -1024,
 	"Vidu":       -1013,
 	"xAI":        -1014,
 	"即梦":         -1015,

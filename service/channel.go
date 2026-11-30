@@ -186,6 +186,7 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 
 func EnableChannel(channelId int, usingKey string, channelName string) {
 	ResetChannelFailureCount(channelId, usingKey)
+	ClearChannelPendingDisable(channelId)
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
 		monitorSetting := operation_setting.GetMonitorSetting()

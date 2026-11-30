@@ -98,6 +98,81 @@ func TestGetRandomSatisfiedChannelExcludesTriedSamePriorityPeers(t *testing.T) {
 	}
 }
 
+func TestGetRandomSatisfiedChannelExcludesAcrossPriorityTiers(t *testing.T) {
+	db := setupChannelSelectRuntimeDB(t)
+	weight := uint(100)
+	for _, spec := range []struct {
+		id       int
+		priority int64
+	}{
+		{id: 501, priority: 100},
+		{id: 502, priority: 50},
+		{id: 503, priority: 10},
+	} {
+		priority := spec.priority
+		ch := Channel{
+			Id:       spec.id,
+			Type:     constant.ChannelTypeOpenAI,
+			Key:      fmt.Sprintf("key-%d", spec.id),
+			Status:   common.ChannelStatusEnabled,
+			Name:     fmt.Sprintf("tier-%d", spec.id),
+			Models:   "gpt-tier-exclude-test",
+			Group:    "default",
+			Priority: &priority,
+			Weight:   &weight,
+		}
+		require.NoError(t, db.Create(&ch).Error)
+		require.NoError(t, db.Create(&Ability{
+			Group:     "default",
+			Model:     "gpt-tier-exclude-test",
+			ChannelId: spec.id,
+			Enabled:   true,
+			Priority:  &priority,
+			Weight:    weight,
+		}).Error)
+	}
+
+	cases := []struct {
+		name     string
+		retry    int
+		excluded []int
+		wantID   int
+	}{
+		{name: "exclude top tier", retry: 1, excluded: []int{501}, wantID: 502},
+		{name: "exclude top two tiers", retry: 2, excluded: []int{501, 502}, wantID: 503},
+		{name: "exclude middle sticky channel picks top untried", retry: 1, excluded: []int{502}, wantID: 501},
+		{name: "exclude middle then top picks lowest untried", retry: 2, excluded: []int{502, 501}, wantID: 503},
+	}
+
+	for _, cached := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cache=%t", cached), func(t *testing.T) {
+			common.MemoryCacheEnabled = cached
+			if cached {
+				InitChannelCache()
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					filters := []dto.ChannelFilter{{
+						Kind:              dto.FilterExcludeChannelIDs,
+						ExcludeChannelIDs: tc.excluded,
+					}}
+					selected, err := GetRandomSatisfiedChannel("default", "gpt-tier-exclude-test", tc.retry, filters)
+					require.NoError(t, err)
+					require.NotNil(t, selected)
+					assert.Equal(t, tc.wantID, selected.Id)
+				})
+			}
+			allExcluded := []dto.ChannelFilter{{
+				Kind:              dto.FilterExcludeChannelIDs,
+				ExcludeChannelIDs: []int{501, 502, 503},
+			}}
+			fallback, err := GetRandomSatisfiedChannel("default", "gpt-tier-exclude-test", 3, allExcluded)
+			require.NoError(t, err)
+			require.NotNil(t, fallback)
+		})
+	}
+}
+
 func TestGetRandomSatisfiedChannelPrefersFastPeerOverSoftDemotedPeer(t *testing.T) {
 	db := setupChannelSelectRuntimeDB(t)
 	priority := int64(100)
@@ -288,4 +363,74 @@ func TestGetEnabledKeyWithPreferredPollingAdvancesCachedIndexConcurrently(t *tes
 	assert.Equal(t, 30, counts[0])
 	assert.Equal(t, 30, counts[1])
 	assert.Equal(t, 30, counts[2])
+}
+
+func TestGetRandomSatisfiedChannel_MultiTierPriorityExclusion(t *testing.T) {
+	db := setupChannelSelectRuntimeDB(t)
+	tiers := []struct {
+		id       int
+		priority int64
+	}{
+		{id: 501, priority: 100},
+		{id: 502, priority: 50},
+		{id: 503, priority: 10},
+	}
+	for _, tier := range tiers {
+		priority := tier.priority
+		require.NoError(t, db.Create(&Channel{
+			Id:       tier.id,
+			Type:     constant.ChannelTypeOpenAI,
+			Key:      "sk-test",
+			Status:   common.ChannelStatusEnabled,
+			Name:     "tier-channel",
+			Models:   "gpt-tier-test",
+			Group:    "default",
+			Priority: &priority,
+		}).Error)
+		require.NoError(t, db.Create(&Ability{
+			Group:     "default",
+			Model:     "gpt-tier-test",
+			ChannelId: tier.id,
+			Enabled:   true,
+			Priority:  &priority,
+			Weight:    100,
+		}).Error)
+	}
+
+	for _, cacheEnabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "cache=true", false: "cache=false"}[cacheEnabled], func(t *testing.T) {
+			common.MemoryCacheEnabled = cacheEnabled
+			if cacheEnabled {
+				InitChannelCache()
+			}
+
+			exclude := func(ids ...int) []dto.ChannelFilter {
+				return []dto.ChannelFilter{{Kind: dto.FilterExcludeChannelIDs, ExcludeChannelIDs: ids}}
+			}
+
+			ch, err := GetRandomSatisfiedChannel("default", "gpt-tier-test", 0, exclude(501))
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, 502, ch.Id)
+
+			ch, err = GetRandomSatisfiedChannel("default", "gpt-tier-test", 0, exclude(501, 502))
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, 503, ch.Id)
+
+			ch, err = GetRandomSatisfiedChannel("default", "gpt-tier-test", 0, exclude(502))
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, 501, ch.Id)
+
+			ch, err = GetRandomSatisfiedChannel("default", "gpt-tier-test", 0, exclude(502, 501))
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, 503, ch.Id)
+
+			ch, err = GetRandomSatisfiedChannel("default", "gpt-tier-test", 0, exclude(501, 502, 503))
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+		})
+	}
 }

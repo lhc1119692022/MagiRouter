@@ -5,7 +5,11 @@ import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatNumber } from '@/lib/format'
 
 import type { UsageLog } from '../../data/schema'
-import { getTieredBillingSummary, hasToolSurcharge } from '../../lib/format'
+import {
+  getLogTokenSummary,
+  getTieredBillingSummary,
+  hasToolSurcharge,
+} from '../../lib/format'
 import { isPerCallBilling } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
 
@@ -44,16 +48,30 @@ export function TokenBillingTooltipContent(props: {
     ? userGroupRatio
     : other?.group_ratio
 
-  const rows: Array<{ label: string; value: string }> = [
-    {
+  const tokenSummary = getLogTokenSummary(log, other)
+  const showTotalInput =
+    tokenSummary.isAdditiveInput &&
+    tokenSummary.totalInputTokens > log.prompt_tokens
+  const rows: Array<{ label: string; value: string }> = []
+  if (showTotalInput) {
+    rows.push({
+      label: t('Total Input'),
+      value: formatNumber(tokenSummary.totalInputTokens, locale),
+    })
+    rows.push({
+      label: t('Uncached Input'),
+      value: formatNumber(log.prompt_tokens, locale),
+    })
+  } else {
+    rows.push({
       label: t('Prompt Tokens'),
       value: formatNumber(log.prompt_tokens, locale),
-    },
-    {
-      label: t('Completion Tokens'),
-      value: formatNumber(log.completion_tokens, locale),
-    },
-  ]
+    })
+  }
+  rows.push({
+    label: t('Completion Tokens'),
+    value: formatNumber(log.completion_tokens, locale),
+  })
 
   if (props.cacheReadTokens > 0 || props.cachePct > 0) {
     rows.push({

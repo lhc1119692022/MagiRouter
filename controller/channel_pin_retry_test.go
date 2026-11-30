@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/dto"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -174,13 +175,13 @@ func TestChannelAffinityRetryPriorities(t *testing.T) {
 				}{
 					{name: "ordinary routing", mode: "off", retries: 2, want: []int{24, 27, 30}},
 					{name: "affinity miss", mode: "prefer", retries: 2, want: []int{24, 27, 30}},
-					{name: "affinity hit", mode: "prefer", binding: 27, retries: 2, want: []int{27, 24, 27}},
+					{name: "affinity hit", mode: "prefer", binding: 27, retries: 2, want: []int{27, 24, 30}},
 					{name: "no retry budget", mode: "prefer", binding: 27, want: []int{27}},
 					{name: "one retry", mode: "prefer", binding: 27, retries: 1, want: []int{27, 24}},
 					{name: "strict session", mode: "strict", binding: 27, retries: 2, want: []int{27}},
 					{name: "auto group", mode: "prefer", binding: 27, retries: 1, autoGroups: []string{"default", "vip"}, want: []int{27, 24}},
 					{name: "cross group", mode: "prefer", binding: 27, retries: 1, autoGroups: []string{"default", "vip"}, crossGroup: true, want: []int{27, 24, 34, 37}},
-					{name: "skip empty group", mode: "prefer", binding: 27, retries: 1, autoGroups: []string{"empty", "default"}, want: []int{27, 24, 27}},
+					{name: "skip empty group", mode: "prefer", binding: 27, retries: 1, autoGroups: []string{"empty", "default"}, want: []int{27, 24, 30}},
 				} {
 					t.Run(fmt.Sprintf("cache=%t/%s", cached, tc.name), func(t *testing.T) {
 						common.RetryTimes = tc.retries
@@ -331,4 +332,138 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStickyChannelBypassWhenUnhealthyAndCrossGroupRetryNoReaffinity(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	service.ResetAllChannelFailureCountsForTest()
+	t.Cleanup(service.ResetAllChannelFailureCountsForTest)
+
+	db := modelManagementDB(t, "sqlite", "")
+	previousMemoryCache := common.MemoryCacheEnabled
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousMemoryCache })
+	common.MemoryCacheEnabled = true
+
+	channels := []model.Channel{
+		{Id: 301, Name: "sticky-primary", Type: 1, Key: "sk-1", Status: common.ChannelStatusEnabled, Models: "sticky-model,solo-model", Group: "default", Priority: common.GetPointer(int64(100))},
+		{Id: 302, Name: "healthy-peer", Type: 1, Key: "sk-2", Status: common.ChannelStatusEnabled, Models: "sticky-model", Group: "default", Priority: common.GetPointer(int64(50))},
+	}
+	for i := range channels {
+		require.NoError(t, db.Create(&channels[i]).Error)
+		require.NoError(t, channels[i].AddAbilities(db))
+	}
+	model.InitChannelCache()
+
+	affinity := operation_setting.GetChannelAffinitySetting()
+	previousAffinity := *affinity
+	t.Cleanup(func() { *affinity = previousAffinity })
+	*affinity = operation_setting.ChannelAffinitySetting{
+		Enabled:         true,
+		SessionMode:     "prefer",
+		SwitchOnSuccess: true,
+		Rules: []operation_setting.ChannelAffinityRule{
+			{
+				Name:            "sticky-health-rule",
+				ModelRegex:      []string{"^sticky-model$", "^solo-model$"},
+				KeySources:      []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+				SessionMode:     "prefer",
+				IncludeRuleName: true,
+			},
+		},
+	}
+
+	seedBinding := func(modelName, sessionID string) *gin.Context {
+		seed := newPinRetryContext()
+		seed.Request.Header.Set("X-Session", sessionID)
+		_, _ = service.GetPreferredChannelByAffinity(seed, modelName, "default")
+		seed.Set("channel_id", 301)
+		service.RecordChannelAffinity(seed, 301)
+		t.Cleanup(func() { service.ClearCurrentChannelAffinityCache(seed) })
+		return seed
+	}
+
+	for _, unhealthyCase := range []struct {
+		name  string
+		setup func()
+		clean func()
+	}{
+		{
+			name:  "pending disable bypasses to peer",
+			setup: func() { service.MarkChannelPendingDisable(301) },
+			clean: func() { service.ClearChannelPendingDisable(301) },
+		},
+		{
+			name:  "failure streak bypasses to peer",
+			setup: func() { service.RecordChannelFailure(301, false, "") },
+			clean: func() { service.ResetChannelFailureCount(301, "") },
+		},
+		{
+			name: "soft demoted bypasses to peer",
+			setup: func() {
+				channelrouting.ResetForTest()
+				for range 3 {
+					channelrouting.RecordAttempt(301, channelrouting.AttemptSample{TtftMs: 0, LatencyMs: 30000, Success: false, IsTimeout: true})
+				}
+			},
+			clean: func() { channelrouting.ResetForTest() },
+		},
+	} {
+		t.Run(unhealthyCase.name, func(t *testing.T) {
+			unhealthyCase.setup()
+			defer unhealthyCase.clean()
+
+			sessionID := "session-" + strings.ReplaceAll(unhealthyCase.name, " ", "-")
+			seed := seedBinding("sticky-model", sessionID)
+
+			reqCtx := newPinRetryContext()
+			reqCtx.Request.Header.Set("X-Session", sessionID)
+			selected, _, apiErr := service.SelectChannelForRequest(reqCtx, "sticky-model", &service.RetryParam{
+				Ctx:        reqCtx,
+				TokenGroup: "default",
+				ModelName:  "sticky-model",
+			})
+			require.Nil(t, apiErr)
+			require.NotNil(t, selected)
+			assert.Equal(t, 302, selected.Id)
+
+			_, stillBound := service.GetPreferredChannelByAffinity(seed, "sticky-model", "default")
+			assert.False(t, stillBound, "bypassing unhealthy sticky channel must evict stale affinity")
+		})
+	}
+
+	t.Run("single channel group keeps unhealthy sticky channel", func(t *testing.T) {
+		service.RecordChannelFailure(301, false, "")
+		defer service.ResetChannelFailureCount(301, "")
+
+		sessionID := "session-solo"
+		_ = seedBinding("solo-model", sessionID)
+
+		reqCtx := newPinRetryContext()
+		reqCtx.Request.Header.Set("X-Session", sessionID)
+		selected, _, apiErr := service.SelectChannelForRequest(reqCtx, "solo-model", &service.RetryParam{
+			Ctx:        reqCtx,
+			TokenGroup: "default",
+			ModelName:  "solo-model",
+		})
+		require.Nil(t, apiErr)
+		require.NotNil(t, selected)
+		assert.Equal(t, 301, selected.Id)
+	})
+
+	t.Run("cross group retry reset with use_channel does not re-enter affinity", func(t *testing.T) {
+		sessionID := "session-cross-group"
+		_ = seedBinding("sticky-model", sessionID)
+
+		reqCtx := newPinRetryContext()
+		reqCtx.Request.Header.Set("X-Session", sessionID)
+		service.AppendUsedChannel(reqCtx, 301)
+		selected, _, apiErr := service.SelectChannelForRequest(reqCtx, "sticky-model", &service.RetryParam{
+			Ctx:        reqCtx,
+			TokenGroup: "default",
+			ModelName:  "sticky-model",
+		})
+		require.Nil(t, apiErr)
+		require.NotNil(t, selected)
+		assert.Equal(t, 302, selected.Id)
+	})
 }

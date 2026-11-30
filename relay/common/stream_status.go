@@ -1,6 +1,7 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -210,9 +211,73 @@ func (s *StreamStatus) IsNormalEnd() bool {
 	if s == nil {
 		return true
 	}
+	s.mu.Lock()
+	expectsTerminal := s.expectsTerminal
+	response := s.response
+	s.mu.Unlock()
+	if s.EndReason == StreamEndReasonEOF && expectsTerminal && response == ResponseOutcomeUnknown {
+		return false
+	}
 	return s.EndReason == StreamEndReasonDone ||
 		s.EndReason == StreamEndReasonEOF ||
 		s.EndReason == StreamEndReasonHandlerStop
+}
+
+// UpstreamFailure reports whether the stream failed due to an upstream/transport
+// issue (timeout, scanner error, premature EOF without terminal event, or 5xx/408
+// response failure), excluding client disconnects and non-5xx client rejections.
+func (s *StreamStatus) UpstreamFailure() (failed bool, isTimeout bool, statusCode int, err error) {
+	if s == nil {
+		return false, false, 0, nil
+	}
+	if s.EndReason == StreamEndReasonClientGone {
+		return false, false, 0, nil
+	}
+	s.mu.Lock()
+	expectsTerminal := s.expectsTerminal
+	response := s.response
+	errorStatus := s.errorStatus
+	errorCode := s.errorCode
+	errorType := s.errorType
+	s.mu.Unlock()
+
+	switch s.EndReason {
+	case StreamEndReasonTimeout:
+		err := s.EndError
+		if err == nil {
+			err = errors.New("upstream stream timed out")
+		}
+		return true, true, 504, err
+	case StreamEndReasonScannerErr, StreamEndReasonPanic, StreamEndReasonPingFail:
+		err := s.EndError
+		if err == nil {
+			err = fmt.Errorf("upstream stream ended abnormally (%s)", s.EndReason)
+		}
+		return true, false, 502, err
+	case StreamEndReasonEOF:
+		if expectsTerminal && response == ResponseOutcomeUnknown {
+			err := s.EndError
+			if err == nil {
+				err = errors.New("upstream stream ended before terminal event")
+			}
+			return true, false, 502, err
+		}
+	}
+	if response == ResponseOutcomeFailed {
+		if errorStatus >= 500 || errorStatus == 408 || errorStatus == 0 {
+			status := errorStatus
+			if status == 0 {
+				status = 502
+			}
+			isTimeout := status == 504 || status == 408
+			msg := "upstream stream response failed"
+			if errorCode != "" || errorType != "" {
+				msg = fmt.Sprintf("upstream stream response failed (type=%s code=%s)", errorType, errorCode)
+			}
+			return true, isTimeout, status, errors.New(msg)
+		}
+	}
+	return false, false, 0, nil
 }
 
 func (s *StreamStatus) Summary() string {

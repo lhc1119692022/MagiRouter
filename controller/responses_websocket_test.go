@@ -21,12 +21,14 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -497,6 +499,164 @@ func TestResponsesInterruptedStreamHealth(t *testing.T) {
 			assert.Zero(t, successes)
 		})
 	}
+}
+
+func TestResponsesMidStreamDropAndWebSocketDisconnectRecordFailuresAndEvictAffinity(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	service.ResetAllChannelFailureCountsForTest()
+	channelrouting.ResetForTest()
+	t.Cleanup(func() {
+		service.ResetAllChannelFailureCountsForTest()
+		channelrouting.ResetForTest()
+	})
+
+	monitor := operation_setting.GetMonitorSetting()
+	previousThreshold := monitor.ConsecutiveFailureDisableThreshold
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	monitor.ConsecutiveFailureDisableThreshold = 5
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() {
+		monitor.ConsecutiveFailureDisableThreshold = previousThreshold
+		common.AutomaticDisableChannelEnabled = previousAutoDisable
+	})
+
+	affinity := operation_setting.GetChannelAffinitySetting()
+	previousAffinity := *affinity
+	t.Cleanup(func() { *affinity = previousAffinity })
+	*affinity = operation_setting.ChannelAffinitySetting{
+		Enabled:         true,
+		SessionMode:     "prefer",
+		SwitchOnSuccess: true,
+		Rules: []operation_setting.ChannelAffinityRule{
+			{
+				Name:            "ws-and-sse-drop-rule",
+				ModelRegex:      []string{"^ws-billing$"},
+				KeySources:      []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+				SessionMode:     "prefer",
+				IncludeRuleName: true,
+			},
+		},
+	}
+
+	t.Run("http mid-stream upstream SSE drop increments failure and evicts affinity", func(t *testing.T) {
+		service.ResetAllChannelFailureCountsForTest()
+		channelrouting.ResetForTest()
+
+		fixture := newResponsesWSBillingTest(t, `tier("base", p * 2)`, func(*websocket.Conn, *http.Request) {})
+		require.NoError(t, model.DB.Model(fixture.channel).Update("auto_ban", 1).Error)
+		fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_drop\",\"status\":\"in_progress\"}}\n\n")
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			if hj, ok := w.(http.Hijacker); ok {
+				conn, _, err := hj.Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			}
+		}
+
+		sessionID := "sse-drop-session"
+		seed, _ := gin.CreateTestContext(httptest.NewRecorder())
+		seed.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		seed.Request.Header.Set("X-Session", sessionID)
+		_, _ = service.GetPreferredChannelByAffinity(seed, "ws-billing", "default")
+		seed.Set("channel_id", fixture.channel.Id)
+		service.RecordChannelAffinity(seed, fixture.channel.Id)
+		t.Cleanup(func() { service.ClearCurrentChannelAffinityCache(seed) })
+
+		req, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello","stream":true}`))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Session", sessionID)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		select {
+		case <-fixture.httpDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("HTTP request did not finish")
+		}
+		fixture.closeAndWait(t)
+
+		assert.True(t, service.HasChannelFailureCount(fixture.channel.Id), "mid-stream SSE drop must increment channel failure count")
+		_, stillBound := service.GetPreferredChannelByAffinity(seed, "ws-billing", "default")
+		assert.False(t, stillBound, "mid-stream SSE drop must evict sticky affinity instead of rebinding on HTTP 200")
+	})
+
+	t.Run("websocket upstream disconnect records failure and evicts affinity", func(t *testing.T) {
+		service.ResetAllChannelFailureCountsForTest()
+		channelrouting.ResetForTest()
+
+		affinity.Enabled = true
+		fixture := newResponsesWSBillingTest(t, `tier("base", p * 2)`, func(ws *websocket.Conn, _ *http.Request) {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				return
+			}
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_ws_drop","status":"in_progress"}}`))
+			_ = ws.UnderlyingConn().Close()
+		})
+		require.NoError(t, model.DB.Model(fixture.channel).Update("auto_ban", 1).Error)
+
+		sessionID := "ws-drop-session"
+		seed, _ := gin.CreateTestContext(httptest.NewRecorder())
+		seed.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+		seed.Request.Header.Set("X-Session", sessionID)
+		_, _ = service.GetPreferredChannelByAffinity(seed, "ws-billing", "default")
+		seed.Set("channel_id", fixture.channel.Id)
+		service.RecordChannelAffinity(seed, fixture.channel.Id)
+		t.Cleanup(func() { service.ClearCurrentChannelAffinityCache(seed) })
+
+		// Reuse fixture's own websocket after setting the header on a dedicated engine?
+		// Instead, dial with a fresh client using the session header on a separate route-safe server,
+		// or close fixture.client first? No, fixture.done is closed on the first WS disconnect, so
+		// we wait on a separate gin engine that handles the WS call cleanly without double-closing fixture.done.
+		wsDone := make(chan struct{})
+		wsEngine := gin.New()
+		wsEngine.GET("/v1/responses", middleware.TokenAuth(), func(c *gin.Context) {
+			defer close(wsDone)
+			c.Set(common.RequestIdKey, "responses-ws-drop-test")
+			ResponsesWebSocket(c)
+		})
+		wsServer := httptest.NewServer(wsEngine)
+		defer wsServer.Close()
+
+		client2, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsServer.URL, "http")+"/v1/responses", http.Header{
+			"Authorization": []string{"Bearer sk-" + fixture.token.Key},
+			"X-Session":     []string{sessionID},
+		})
+		require.NoError(t, err)
+		defer client2.Close()
+
+		require.NoError(t, client2.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
+		assert.Equal(t, "response.created", readResponsesWSTestEvent(t, client2)["type"])
+		require.NoError(t, client2.SetReadDeadline(time.Now().Add(3*time.Second)))
+		_, _, readErr := client2.ReadMessage()
+		require.Error(t, readErr)
+		select {
+		case <-wsDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("WS handler did not exit after upstream disconnect")
+		}
+
+		require.Eventually(t, func() bool {
+			return service.HasChannelFailureCount(fixture.channel.Id)
+		}, 2*time.Second, 20*time.Millisecond, "WS upstream disconnect must increment channel failure count")
+
+		snap, ok := channelrouting.GetSnapshot(fixture.channel.Id)
+		require.True(t, ok)
+		assert.Greater(t, snap.ErrorRate, 0.0, "WS upstream disconnect must record failed runtime attempt")
+
+		_, stillBound := service.GetPreferredChannelByAffinity(seed, "ws-billing", "default")
+		assert.False(t, stillBound, "WS upstream disconnect must evict sticky affinity")
+
+		fixture.closeAndWait(t)
+	})
 }
 
 func readResponsesWSTestEvent(t *testing.T, client *websocket.Conn) map[string]any {

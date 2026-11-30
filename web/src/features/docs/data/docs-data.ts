@@ -155,6 +155,18 @@ const DOCS_FAMILY_RULES: Array<{
   { test: /^kling/i, name: 'Kling 系列', vendor: 'Kuaishou', cap: 'video' },
   { test: /^veo/i, name: 'Veo 系列', vendor: 'Google', cap: 'video' },
   {
+    test: /^(?:sand\.ai\/|sandai\/|sand-ai\/)?magi(?:$|[-_.:0-9])/i,
+    name: 'Magi 系列',
+    vendor: 'Sand.ai',
+    cap: 'video',
+  },
+  {
+    test: /^(?:meta\/)?muse(?:$|[-_.:0-9])/i,
+    name: 'Muse 系列',
+    vendor: 'Meta',
+    cap: 'video',
+  },
+  {
     test: /^(minimax|hailuo)/i,
     name: 'MiniMax 系列',
     vendor: 'MiniMax',

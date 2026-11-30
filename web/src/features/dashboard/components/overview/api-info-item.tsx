@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown } from 'lucide-react'
+import { ArrowUpRight, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -55,15 +55,20 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
 
   return (
     <div className='dash-route-row' role='group' aria-label={item.route}>
+      <span
+        aria-hidden='true'
+        className={cn('dash-route-accent', getBgColorClass(item.color))}
+      />
       <div className='dash-route-info'>
         <a
-          className='dash-route-url block hover:underline'
+          className='dash-route-url'
           href={item.url}
           target='_blank'
           rel='noopener noreferrer'
           title={t('Open in New Tab')}
         >
-          {item.url}
+          <span className='dash-route-url-text'>{item.url}</span>
+          <ArrowUpRight className='dash-route-external' aria-hidden='true' />
         </a>
         <div className='dash-route-note'>
           <Popover>
@@ -107,6 +112,8 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           <span
             className='dash-ping-badge tabular-nums'
             data-measured={typeof status?.latency === 'number'}
+            data-testing={Boolean(status?.testing)}
+            data-error={Boolean(status?.error)}
             aria-live='polite'
             title={t('Browser round trip; not model latency.')}
           >
@@ -119,7 +126,7 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           variant='ghost'
           size='sm'
           disabled={status?.testing}
-          className='el-btn el-btn-xs el-btn-ghost'
+          className='el-btn el-btn-xs el-btn-ghost dash-route-test-btn'
           onClick={() => props.onTest(item.url)}
         >
           {t('Test latency')}
@@ -127,10 +134,10 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
         <CopyButton
           value={item.url}
           aria-label={t('Copy')}
-          variant='outline'
+          variant='default'
           size='sm'
-          className='el-btn el-btn-xs el-btn-white'
-          iconClassName='hidden'
+          className='el-btn el-btn-xs el-btn-primary dash-route-copy-btn'
+          iconClassName='size-3'
         >
           {t('Copy')}
         </CopyButton>

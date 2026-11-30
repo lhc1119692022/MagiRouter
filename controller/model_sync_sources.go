@@ -61,6 +61,7 @@ var canonicalVendors = []canonicalVendorSpec{
 	{Key: "mistral", ZHName: "Mistral", ENName: "Mistral", VendorIcon: "Mistral.Color", ModelIcon: "Mistral.Color", Aliases: []string{"mistral", "mistralai", "mistral ai"}},
 	{Key: "cohere", ZHName: "Cohere", ENName: "Cohere", VendorIcon: "Cohere.Color", ModelIcon: "Cohere.Color", Aliases: []string{"cohere"}},
 	{Key: "meta", ZHName: "Meta", ENName: "Meta", VendorIcon: "Meta.Color", ModelIcon: "Meta.Color", Aliases: []string{"meta", "meta-llama"}},
+	{Key: "sandai", ZHName: "Sand.ai", ENName: "Sand.ai", VendorIcon: "SandAI", ModelIcon: "SandAI", Aliases: []string{"sandai", "sand.ai", "sand-ai", "sand ai"}},
 	{Key: "perplexity", ZHName: "Perplexity", ENName: "Perplexity", VendorIcon: "Perplexity.Color", ModelIcon: "Perplexity.Color", Aliases: []string{"perplexity"}},
 	{Key: "stepfun", ZHName: "StepFun", ENName: "StepFun", VendorIcon: "Stepfun", ModelIcon: "Stepfun", Aliases: []string{"stepfun", "stepfun (china)", "stepfun (global)", "stepfun step plan (china)"}},
 	{Key: "baichuan", ZHName: "Baichuan", ENName: "Baichuan", VendorIcon: "Baichuan.Color", ModelIcon: "Baichuan.Color", Aliases: []string{"baichuan"}},
@@ -136,6 +137,9 @@ var modelsDevFirstPartyProviders = map[string]string{
 	"cohere":            "cohere",
 	"perplexity":        "perplexity",
 	"meta":              "meta",
+	"sandai":            "sandai",
+	"sand-ai":           "sandai",
+	"sand.ai":           "sandai",
 	"stepfun":           "stepfun",
 	"stepfun-ai":        "stepfun",
 	"black-forest-labs": "bfl",
@@ -163,6 +167,9 @@ var openRouterFirstPartyPrefixes = map[string]string{
 	"cohere":            "cohere",
 	"meta":              "meta",
 	"meta-llama":        "meta",
+	"sandai":            "sandai",
+	"sand-ai":           "sandai",
+	"sand.ai":           "sandai",
 	"perplexity":        "perplexity",
 	"stepfun":           "stepfun",
 	"baichuan":          "baichuan",
@@ -272,8 +279,16 @@ func inferFirstPartyKeyByModelName(modelName string) string {
 	case strings.HasPrefix(lower, "llama-"),
 		strings.HasPrefix(lower, "llama3"),
 		strings.HasPrefix(lower, "llama4"),
-		strings.HasPrefix(lower, "muse-"):
+		lower == "muse",
+		strings.HasPrefix(lower, "muse-"),
+		strings.HasPrefix(lower, "muse_"),
+		strings.HasPrefix(lower, "muse."):
 		return "meta"
+	case lower == "magi",
+		strings.HasPrefix(lower, "magi-"),
+		strings.HasPrefix(lower, "magi_"),
+		strings.HasPrefix(lower, "magi."):
+		return "sandai"
 	case strings.HasPrefix(lower, "sonar"):
 		return "perplexity"
 	case strings.HasPrefix(lower, "step-"):

@@ -295,9 +295,23 @@ func GetChannel(
 		abilities = filterAbilitiesByConstraints(abilities, model, filters)
 	}
 	if len(abilities) > 0 {
+		pool := abilities
+		useUntriedHighestTier := false
+		if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 {
+			untried := make([]Ability, 0, len(abilities))
+			for _, ability := range abilities {
+				if _, tried := excluded[ability.ChannelId]; !tried {
+					untried = append(untried, ability)
+				}
+			}
+			if len(untried) > 0 {
+				pool = untried
+				useUntriedHighestTier = true
+			}
+		}
 		priorities := make([]int64, 0)
 		seen := make(map[int64]bool)
-		for _, ability := range abilities {
+		for _, ability := range pool {
 			priority := int64(0)
 			if ability.Priority != nil {
 				priority = *ability.Priority
@@ -308,24 +322,20 @@ func GetChannel(
 			}
 		}
 		sort.Slice(priorities, func(i, j int) bool { return priorities[i] > priorities[j] })
-		if retry >= len(priorities) {
-			retry = len(priorities) - 1
+		tierIdx := 0
+		if !useUntriedHighestTier {
+			tierIdx = retry
+			if tierIdx >= len(priorities) {
+				tierIdx = len(priorities) - 1
+			}
+			if tierIdx < 0 {
+				tierIdx = 0
+			}
 		}
-		targetPriority := priorities[retry]
-		abilities = lo.Filter(abilities, func(ability Ability, _ int) bool {
+		targetPriority := priorities[tierIdx]
+		abilities = lo.Filter(pool, func(ability Ability, _ int) bool {
 			return ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
 		})
-		if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 && len(abilities) > 1 {
-			untried := make([]Ability, 0, len(abilities))
-			for _, ability := range abilities {
-				if _, tried := excluded[ability.ChannelId]; !tried {
-					untried = append(untried, ability)
-				}
-			}
-			if len(untried) > 0 {
-				abilities = untried
-			}
-		}
 	}
 	channel := Channel{}
 	if len(abilities) > 0 {

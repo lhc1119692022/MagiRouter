@@ -301,7 +301,9 @@ export function inferCatalogModality(model: {
     lower.includes('kling') ||
     lower.includes('veo') ||
     lower.includes('sora') ||
-    lower.includes('hailuo')
+    lower.includes('hailuo') ||
+    /(?:^|[\s/.:])magi(?:$|[\s-_.:0-9])/.test(lower) ||
+    /(?:^|[\s/.:])muse(?:$|[\s-_.:0-9])/.test(lower)
   ) {
     return 'video'
   }

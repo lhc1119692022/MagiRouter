@@ -773,3 +773,30 @@ func TestResponsesWSErrorAttribution(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesWSClearTargetRemovesClosedTargetAndIgnoresOther(t *testing.T) {
+	target1, peer1, cleanup1 := newTestWebSocketPair(t)
+	defer cleanup1()
+	target2, peer2, cleanup2 := newTestWebSocketPair(t)
+	defer cleanup2()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	session := &responsesWSSession{ctx: ctx, cancel: cancel}
+	require.True(t, session.setTarget(target1))
+	assert.Equal(t, target1, session.getTarget())
+
+	// Clearing an unrelated target does not overwrite the active target.
+	session.clearTarget(target2)
+	assert.Equal(t, target1, session.getTarget())
+	_ = peer2.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	_, _, err := peer2.ReadMessage()
+	assert.Error(t, err)
+
+	// Clearing the active target resets s.target to nil and closes it so retry can redial.
+	session.clearTarget(target1)
+	assert.Nil(t, session.getTarget())
+	_ = peer1.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	_, _, err = peer1.ReadMessage()
+	assert.Error(t, err)
+}

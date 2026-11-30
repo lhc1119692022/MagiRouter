@@ -570,3 +570,25 @@ export { allModels };
 	require.True(t, applyResp.Success)
 	assert.Equal(t, []string{"DeepSeek-V4.1-Flash-1017"}, applyResp.Data.CreatedModels)
 }
+
+func TestInferFirstPartyKeyAndCanonicalVendorsForSandAIAndMetaMuse(t *testing.T) {
+	assert.Equal(t, "sandai", inferFirstPartyKeyByModelName("magi-2"))
+	assert.Equal(t, "sandai", inferFirstPartyKeyByModelName("sand.ai/Magi-2"))
+	assert.Equal(t, "sandai", inferFirstPartyKeyByModelName("magi"))
+	assert.Equal(t, "mistral", inferFirstPartyKeyByModelName("magistral-medium"))
+	assert.Equal(t, "meta", inferFirstPartyKeyByModelName("muse"))
+	assert.Equal(t, "meta", inferFirstPartyKeyByModelName("meta/muse"))
+	assert.Equal(t, "meta", inferFirstPartyKeyByModelName("muse-2"))
+
+	sandName, sandVendor, sandIcon, ok := resolveCanonicalVendor("sandai", "zh", nil)
+	require.True(t, ok)
+	assert.Equal(t, "Sand.ai", sandName)
+	assert.Equal(t, "SandAI", sandVendor.Icon)
+	assert.Equal(t, "SandAI", sandIcon)
+
+	metaName, metaVendor, metaIcon, ok := resolveCanonicalVendor("meta", "zh", nil)
+	require.True(t, ok)
+	assert.Equal(t, "Meta", metaName)
+	assert.Equal(t, "Meta.Color", metaVendor.Icon)
+	assert.Equal(t, "Meta.Color", metaIcon)
+}

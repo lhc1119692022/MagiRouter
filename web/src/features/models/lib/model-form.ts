@@ -24,9 +24,32 @@ import {
   getConfiguredModelCategories,
   isModelCatalogDeclaration,
 } from '@/lib/model-task-capabilities'
+import {
+  VIDEO_CONSTRAINT_MODES,
+  VIDEO_CONSTRAINT_RATIOS,
+  VIDEO_CONSTRAINT_RESOLUTIONS,
+  getConfiguredVideoConstraints,
+} from '@/lib/video-model-constraints'
 
 import type { Model } from '../types'
 import { parseModelTags as parseTagsFromUtils } from './model-utils'
+
+const videoConstraintsSchema = z
+  .object({
+    modes: z.array(z.enum(VIDEO_CONSTRAINT_MODES)).optional(),
+    resolutions: z.array(z.enum(VIDEO_CONSTRAINT_RESOLUTIONS)).optional(),
+    ratios: z.array(z.enum(VIDEO_CONSTRAINT_RATIOS)).optional(),
+    minDuration: z.number().int().min(1).max(300).optional(),
+    maxDuration: z.number().int().min(1).max(300).optional(),
+    maxRefImages: z.number().int().min(0).max(20).optional(),
+    maxRefVideos: z.number().int().min(0).max(20).optional(),
+    maxRefAudios: z.number().int().min(0).max(20).optional(),
+    disableAudio: z.boolean().optional(),
+    disableCameraFixed: z.boolean().optional(),
+    disableSmartDuration: z.boolean().optional(),
+  })
+  .nullable()
+  .optional()
 
 // ============================================================================
 // Model Form Schema
@@ -45,6 +68,7 @@ export const modelFormSchema = z
     capability_categories: z
       .array(z.enum(MODEL_CAPABILITY_CATEGORIES))
       .optional(),
+    video_constraints: videoConstraintsSchema,
     previous_tags: z.string().optional(),
     vendor_id: z.number(),
     endpoints: z.string().default(''),
@@ -73,7 +97,8 @@ export const modelFormSchema = z
         ...encodeModelCategoryTags(
           value.tags,
           value.capability_categories,
-          value.previous_tags
+          value.previous_tags,
+          value.video_constraints ?? null
         ),
       ].length > 255
     ) {
@@ -93,6 +118,7 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   description: '',
   icon: '',
   tags: [],
+  video_constraints: null,
   vendor_id: 0,
   endpoints: '',
   name_rule: 0,
@@ -134,6 +160,7 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     icon: model.icon || '',
     tags: parseTagsFromUtils(model.tags),
     capability_categories: getConfiguredModelCategories(model.tags),
+    video_constraints: getConfiguredVideoConstraints(model.tags) ?? null,
     previous_tags: model.tags,
     vendor_id: model.vendor_id ?? 0,
     endpoints: model.endpoints || '',
@@ -159,7 +186,8 @@ export function transformFormDataToModelPayload(
     tags: encodeModelCategoryTags(
       formData.tags,
       formData.capability_categories,
-      formData.previous_tags
+      formData.previous_tags,
+      formData.video_constraints ?? null
     ),
     vendor_id: formData.vendor_id,
     endpoints: formData.endpoints || '',

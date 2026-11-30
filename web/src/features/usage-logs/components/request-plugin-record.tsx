@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Sparkles } from 'lucide-react'
+import { AlertTriangle, ShieldAlert, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -78,6 +78,34 @@ const FINDING_CATEGORY_LABELS: Record<string, string> = {
   api_key: 'API key',
   ipv4: 'IP address',
   custom: 'Custom rule',
+  guard_error: 'Reviewer error (allowed)',
+  moderation_error: 'Moderation error (allowed)',
+}
+
+const FAIL_OPEN_FINDING_CATEGORIES = new Set([
+  'guard_error',
+  'moderation_error',
+])
+
+function isFailOpenOnlyEntry(entry: RequestPluginRecordEntry): boolean {
+  if (
+    entry.rejected ||
+    entry.changes?.length ||
+    entry.headers ||
+    entry.reasoning_effort ||
+    entry.media?.length ||
+    entry.masked ||
+    entry.notice ||
+    entry.attachments?.some((attachment) => attachment.rewritten)
+  ) {
+    return false
+  }
+  return (
+    Boolean(entry.findings?.length) &&
+    entry.findings!.every((finding) =>
+      FAIL_OPEN_FINDING_CATEGORIES.has(finding.category)
+    )
+  )
 }
 
 const IMAGE_FORMAT_NAMES: Record<string, string> = {
@@ -499,47 +527,65 @@ export function RequestPluginLogMarker(props: {
   const { t, i18n } = useTranslation()
   // Reading or checking alone did nothing to the request, and neither did a
   // plugin that could not read it.
-  const names = new Set(
-    props.items
-      .filter(
-        (item): item is RequestPluginRecordEntry =>
-          'plugin' in item &&
-          Boolean(
-            item.changes?.length ||
-            item.headers ||
-            item.reasoning_effort ||
-            item.media?.length ||
-            item.masked ||
-            item.findings?.length ||
-            item.notice ||
-            item.rejected ||
-            item.attachments?.some((attachment) => attachment.rewritten)
-          )
+  const activeEntries = props.items.filter(
+    (item): item is RequestPluginRecordEntry =>
+      'plugin' in item &&
+      Boolean(
+        item.changes?.length ||
+        item.headers ||
+        item.reasoning_effort ||
+        item.media?.length ||
+        item.masked ||
+        item.findings?.length ||
+        item.notice ||
+        item.rejected ||
+        item.attachments?.some((attachment) => attachment.rewritten)
       )
-      .map(
+  )
+  if (activeEntries.length === 0) return null
+  const names = [
+    ...new Set(
+      activeEntries.map(
         (entry) =>
           resolveLocalizedText(entry.name, i18n.language) || entry.plugin
       )
-  )
-  if (names.size === 0) return null
-  const tooltipText = t('Request processing: {{names}}', {
-    names: [...names].join(', '),
-  })
+    ),
+  ]
+  const hasRejected = activeEntries.some((entry) => Boolean(entry.rejected))
+  const isFailOpenOnly =
+    !hasRejected && activeEntries.every((entry) => isFailOpenOnlyEntry(entry))
+  const joinedNames = names.join(', ')
+  const tooltipText = isFailOpenOnly
+    ? t('Request processing (fail-open): {{names}}', { names: joinedNames })
+    : t('Request processing: {{names}}', { names: joinedNames })
   if (props.compactIcon) {
+    const iconClass = hasRejected
+      ? 'text-destructive'
+      : isFailOpenOnly
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-blue-600 dark:text-blue-400'
+    const MarkerIcon = hasRejected
+      ? ShieldAlert
+      : isFailOpenOnly
+        ? AlertTriangle
+        : Sparkles
     return (
       <TooltipProvider delay={200}>
         <Tooltip>
           <TooltipTrigger
             render={
               <span
-                className='inline-flex shrink-0 cursor-help items-center text-blue-600 dark:text-blue-400'
+                className={cn(
+                  'inline-flex shrink-0 cursor-help items-center',
+                  iconClass
+                )}
                 role='img'
                 aria-label={tooltipText}
                 tabIndex={0}
               />
             }
           >
-            <Sparkles className='size-3.5' aria-hidden='true' />
+            <MarkerIcon className='size-3.5' aria-hidden='true' />
           </TooltipTrigger>
           <TooltipContent side='top' className='max-w-xs break-words'>
             {tooltipText}
@@ -553,8 +599,16 @@ export function RequestPluginLogMarker(props: {
       <Tooltip>
         <TooltipTrigger render={<span className='w-fit' tabIndex={0} />}>
           <StatusBadge
-            label={t('Processed')}
-            variant='info'
+            label={
+              hasRejected
+                ? t('Blocked')
+                : isFailOpenOnly
+                  ? t('Fail-open')
+                  : t('Processed')
+            }
+            variant={
+              hasRejected ? 'danger' : isFailOpenOnly ? 'warning' : 'info'
+            }
             size='sm'
             copyable={false}
           />

@@ -77,6 +77,9 @@ import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
   decodeBillingExprB64,
+  getLogDurationSeconds,
+  getLogTokenSummary,
+  getLogTokensPerSecond,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   parseLogOther,
@@ -1012,38 +1015,23 @@ export function useCommonLogsColumns(
           if (!isDisplayableLogType(log.type)) return null
 
           const other = parseLogOther(log.other)
-          const promptTokens = log.prompt_tokens || 0
-          const completionTokens = log.completion_tokens || 0
-          const cacheReadTokens = other?.cache_tokens || 0
-          const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-          const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-          const cacheWrite12h = other?.cache_creation_tokens_12h || 0
-          const hasSplitCache =
-            cacheWrite5m > 0 || cacheWrite1h > 0 || cacheWrite12h > 0
-          const cacheWriteTokens = hasSplitCache
-            ? cacheWrite5m + cacheWrite1h + cacheWrite12h
-            : other?.cache_write_tokens || other?.cache_creation_tokens || 0
-          let totalInputTokens = Math.max(promptTokens, cacheReadTokens)
-          if (other?.input_tokens_total && other.input_tokens_total > 0) {
-            totalInputTokens = other.input_tokens_total
-          } else if (other?.claude) {
-            totalInputTokens = promptTokens + cacheReadTokens + cacheWriteTokens
-          }
-          const cachePct =
-            totalInputTokens > 0
-              ? Math.min(
-                  100,
-                  Math.max(
-                    0,
-                    Math.round((cacheReadTokens / totalInputTokens) * 100)
-                  )
-                )
-              : 0
-          const hasTokens =
-            promptTokens > 0 ||
-            completionTokens > 0 ||
-            cacheReadTokens > 0 ||
-            cacheWriteTokens > 0
+          const {
+            promptTokens,
+            completionTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            cacheWrite5m,
+            cacheWrite1h,
+            cacheWrite12h,
+            totalInputTokens,
+            isAdditiveInput,
+            cachePct,
+            hasTokens,
+          } = getLogTokenSummary(log, other)
+          const displayInputTokens =
+            isAdditiveInput && (cacheReadTokens > 0 || cacheWriteTokens > 0)
+              ? totalInputTokens
+              : promptTokens
           let cacheValueText = formatCompactTokenCount(cacheReadTokens)
           if (cacheWriteTokens > 0) {
             cacheValueText =
@@ -1051,6 +1039,11 @@ export function useCommonLogsColumns(
                 ? `${formatCompactTokenCount(cacheReadTokens)}/+${formatCompactTokenCount(cacheWriteTokens)}`
                 : `+${formatCompactTokenCount(cacheWriteTokens)}`
           }
+          const ioTitle = !hasTokens
+            ? undefined
+            : displayInputTokens !== promptTokens
+              ? `${t('Total Input')}: ${displayInputTokens.toLocaleString()} (${t('Uncached Input')}: ${promptTokens.toLocaleString()}) → ${completionTokens.toLocaleString()}`
+              : `${promptTokens.toLocaleString()} → ${completionTokens.toLocaleString()}`
 
           return (
             <div className='logs-tokens-flat'>
@@ -1071,14 +1064,10 @@ export function useCommonLogsColumns(
                   'logs-tokens-io',
                   !hasTokens && 'text-muted-foreground/60 font-normal'
                 )}
-                title={
-                  hasTokens
-                    ? `${promptTokens.toLocaleString()} → ${completionTokens.toLocaleString()}`
-                    : undefined
-                }
+                title={ioTitle}
               >
                 {hasTokens
-                  ? `${formatCompactTokenCount(promptTokens)} → ${formatCompactTokenCount(completionTokens)}`
+                  ? `${formatCompactTokenCount(displayInputTokens)} → ${formatCompactTokenCount(completionTokens)}`
                   : '—'}
               </span>
               <span
@@ -1153,17 +1142,15 @@ export function useCommonLogsColumns(
           const log = row.original
           if (!isTimingLogType(log.type)) return null
 
-          const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
+          const durationSec = getLogDurationSeconds(log, other)
           const ttftMs = other?.frt != null && other.frt > 0 ? other.frt : null
           const ttftLabel = ttftMs != null ? formatLatencyMs(ttftMs) : '—'
-          const tokensPerSecond =
-            useTime > 0 && log.completion_tokens > 0
-              ? log.completion_tokens / useTime
-              : null
+          const tokensPerSecond = getLogTokensPerSecond(log, other)
           const tpsLabel =
             tokensPerSecond != null ? `${Math.round(tokensPerSecond)} t/s` : '—'
-          const durationLabel = useTime > 0 ? formatUseTime(useTime) : '—'
+          const durationLabel =
+            durationSec > 0 ? formatUseTime(durationSec) : '—'
 
           return (
             <div className='logs-timing-flat'>

@@ -776,4 +776,57 @@ describe('metadata editing', () => {
     )
     client.clear()
   })
+
+  it('offers one-click vendor creation and selection for detected providers in the model drawer', async () => {
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'admin', role: 10 })
+    const savedVendors: Array<{ id: number; name: string; icon: string }> = []
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        return { data: { success: true, data: { items: [...savedVendors] } } }
+      }
+      return { data: { success: true, data: { items: [] } } }
+    })
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url, data) => {
+      if (url === '/api/vendors/') {
+        const payload = data as { name: string; icon: string }
+        const created = { id: 42, name: payload.name, icon: payload.icon }
+        savedVendors.push(created)
+        return { data: { success: true, data: created } }
+      }
+      return { data: { success: true, data: { id: 99, ...(data as object) } } }
+    })
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer
+          open
+          onOpenChange={() => {}}
+          currentRow={{ ...model, id: 0, model_name: 'magi-2', vendor_id: 0 }}
+        />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    const createVendorButton = await screen.findByRole('button', {
+      name: 'Create & select Sand.ai',
+    })
+    await user.click(createVendorButton)
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/vendors/', {
+        name: 'Sand.ai',
+        icon: 'SandAI',
+      })
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue(
+        'Sand.ai'
+      )
+    )
+    expect(screen.getByText('SandAI')).toBeVisible()
+    client.clear()
+  })
 })

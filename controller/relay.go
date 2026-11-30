@@ -257,7 +257,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if relayFormat != types.RelayFormatOpenAIRealtime {
-			ignore, okOutcome, isTimeout := service.ClassifyChannelAttemptOutcome(c, newAPIError)
+			ignore, okOutcome, isTimeout := service.ClassifyChannelAttemptWithStream(c, newAPIError, relayInfo.StreamStatus)
 			if !ignore {
 				var ttftMs, latencyMs int64
 				if !attemptStart.IsZero() {
@@ -279,6 +279,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
+			if streamErr := service.SyntheticStreamFailureError(relayInfo.StreamStatus); streamErr != nil {
+				channelErrSnapshot := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
+				disabled := service.HandleChannelErrorAndReportDisable(c, channelErrSnapshot, streamErr)
+				if service.ShouldEvictChannelAffinityOnFailure(c, streamErr, disabled) {
+					service.ClearCurrentChannelAffinityCache(c)
+				}
+			}
 			relayInfo.LastError = nil
 			return
 		}
@@ -290,10 +297,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		channelErrSnapshot := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 		if decision.Action == "retry" {
+			service.ClearCurrentChannelAffinityCache(c)
 			service.HandleChannelError(c, channelErrSnapshot, newAPIError)
 			continue
 		}
-		processChannelError(c, channelErrSnapshot, newAPIError, relayInfo)
+		disabled := processChannelErrorAndReportDisable(c, channelErrSnapshot, newAPIError, relayInfo)
+		if service.ShouldEvictChannelAffinityOnFailure(c, newAPIError, disabled) {
+			service.ClearCurrentChannelAffinityCache(c)
+		}
 		break
 	}
 
@@ -397,6 +408,10 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
 	service.ProcessChannelError(c, channelError, err, relayInfo)
+}
+
+func processChannelErrorAndReportDisable(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) bool {
+	return service.ProcessChannelErrorAndReportDisable(c, channelError, err, relayInfo)
 }
 
 func RelayMidjourney(c *gin.Context) {

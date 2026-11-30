@@ -72,6 +72,8 @@ it('shows the published lines to a regular user and measures only their explicit
     })
   )
   expect(await main.findByText(/\d+\s*ms/)).toBeVisible()
+  expect(main.getByText(/\d+\s*ms/)).toHaveAttribute('data-measured', 'true')
+  expect(main.getByText(/\d+\s*ms/)).toHaveAttribute('data-error', 'false')
   await user.click(main.getByRole('button', { name: 'Copy' }))
   expect(await navigator.clipboard.readText()).toBe(
     'https://gateway.example/v1'
@@ -90,7 +92,12 @@ it('does not label rejected or HTTP error responses as a successful latency meas
   )
   renderRoutes(true)
   await userEvent.click(screen.getByRole('button', { name: 'Test all routes' }))
-  expect(await screen.findAllByText('Unavailable')).toHaveLength(2)
+  const unavailable = await screen.findAllByText('Unavailable')
+  expect(unavailable).toHaveLength(2)
+  for (const badge of unavailable) {
+    expect(badge).toHaveAttribute('data-error', 'true')
+    expect(badge).toHaveAttribute('data-measured', 'false')
+  }
   expect(screen.queryByText(/\d+\s*ms/)).not.toBeInTheDocument()
 })
 

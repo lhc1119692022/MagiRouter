@@ -63,6 +63,27 @@ describe('resolveModelProvider', () => {
     )
   })
 
+  it('maps Sand.ai Magi and Meta Muse models without colliding with other families', () => {
+    for (const model of ['magi-2', 'Magi-2', 'magi', 'sand.ai/magi-2', 'sandai/magi-1']) {
+      expect(resolveModelProvider(model)).toMatchObject({
+        name: 'Sand.ai',
+        icon: 'SandAI',
+      })
+    }
+    for (const model of ['muse', 'Muse', 'muse-2', 'meta/muse', 'muse-spark-1.3']) {
+      expect(resolveModelProvider(model)).toMatchObject({
+        name: 'Meta',
+        icon: 'Meta.Color',
+      })
+    }
+    expect(resolveModelProvider('magistral-medium')).toMatchObject({
+      name: 'Mistral',
+    })
+    expect(resolveModelProvider('grok-imagine-video')).toMatchObject({
+      name: 'xAI',
+    })
+  })
+
   it('returns null for unknown models', () => {
     expect(resolveModelProvider('totally-unknown-model')).toBeNull()
   })

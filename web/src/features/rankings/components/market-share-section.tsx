@@ -46,6 +46,7 @@ const VENDOR_COLOURS: Record<string, string> = {
   Alibaba: '#ff9900',
   xAI: '#1f2937',
   Meta: '#1877f2',
+  'Sand.ai': '#14b8a6',
   Moonshot: '#ec4899',
   Zhipu: '#06b6d4',
   Mistral: '#ff7000',

@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -375,15 +376,17 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	}
 	var channel *model.Channel
 	var selectGroup string
-	if retry.GetRetry() == 0 {
+	if retry.GetRetry() == 0 && len(c.GetStringSlice("use_channel")) == 0 {
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found {
 			affinityUsable := false
+			affinityEvictedForHealth := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false
 			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
 			}
 			if affinitySatisfied {
+				targetGroup := ""
 				if usingGroup == "auto" {
 					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 					autoGroups := GetRequestAutoGroupsForModel(c, userGroup, modelName)
@@ -401,21 +404,43 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 						}
 					}
 					if primaryGroup != "" && model.IsChannelEnabledForGroupModel(primaryGroup, modelName, preferred.Id) {
-						selectGroup = primaryGroup
-						common.SetContextKey(c, constant.ContextKeyAutoGroup, primaryGroup)
-						common.SetContextKey(c, constant.ContextKeyRoutePrimaryGroup, primaryGroup)
-						channel = preferred
-						affinityUsable = true
-						MarkChannelAffinityUsed(c, primaryGroup, preferred.Id)
+						targetGroup = primaryGroup
 					}
 				} else if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
-					channel = preferred
-					selectGroup = usingGroup
-					affinityUsable = true
-					MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+					targetGroup = usingGroup
+				}
+				if targetGroup != "" {
+					if RequestPolicy(c).SessionMode != "strict" && isStickyChannelUnhealthy(preferred.Id) {
+						excludeFilters := make([]dto.ChannelFilter, len(constraints.Filters), len(constraints.Filters)+1)
+						copy(excludeFilters, constraints.Filters)
+						excludeFilters = append(excludeFilters, dto.ChannelFilter{
+							Kind:              dto.FilterExcludeChannelIDs,
+							ExcludeChannelIDs: []int{preferred.Id},
+						})
+						if alt, altErr := model.GetRandomSatisfiedChannel(targetGroup, modelName, 0, excludeFilters); altErr == nil && alt != nil && alt.Id != preferred.Id {
+							ClearCurrentChannelAffinityCache(c)
+							affinityEvictedForHealth = true
+							channel = alt
+							selectGroup = targetGroup
+							if usingGroup == "auto" {
+								common.SetContextKey(c, constant.ContextKeyAutoGroup, targetGroup)
+								common.SetContextKey(c, constant.ContextKeyRoutePrimaryGroup, targetGroup)
+							}
+						}
+					}
+					if !affinityEvictedForHealth {
+						channel = preferred
+						selectGroup = targetGroup
+						if usingGroup == "auto" {
+							common.SetContextKey(c, constant.ContextKeyAutoGroup, targetGroup)
+							common.SetContextKey(c, constant.ContextKeyRoutePrimaryGroup, targetGroup)
+						}
+						affinityUsable = true
+						MarkChannelAffinityUsed(c, targetGroup, preferred.Id)
+					}
 				}
 			}
-			if !affinityUsable && !ShouldKeepChannelAffinityOnChannelDisabled() {
+			if !affinityUsable && !affinityEvictedForHealth && !ShouldKeepChannelAffinityOnChannelDisabled() {
 				ClearCurrentChannelAffinityCache(c)
 			}
 			if !affinityUsable && RequestPolicy(c).SessionMode == "strict" {
@@ -484,4 +509,17 @@ func pinnedChannelUnavailable(pin dto.ChannelPin, statusCode int, messageID stri
 // trail, which the retry log and the consume log's admin_info both read.
 func AppendUsedChannel(c *gin.Context, channelID int) {
 	c.Set("use_channel", append(c.GetStringSlice("use_channel"), fmt.Sprintf("%d", channelID)))
+}
+
+func isStickyChannelUnhealthy(channelID int) bool {
+	if channelID <= 0 {
+		return false
+	}
+	if IsChannelPendingDisable(channelID) || HasChannelFailureCount(channelID) {
+		return true
+	}
+	if snap, ok := channelrouting.GetSnapshot(channelID); ok && snap.SoftDemoted {
+		return true
+	}
+	return false
 }

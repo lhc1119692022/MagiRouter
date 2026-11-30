@@ -187,8 +187,23 @@ func GetRandomSatisfiedChannel(
 		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channels[0])
 	}
 
+	pool := channels
+	useUntriedHighestTier := false
+	if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 {
+		untried := make([]int, 0, len(channels))
+		for _, channelId := range channels {
+			if _, tried := excluded[channelId]; !tried {
+				untried = append(untried, channelId)
+			}
+		}
+		if len(untried) > 0 {
+			pool = untried
+			useUntriedHighestTier = true
+		}
+	}
+
 	uniquePriorities := make(map[int]bool)
-	for _, channelId := range channels {
+	for _, channelId := range pool {
 		if channel, ok := channelsIDM[channelId]; ok {
 			uniquePriorities[int(channel.GetPriority())] = true
 		} else {
@@ -201,14 +216,21 @@ func GetRandomSatisfiedChannel(
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
 
-	if retry >= len(uniquePriorities) {
-		retry = len(uniquePriorities) - 1
+	tierIdx := 0
+	if !useUntriedHighestTier {
+		tierIdx = retry
+		if tierIdx >= len(sortedUniquePriorities) {
+			tierIdx = len(sortedUniquePriorities) - 1
+		}
+		if tierIdx < 0 {
+			tierIdx = 0
+		}
 	}
-	targetPriority := int64(sortedUniquePriorities[retry])
+	targetPriority := int64(sortedUniquePriorities[tierIdx])
 
 	// get the priority for the given retry number
 	var targetChannels []*Channel
-	for _, channelId := range channels {
+	for _, channelId := range pool {
 		if channel, ok := channelsIDM[channelId]; ok {
 			if channel.GetPriority() == targetPriority {
 				targetChannels = append(targetChannels, channel)
@@ -220,18 +242,6 @@ func GetRandomSatisfiedChannel(
 
 	if len(targetChannels) == 0 {
 		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
-	}
-
-	if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 && len(targetChannels) > 1 {
-		untried := make([]*Channel, 0, len(targetChannels))
-		for _, channel := range targetChannels {
-			if _, tried := excluded[channel.Id]; !tried {
-				untried = append(untried, channel)
-			}
-		}
-		if len(untried) > 0 {
-			targetChannels = untried
-		}
 	}
 
 	if len(targetChannels) == 1 {

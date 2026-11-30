@@ -8,12 +8,14 @@ import (
 	"sync"
 	"time"
 
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 )
 
 const channelFailureStaleWindow = 6 * time.Hour
 const channelFailurePruneThreshold = 256
+const channelPendingDisableTTL = 30 * time.Second
 
 type channelFailureState struct {
 	count    int
@@ -21,10 +23,11 @@ type channelFailureState struct {
 }
 
 var (
-	channelFailureMu        sync.Mutex
-	channelFailureStates    = make(map[int]map[string]channelFailureState)
-	channelFailureActiveIDs sync.Map
-	channelCircuitNow       = time.Now
+	channelFailureMu         sync.Mutex
+	channelFailureStates     = make(map[int]map[string]channelFailureState)
+	channelFailureActiveIDs  sync.Map
+	channelPendingDisableEnd = make(map[int]time.Time)
+	channelCircuitNow        = time.Now
 )
 
 func normalizeChannelFailureUsingKey(isMultiKey bool, usingKey string) string {
@@ -49,13 +52,16 @@ func pruneStaleChannelFailuresLocked(now time.Time) {
 }
 
 func isClientRequestCanceled(c *gin.Context, err *types.NewAPIError) bool {
-	if isContextCanceledError(err) {
-		return true
-	}
 	if c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled) {
 		return true
 	}
-	return false
+	if err == nil {
+		return false
+	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() == nil && RelayErrorSource(err) == "upstream" {
+		return false
+	}
+	return isContextCanceledError(err)
 }
 
 func isContextCanceledError(err *types.NewAPIError) bool {
@@ -75,10 +81,14 @@ func isContextCanceledError(err *types.NewAPIError) bool {
 // errors, non-retryable rejections, and 4xx validation/rate-limit errors are
 // excluded.
 func IsConsecutiveDisableEligibleError(err *types.NewAPIError) bool {
+	return isConsecutiveDisableEligibleErrorForContext(nil, err)
+}
+
+func isConsecutiveDisableEligibleErrorForContext(c *gin.Context, err *types.NewAPIError) bool {
 	if err == nil {
 		return false
 	}
-	if types.IsSkipRetryError(err) || isContextCanceledError(err) {
+	if types.IsSkipRetryError(err) || isClientRequestCanceled(c, err) {
 		return false
 	}
 	switch RelayErrorSource(err) {
@@ -102,7 +112,30 @@ func IsConsecutiveDisableEligibleError(err *types.NewAPIError) bool {
 // 4xx client validation rejections are ignored so they never penalize healthy
 // channels.
 func ClassifyChannelAttemptOutcome(c *gin.Context, err *types.NewAPIError) (ignore bool, success bool, isTimeout bool) {
+	return ClassifyChannelAttemptWithStream(c, err, nil)
+}
+
+// ClassifyChannelAttemptWithStream extends ClassifyChannelAttemptOutcome with
+// mid-stream outcome inspection when headers succeeded (err == nil) but the
+// upstream SSE/WebSocket stream later dropped, timed out, or emitted a 5xx error.
+func ClassifyChannelAttemptWithStream(c *gin.Context, err *types.NewAPIError, stream *relaycommon.StreamStatus) (ignore bool, success bool, isTimeout bool) {
 	if err == nil {
+		if stream == nil {
+			return false, true, false
+		}
+		if stream.EndReason == relaycommon.StreamEndReasonClientGone {
+			return true, false, false
+		}
+		if failed, streamTimeout, _, _ := stream.UpstreamFailure(); failed {
+			return false, false, streamTimeout
+		}
+		if !stream.IsNormalEnd() || stream.HasErrors() || stream.ResponseFailed() {
+			outcome := stream.OutcomeSnapshot()
+			if outcome.ErrorStatus >= http.StatusBadRequest && outcome.ErrorStatus < http.StatusInternalServerError {
+				return true, false, false
+			}
+			return false, false, false
+		}
 		return false, true, false
 	}
 	if isClientRequestCanceled(c, err) {
@@ -117,13 +150,121 @@ func ClassifyChannelAttemptOutcome(c *gin.Context, err *types.NewAPIError) (igno
 	if strings.Contains(lowerMsg, "timeout") || strings.Contains(lowerMsg, "deadline exceeded") {
 		return false, false, true
 	}
-	if IsConsecutiveDisableEligibleError(err) || err.StatusCode == http.StatusTooManyRequests || types.IsChannelError(err) {
+	if isConsecutiveDisableEligibleErrorForContext(c, err) || err.StatusCode == http.StatusTooManyRequests || types.IsChannelError(err) {
 		return false, false, false
 	}
 	if err.StatusCode >= http.StatusBadRequest && err.StatusCode < http.StatusInternalServerError {
 		return true, false, false
 	}
 	return false, false, false
+}
+
+// SyntheticStreamFailureError turns an upstream mid-stream failure into a
+// synthetic retry-eligible NewAPIError so circuit breaking and affinity
+// eviction treat mid-stream upstream outages consistently with pre-header 5xx.
+func SyntheticStreamFailureError(stream *relaycommon.StreamStatus) *types.NewAPIError {
+	if stream == nil {
+		return nil
+	}
+	failed, isTimeout, statusCode, streamErr := stream.UpstreamFailure()
+	if !failed || streamErr == nil {
+		return nil
+	}
+	code := types.ErrorCodeDoRequestFailed
+	if !isTimeout && statusCode >= http.StatusInternalServerError && stream.ResponseFailed() {
+		code = types.ErrorCodeBadResponseStatusCode
+	}
+	if statusCode == 0 {
+		statusCode = http.StatusBadGateway
+	}
+	return types.NewOpenAIError(streamErr, code, statusCode)
+}
+
+// IsAffinityEvictableError reports whether an error reflects an upstream or
+// channel health failure where keeping the broken session-affinity binding
+// would trap subsequent client reconnects on the failing channel.
+func IsAffinityEvictableError(c *gin.Context, err *types.NewAPIError) bool {
+	if err == nil || isClientRequestCanceled(c, err) {
+		return false
+	}
+	return isConsecutiveDisableEligibleErrorForContext(c, err) || types.IsChannelError(err)
+}
+
+// MarkChannelPendingDisable records that a channel has just been queued for
+// asynchronous auto-disable so concurrent requests stop routing to it before
+// the database update completes. Returns false if it was already marked.
+func MarkChannelPendingDisable(channelID int) bool {
+	if channelID <= 0 {
+		return false
+	}
+	now := channelCircuitNow()
+	channelFailureMu.Lock()
+	defer channelFailureMu.Unlock()
+	if until, ok := channelPendingDisableEnd[channelID]; ok && now.Before(until) {
+		return false
+	}
+	channelPendingDisableEnd[channelID] = now.Add(channelPendingDisableTTL)
+	return true
+}
+
+func ClearChannelPendingDisable(channelID int) {
+	if channelID <= 0 {
+		return
+	}
+	channelFailureMu.Lock()
+	defer channelFailureMu.Unlock()
+	delete(channelPendingDisableEnd, channelID)
+}
+
+func IsChannelPendingDisable(channelID int) bool {
+	if channelID <= 0 {
+		return false
+	}
+	now := channelCircuitNow()
+	channelFailureMu.Lock()
+	defer channelFailureMu.Unlock()
+	until, ok := channelPendingDisableEnd[channelID]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(channelPendingDisableEnd, channelID)
+		return false
+	}
+	return true
+}
+
+// HasChannelFailureCount reports whether the channel currently has any active
+// non-stale consecutive failure count across its keys.
+func HasChannelFailureCount(channelID int) bool {
+	if channelID <= 0 {
+		return false
+	}
+	if _, active := channelFailureActiveIDs.Load(channelID); !active {
+		return false
+	}
+	now := channelCircuitNow()
+	channelFailureMu.Lock()
+	defer channelFailureMu.Unlock()
+	keyStates, exists := channelFailureStates[channelID]
+	if !exists {
+		channelFailureActiveIDs.Delete(channelID)
+		return false
+	}
+	for keyName, state := range keyStates {
+		if !state.lastFail.IsZero() && now.Sub(state.lastFail) > channelFailureStaleWindow {
+			delete(keyStates, keyName)
+			continue
+		}
+		if state.count > 0 {
+			return true
+		}
+	}
+	if len(keyStates) == 0 {
+		delete(channelFailureStates, channelID)
+		channelFailureActiveIDs.Delete(channelID)
+	}
+	return false
 }
 
 func RecordChannelFailure(channelID int, isMultiKey bool, usingKey string) int {
@@ -220,6 +361,7 @@ func ResetAllChannelFailureCountsForTest() {
 	channelFailureMu.Lock()
 	defer channelFailureMu.Unlock()
 	clear(channelFailureStates)
+	clear(channelPendingDisableEnd)
 	channelFailureActiveIDs.Range(func(key, _ any) bool {
 		channelFailureActiveIDs.Delete(key)
 		return true

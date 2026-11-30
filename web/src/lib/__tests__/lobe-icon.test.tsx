@@ -131,11 +131,14 @@ describe('Lobe icons', () => {
       'width',
       '24'
     )
+    const sandai = render(getLobeIcon('SandAI', 22))
+    expect(sandai.container.querySelector('svg')).toHaveAttribute('width', '22')
     expect(getLobeIconNames()).toEqual(
       expect.arrayContaining([
         'OpenAI',
         'Claude.Color',
         'SGLang',
+        'SandAI',
         'Sub2API',
         'Wan',
       ])

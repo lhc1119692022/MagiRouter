@@ -237,6 +237,126 @@ export function getResponseTimeColor(
   return getThroughputColor(completionTokens / seconds)
 }
 
+export interface LogTokenSummary {
+  promptTokens: number
+  completionTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  cacheWrite5m: number
+  cacheWrite1h: number
+  cacheWrite12h: number
+  totalInputTokens: number
+  isAdditiveInput: boolean
+  cachePct: number
+  hasTokens: boolean
+}
+
+export function getLogTokenSummary(
+  log: Pick<UsageLog, 'prompt_tokens' | 'completion_tokens'>,
+  other: LogOtherData | null
+): LogTokenSummary {
+  const promptTokens = log.prompt_tokens || 0
+  const completionTokens = log.completion_tokens || 0
+  const cacheReadTokens = other?.cache_tokens || 0
+  const cacheWrite5m = other?.cache_creation_tokens_5m || 0
+  const cacheWrite1h = other?.cache_creation_tokens_1h || 0
+  const cacheWrite12h = other?.cache_creation_tokens_12h || 0
+  const hasSplitCache =
+    cacheWrite5m > 0 || cacheWrite1h > 0 || cacheWrite12h > 0
+  const cacheWriteTokens = hasSplitCache
+    ? cacheWrite5m + cacheWrite1h + cacheWrite12h
+    : other?.cache_write_tokens || other?.cache_creation_tokens || 0
+  const isAdditiveInput =
+    other?.claude === true || other?.usage_semantic === 'anthropic'
+  let totalInputTokens = Math.max(promptTokens, cacheReadTokens)
+  if (other?.input_tokens_total && other.input_tokens_total > 0) {
+    totalInputTokens = other.input_tokens_total
+  } else if (isAdditiveInput) {
+    totalInputTokens = promptTokens + cacheReadTokens + cacheWriteTokens
+  }
+  const cachePct =
+    totalInputTokens > 0
+      ? Math.min(
+          100,
+          Math.max(0, Math.round((cacheReadTokens / totalInputTokens) * 100))
+        )
+      : 0
+  const hasTokens =
+    promptTokens > 0 ||
+    completionTokens > 0 ||
+    cacheReadTokens > 0 ||
+    cacheWriteTokens > 0
+  return {
+    promptTokens,
+    completionTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5m,
+    cacheWrite1h,
+    cacheWrite12h,
+    totalInputTokens,
+    isAdditiveInput,
+    cachePct,
+    hasTokens,
+  }
+}
+
+export function getLogTokensPerSecond(
+  log: Pick<UsageLog, 'use_time' | 'completion_tokens' | 'is_stream'>,
+  other: LogOtherData | null
+): number | null {
+  const completionTokens = log.completion_tokens || 0
+  if (completionTokens <= 0) return null
+
+  if (
+    log.is_stream &&
+    other?.decode_ms != null &&
+    Number.isFinite(other.decode_ms) &&
+    other.decode_ms > 0
+  ) {
+    return completionTokens / (other.decode_ms / 1000)
+  }
+
+  const totalDurationMs =
+    other?.duration_ms != null &&
+    Number.isFinite(other.duration_ms) &&
+    other.duration_ms > 0
+      ? other.duration_ms
+      : log.use_time > 0
+        ? log.use_time * 1000
+        : 0
+
+  if (totalDurationMs <= 0) return null
+
+  if (
+    log.is_stream &&
+    other?.frt != null &&
+    Number.isFinite(other.frt) &&
+    other.frt > 0
+  ) {
+    const decodeMs = totalDurationMs - other.frt
+    if (decodeMs >= 200) {
+      return completionTokens / (decodeMs / 1000)
+    }
+  }
+
+  return completionTokens / (totalDurationMs / 1000)
+}
+
+export function getLogDurationSeconds(
+  log: Pick<UsageLog, 'use_time'>,
+  other: LogOtherData | null
+): number {
+  if (
+    other?.duration_ms != null &&
+    Number.isFinite(other.duration_ms) &&
+    other.duration_ms > 0
+  ) {
+    return other.duration_ms / 1000
+  }
+  return log.use_time > 0 ? log.use_time : 0
+}
+
 /**
  * Format model name with mapping indicator
  */

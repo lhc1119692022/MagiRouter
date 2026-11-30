@@ -10324,6 +10324,9 @@
     "Select low-ratio groups (< 1x)": "一键勾选低倍率分组 (< 1x)",
     "Selected groups skip upstream prompt-injection alerts (useful for low-ratio groups where upstream prompt injection is expected). Availability probing and stream-drop alerts are unaffected.": "勾选的分组将跳过上游提示词注入告警（适合已接受存在上游注入的低倍率分组）。不影响该分组的模型可用性探活与断流告警。",
     "Upstream quality inspection": "上游质量巡检",
-    "{{count}} excluded": "已过滤 {{count}} 个分组"
+    "{{count}} excluded": "已过滤 {{count}} 个分组",
+    "Detected vendor: {{vendor}}": "识别到供应商：{{vendor}}",
+    "Use {{vendor}}": "选择 {{vendor}}",
+    "Create & select {{vendor}}": "一键创建并选择 {{vendor}}"
   }
 }

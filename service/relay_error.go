@@ -84,6 +84,9 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 			resetKey = channelError.UsingKey
 		}
 		ResetChannelFailureCount(channelError.ChannelId, resetKey)
+		if !channelError.IsMultiKey {
+			MarkChannelPendingDisable(channelError.ChannelId)
+		}
 		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
 		gopool.Go(func() {
 			DisableChannel(channelError, reason)
@@ -94,7 +97,7 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 		return false
 	}
 	threshold := operation_setting.GetMonitorSetting().ConsecutiveFailureDisableThreshold
-	if threshold > 0 && IsConsecutiveDisableEligibleError(err) {
+	if threshold > 0 && isConsecutiveDisableEligibleErrorForContext(c, err) {
 		count := RecordChannelFailure(channelError.ChannelId, channelError.IsMultiKey, channelError.UsingKey)
 		if count >= threshold {
 			resetKey := ""
@@ -102,6 +105,9 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 				resetKey = channelError.UsingKey
 			}
 			ResetChannelFailureCount(channelError.ChannelId, resetKey)
+			if !channelError.IsMultiKey {
+				MarkChannelPendingDisable(channelError.ChannelId)
+			}
 			reason := fmt.Sprintf("consecutive upstream failures (%d/%d): %s", count, threshold, err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))
 			gopool.Go(func() {
 				DisableChannel(channelError, reason)
@@ -113,11 +119,16 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 }
 
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
+	ProcessChannelErrorAndReportDisable(c, channelError, err, relayInfo)
+}
+
+func ProcessChannelErrorAndReportDisable(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) bool {
 	if err == nil {
-		return
+		return false
 	}
-	HandleChannelError(c, channelError, err)
+	disabled := HandleChannelErrorAndReportDisable(c, channelError, err)
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
+	return disabled
 }
 
 // RecordRelayErrorLog writes the error log of a failed relay request when

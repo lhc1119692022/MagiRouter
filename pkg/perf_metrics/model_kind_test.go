@@ -27,3 +27,11 @@ func TestClassifyModelCapabilitiesNonTextEndpointAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyModelKindVideoModelsForMagiAndMuse(t *testing.T) {
+	for _, modelName := range []string{"magi-2", "sand.ai/magi-2", "muse", "meta/muse", "muse-2"} {
+		assert.Equal(t, ModelKindVideo, ClassifyModelKind(modelName), modelName)
+		assert.True(t, IsRandomTestExcludedByDefault(modelName), modelName)
+	}
+	assert.Equal(t, ModelKindText, ClassifyModelKind("magistral-medium"))
+}

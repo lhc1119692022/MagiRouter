@@ -3,6 +3,7 @@ package service
 import (
 	"hash/fnv"
 	"maps"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -288,6 +290,7 @@ func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	_, _ = getChannelAffinityKeyIndexCache().DeleteByPrefix(ruleName)
 	return deleted, nil
 }
 
@@ -687,6 +690,9 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 			}
 			return channelID, true
 		}
+		if c != nil {
+			c.Set(ginKeyChannelAffinitySkipRetry, false)
+		}
 		return 0, false
 	}
 	return 0, false
@@ -743,6 +749,34 @@ func ShouldKeepChannelAffinityOnChannelDisabled() bool {
 		return false
 	}
 	return setting.KeepOnChannelDisabled
+}
+
+func ShouldRecordChannelAffinity(c *gin.Context) bool {
+	if c == nil || c.Writer == nil || c.Writer.Status() >= http.StatusBadRequest {
+		return false
+	}
+	if policy := RequestPolicy(c); policy.OutcomeRecorded && !policy.Successful {
+		return false
+	}
+	if streamStatus, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus); ok && streamStatus != nil {
+		if !streamStatus.IsNormalEnd() || streamStatus.HasErrors() || streamStatus.ResponseFailed() {
+			return false
+		}
+	}
+	return true
+}
+
+func ShouldEvictChannelAffinityOnFailure(c *gin.Context, err *types.NewAPIError, disabled bool) bool {
+	if c == nil || err == nil {
+		return false
+	}
+	if disabled && !ShouldKeepChannelAffinityOnChannelDisabled() {
+		return true
+	}
+	if RequestPolicy(c).SessionMode == "strict" {
+		return false
+	}
+	return IsAffinityEvictableError(c, err)
 }
 
 func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int) {
@@ -831,6 +865,10 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	if setting.SwitchOnSuccess && c != nil {
 		if successChannelID := c.GetInt("channel_id"); successChannelID > 0 {
 			channelID = successChannelID
+		}
+	} else if c != nil {
+		if currentChannelID := c.GetInt("channel_id"); currentChannelID > 0 && currentChannelID != channelID {
+			return
 		}
 	}
 	cacheKey, ttlSeconds, ok := getChannelAffinityContext(c)

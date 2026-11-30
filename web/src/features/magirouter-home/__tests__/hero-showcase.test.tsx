@@ -157,11 +157,13 @@ test('auto-rotates across all four showcase tabs at the configured interval and 
   expect(shell).not.toBeNull()
   if (!shell) throw new Error('Expected .showcase-shell element')
   expect(textTab).toHaveAttribute('aria-selected', 'true')
+  expect(document.querySelector('.showcase-tab-progress')).toBeNull()
 
   act(() => {
     vi.advanceTimersByTime(3000)
   })
   expect(imageTab).toHaveAttribute('aria-selected', 'true')
+  expect(document.querySelector('.showcase-tab-progress')).toBeNull()
 
   fireEvent.mouseEnter(shell)
   act(() => {

@@ -92,6 +92,10 @@ var videoModelKeywords = []string{
 	"seedance",
 	"cogvideo",
 	"grok-imagine-video",
+	"magi-",
+	"magi_",
+	"muse-",
+	"muse_",
 }
 
 var audioModelKeywords = []string{
@@ -137,7 +141,11 @@ func ClassifyModelKind(modelName string) string {
 	if lower == "" {
 		return ModelKindText
 	}
-	if containsAnyKeyword(lower, videoModelKeywords) {
+	shortLower := lower
+	if slash := strings.LastIndex(shortLower, "/"); slash >= 0 {
+		shortLower = shortLower[slash+1:]
+	}
+	if shortLower == "muse" || shortLower == "magi" || containsAnyKeyword(lower, videoModelKeywords) {
 		return ModelKindVideo
 	}
 	if containsAnyKeyword(lower, imageModelKeywords) {

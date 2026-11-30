@@ -191,6 +191,7 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
     icon: 'Meta.Color',
     fallbackKeywords: ['meta-'],
     keywords: ['meta-llama', 'meta/', 'muse-', 'llama-', 'llama2', 'llama3'],
+    pattern: /(?:^|[/.:])muse(?:$|[-_.:0-9])/,
   },
   {
     name: 'Cohere',
@@ -234,6 +235,12 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
   },
   { name: 'Kling', icon: 'Kling.Color', keywords: ['kling'] },
   { name: 'Vidu', icon: 'Vidu.Color', keywords: ['vidu'] },
+  {
+    name: 'Sand.ai',
+    icon: 'SandAI',
+    keywords: ['sand.ai/', 'sandai/', 'sand-ai/'],
+    pattern: /(?:^|[/.:])magi(?:$|[-_.:0-9])/,
+  },
   { name: 'Suno', icon: 'Suno', keywords: ['suno'] },
   { name: 'Jimeng', icon: 'Jimeng.Color', keywords: ['jimeng'] },
 ]

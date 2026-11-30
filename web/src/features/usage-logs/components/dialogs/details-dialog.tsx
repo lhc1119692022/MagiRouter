@@ -77,6 +77,9 @@ import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
+  getLogDurationSeconds,
+  getLogTokenSummary,
+  getLogTokensPerSecond,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -402,17 +405,18 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   const { t } = useTranslation()
   const { log, other } = props
 
-  const promptTokens = log.prompt_tokens || 0
-  const completionTokens = log.completion_tokens || 0
-  const cacheRead = other.cache_tokens || 0
+  const tokenSummary = getLogTokenSummary(log, other)
+  const promptTokens = tokenSummary.promptTokens
+  const completionTokens = tokenSummary.completionTokens
+  const cacheRead = tokenSummary.cacheReadTokens
   const cacheWrite = other.cache_creation_tokens || 0
-  const cacheWrite5m = other.cache_creation_tokens_5m || 0
-  const cacheWrite1h = other.cache_creation_tokens_1h || 0
-  const cacheWrite12h = other.cache_creation_tokens_12h || 0
+  const cacheWrite5m = tokenSummary.cacheWrite5m
+  const cacheWrite1h = tokenSummary.cacheWrite1h
+  const cacheWrite12h = tokenSummary.cacheWrite12h
   // cache_creation_tokens counts OpenAI 30-minute and 12-hour writes together.
   const cacheWrite30m =
     cacheWrite12h > 0 ? Math.max(cacheWrite - cacheWrite12h, 0) : 0
-  const hasTokens = promptTokens > 0 || completionTokens > 0
+  const hasTokens = tokenSummary.hasTokens
 
   if (!hasTokens) return null
 
@@ -426,7 +430,21 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
 
   const rows: Array<{ label: string; value: string }> = []
 
-  rows.push({ label: t('Input Tokens'), value: promptTokens.toLocaleString() })
+  const showTotalInput =
+    tokenSummary.isAdditiveInput &&
+    tokenSummary.totalInputTokens > promptTokens
+  if (showTotalInput) {
+    rows.push({
+      label: t('Total Input'),
+      value: tokenSummary.totalInputTokens.toLocaleString(),
+    })
+    rows.push({
+      label: t('Uncached Input'),
+      value: promptTokens.toLocaleString(),
+    })
+  } else {
+    rows.push({ label: t('Input Tokens'), value: promptTokens.toLocaleString() })
+  }
   rows.push({
     label: t('Output Tokens'),
     value: completionTokens.toLocaleString(),
@@ -799,7 +817,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {showTiming && props.log.use_time > 0 && (
+          {showTiming && getLogDurationSeconds(props.log, other) > 0 && (() => {
+            const durationSec = getLogDurationSeconds(props.log, other)
+            const tokensPerSecond = getLogTokensPerSecond(props.log, other)
+            return (
             <DetailRow
               label={t('Response Time')}
               value={
@@ -808,13 +829,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     'font-medium',
                     timingTextColorClass(
                       getResponseTimeColor(
-                        props.log.use_time,
+                        durationSec,
                         props.log.completion_tokens
                       )
                     )
                   )}
                 >
-                  {formatUseTime(props.log.use_time)}
+                  {formatUseTime(durationSec)}
                   {props.log.is_stream &&
                     other?.frt != null &&
                     other.frt > 0 && (
@@ -830,10 +851,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
                         (FRT: {formatUseTime(other.frt / 1000)})
                       </span>
                     )}
+                  {tokensPerSecond != null && (
+                    <span className='text-muted-foreground font-normal'>
+                      {' '}
+                      · {Math.round(tokensPerSecond)} t/s
+                    </span>
+                  )}
                 </span>
               }
             />
-          )}
+            )
+          })()}
         </div>
 
         {/* Request conversion (admin only, not for refund) */}

@@ -180,3 +180,85 @@ func TestStreamStatus_Summary_NilSafe(t *testing.T) {
 	var s *StreamStatus
 	assert.Equal(t, "StreamStatus<nil>", s.Summary())
 }
+
+func TestStreamStatus_UpstreamFailureAndRequireTerminal(t *testing.T) {
+	t.Parallel()
+
+	t.Run("premature EOF when terminal event required", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.RequireTerminal()
+		s.SetEndReason(StreamEndReasonEOF, nil)
+
+		assert.False(t, s.IsNormalEnd())
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.True(t, failed)
+		assert.False(t, isTimeout)
+		assert.Equal(t, 502, statusCode)
+		assert.Error(t, err)
+	})
+
+	t.Run("normal EOF without terminal requirement", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.SetEndReason(StreamEndReasonEOF, nil)
+
+		assert.True(t, s.IsNormalEnd())
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.False(t, failed)
+		assert.False(t, isTimeout)
+		assert.Equal(t, 0, statusCode)
+		assert.NoError(t, err)
+	})
+
+	t.Run("client gone is not upstream failure", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.RequireTerminal()
+		s.SetEndReason(StreamEndReasonClientGone, fmt.Errorf("context canceled"))
+
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.False(t, failed)
+		assert.False(t, isTimeout)
+		assert.Equal(t, 0, statusCode)
+		assert.NoError(t, err)
+	})
+
+	t.Run("4xx response failure is not upstream failure", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.MarkFailed("bad_param", "invalid_request_error", 400)
+		s.SetEndReason(StreamEndReasonDone, nil)
+
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.False(t, failed)
+		assert.False(t, isTimeout)
+		assert.Equal(t, 0, statusCode)
+		assert.NoError(t, err)
+	})
+
+	t.Run("5xx response failure is upstream failure", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.MarkFailed("overloaded", "server_error", 503)
+		s.SetEndReason(StreamEndReasonDone, nil)
+
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.True(t, failed)
+		assert.False(t, isTimeout)
+		assert.Equal(t, 503, statusCode)
+		assert.Error(t, err)
+	})
+
+	t.Run("timeout is upstream timeout failure", func(t *testing.T) {
+		t.Parallel()
+		s := NewStreamStatus()
+		s.SetEndReason(StreamEndReasonTimeout, nil)
+
+		failed, isTimeout, statusCode, err := s.UpstreamFailure()
+		assert.True(t, failed)
+		assert.True(t, isTimeout)
+		assert.Equal(t, 504, statusCode)
+		assert.Error(t, err)
+	})
+}

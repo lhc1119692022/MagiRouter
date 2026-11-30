@@ -1,16 +1,13 @@
 import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
   AudioLines,
   Download,
-  Image as ImageIcon,
   KeyRound,
   Loader2,
   Pause,
   Play,
-  Plus,
+  RefreshCw,
   RotateCcw,
   X,
 } from 'lucide-react'
@@ -72,7 +69,26 @@ import {
   ImageReferenceSlots,
   type ImageReferenceItem,
 } from './image-reference-slots'
+import {
+  buildVideoRequestPayload,
+  createDefaultVideoParams,
+  extractVideoMediaFromPayload,
+  getActiveVideoMedia,
+  parseVideoTaskStatusResponse,
+  reconcileVideoParams,
+  resolveVideoDownloadTarget,
+  resolveVideoEndpointPath,
+  resolveVideoModelProfile,
+  syncVideoParamsFromJson,
+  validateVideoParams,
+  type VideoAsyncTaskState,
+  type VideoMediaItem,
+  type VideoMediaRole,
+  type VideoStudioParams,
+} from '../lib/video-model-params'
 import { SavePresetAction } from './save-preset-action'
+import { VideoParameterControls } from './video-parameter-controls'
+import { VideoPollingGuide } from './video-polling-guide'
 
 export type MultimodalMode = 'video' | 'image' | 'audio'
 
@@ -113,14 +129,35 @@ const AUDIO_WAVE_HEIGHTS = [
   38, 72, 90, 66, 44, 78, 84, 52, 34, 60, 74, 46, 30,
 ]
 
+const VIDEO_POLL_INTERVAL_MS = 3000
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timerId)
+      resolve()
+    }
+    const timerId = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 function getModeTitleKey(mode: MultimodalMode): string {
   if (mode === 'image') return 'Image generation'
   if (mode === 'video') return 'Video Generation'
   return 'Audio Generation'
 }
 
-function getEndpointPath(mode: MultimodalMode, imageEndpoint?: string): string {
-  if (mode === 'video') return '/v1/video/generations'
+function getEndpointPath(
+  mode: MultimodalMode,
+  imageEndpoint?: string,
+  videoEndpoint?: string
+): string {
+  if (mode === 'video') return videoEndpoint ?? '/v1/videos'
   if (mode === 'image') return imageEndpoint ?? '/v1/images/generations'
   return '/v1/audio/speech'
 }
@@ -146,12 +183,6 @@ function formatElapsedDuration(
   return `${(safeMs / 1000).toFixed(1)}s`
 }
 
-function extractShortLabel(url: string): string {
-  const cleaned = url.split('?')[0] || url
-  const parts = cleaned.split('/').filter(Boolean)
-  return parts.at(-1) || cleaned
-}
-
 function getStageStatusLabel(
   status: 'idle' | 'running' | 'done' | 'error'
 ): string {
@@ -165,6 +196,9 @@ function getPromptPlaceholder(
   mode: MultimodalMode,
   layerDecomposition?: boolean
 ): string {
+  if (mode === 'video' && layerDecomposition) {
+    return '可选：补充画面动作、镜头运动与风格；已添加参考素材时可留空…'
+  }
   if (mode === 'video') return '描述画面主体、动作、镜头运动与声音…'
   if (mode === 'image' && layerDecomposition) {
     return '可选：指定需要拆分的图层元素，留空将自动识别主体、背景与文字…'
@@ -640,7 +674,9 @@ export function MultimodalStudio(props: MultimodalStudioProps) {
     props.onOpenKeyPicker?.()
   }
 
-  const promptOptional = props.mode === 'image' && layerDecompositionActive
+  const promptOptional =
+    (props.mode === 'image' || props.mode === 'video') &&
+    layerDecompositionActive
   const promptMaxLength =
     props.mode === 'image'
       ? resolveImageModelProfile(props.currentModel?.model_name).maxPromptLength
@@ -771,6 +807,14 @@ function MediaSession(
     () => resolveImageModelProfile(current?.model_name),
     [current?.model_name]
   )
+  const videoProfile = useMemo(
+    () => resolveVideoModelProfile(current),
+    [current]
+  )
+  const resolvedVideoEndpoint = useMemo(
+    () => resolveVideoEndpointPath(current),
+    [current]
+  )
   const useGeminiNative = useMemo(
     () =>
       mode === 'image' &&
@@ -786,25 +830,16 @@ function MediaSession(
     props.preset?.mode === 'video' ? props.preset.parameters : undefined
   const audioPreset =
     props.preset?.mode === 'audio' ? props.preset.parameters : undefined
-  const [videoTask, setVideoTask] = useState<'t2v' | 'i2v' | 'ref2v' | 'edit'>(
-    videoPreset?.videoTask ?? 't2v'
+  const [videoParams, setVideoParams] = useState<VideoStudioParams>(() =>
+    createDefaultVideoParams(videoProfile, videoPreset)
   )
-  const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>(
-    videoPreset?.resolution ?? '720p'
-  )
-  const [aspectRatio, setAspectRatio] = useState(
-    videoPreset?.aspectRatio ?? '16:9'
-  )
-  const [duration, setDuration] = useState(videoPreset?.duration ?? 5)
-  const [nativeAudio, setNativeAudio] = useState(
-    videoPreset?.nativeAudio ?? true
-  )
-  const [cameraFixed, setCameraFixed] = useState(
-    videoPreset?.cameraFixed ?? false
-  )
+  const [videoMedia, setVideoMedia] = useState<VideoMediaItem[]>([])
   const [imageParams, setImageParams] = useState<ImageStudioParams>(() =>
     createDefaultImageParams(imageProfile, imagePreset)
   )
+  useEffect(() => {
+    setVideoParams((prev) => reconcileVideoParams(prev, videoProfile))
+  }, [videoProfile])
   const [voice, setVoice] = useState(audioPreset?.voice ?? 'marin')
   const [audioFormat, setAudioFormat] = useState<
     'mp3' | 'wav' | 'opus' | 'aac' | 'flac'
@@ -816,18 +851,35 @@ function MediaSession(
   const [references, setReferences] = useState<ImageReferenceItem[]>([])
   const [jsonDraft, setJsonDraft] = useState('')
   const [jsonDirty, setJsonDirty] = useState(false)
-  const [showRefInput, setShowRefInput] = useState(false)
-  const [refInput, setRefInput] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const layerDecompositionEnabled =
     mode === 'image' &&
     imageProfile.supportsLayerDecomposition &&
     imageParams.layerDecomposition
+  const activeVideoMedia = useMemo(
+    () =>
+      getActiveVideoMedia(
+        videoMedia,
+        videoParams.videoTask,
+        videoProfile.mediaCaps
+      ),
+    [videoMedia, videoParams.videoTask, videoProfile.mediaCaps]
+  )
+  const videoPromptOptional =
+    mode === 'video' &&
+    videoProfile.promptOptionalWithMedia &&
+    activeVideoMedia.length > 0
   const { onLayerDecompositionChange } = props
   useEffect(() => {
-    onLayerDecompositionChange(layerDecompositionEnabled)
-  }, [layerDecompositionEnabled, onLayerDecompositionChange])
+    onLayerDecompositionChange(
+      layerDecompositionEnabled || videoPromptOptional
+    )
+  }, [
+    layerDecompositionEnabled,
+    onLayerDecompositionChange,
+    videoPromptOptional,
+  ])
 
   const [runStatus, setRunStatus] = useState<
     'idle' | 'running' | 'done' | 'error'
@@ -860,10 +912,8 @@ function MediaSession(
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(
     null
   )
-  const [videoTaskInfo, setVideoTaskInfo] = useState<{
-    taskId: string
-    statusText: string
-  } | null>(null)
+  const [videoTaskInfo, setVideoTaskInfo] =
+    useState<VideoAsyncTaskState | null>(null)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
   const [isAudioPlaying, setIsAudioPlaying] = useState(false)
   const [audioProgress, setAudioProgress] = useState(0)
@@ -878,6 +928,14 @@ function MediaSession(
       }
     }
   }, [audioUrl])
+
+  useEffect(() => {
+    return () => {
+      if (generatedVideoUrl && generatedVideoUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(generatedVideoUrl)
+      }
+    }
+  }, [generatedVideoUrl])
 
   const effectivePrompt = prompt.trim()
   const formImageRoute = useMemo(
@@ -899,19 +957,13 @@ function MediaSession(
 
   const payloadObject = useMemo(() => {
     if (props.mode === 'video') {
-      return {
+      return buildVideoRequestPayload({
         model: activeModel.id,
-        task: videoTask,
         prompt: effectivePrompt,
-        resolution,
-        ratio: aspectRatio,
-        duration,
-        generate_audio: nativeAudio,
-        camera_fixed: cameraFixed,
-        ...(references.length > 0
-          ? { references: references.map((item) => item.url) }
-          : {}),
-      }
+        profile: videoProfile,
+        params: videoParams,
+        media: videoMedia,
+      })
     }
     if (props.mode === 'image') {
       return buildImageRequestPayload({
@@ -933,21 +985,18 @@ function MediaSession(
     }
   }, [
     activeModel.id,
-    aspectRatio,
     audioFormat,
-    cameraFixed,
-    duration,
     effectivePrompt,
     imageParams,
     imageProfile,
     instructions,
-    nativeAudio,
     props.mode,
     references,
-    resolution,
     speed,
     useGeminiNative,
-    videoTask,
+    videoMedia,
+    videoParams,
+    videoProfile,
     voice,
   ])
 
@@ -994,7 +1043,8 @@ function MediaSession(
     : effectiveImageRoute.endpoint
   const endpointPath = getEndpointPath(
     props.mode,
-    props.mode === 'image' ? resolvedImageEndpoint : undefined
+    props.mode === 'image' ? resolvedImageEndpoint : undefined,
+    props.mode === 'video' ? resolvedVideoEndpoint : undefined
   )
 
   let activePayloadForSend: Record<string, unknown> | null = payloadObject
@@ -1032,32 +1082,10 @@ function MediaSession(
       )
     } else if (props.mode === 'video') {
       if (typeof record.prompt === 'string') setPrompt(record.prompt)
-      if (
-        record.resolution === '480p' ||
-        record.resolution === '720p' ||
-        record.resolution === '1080p'
-      ) {
-        setResolution(record.resolution)
-      }
-      if (
-        record.ratio === '16:9' ||
-        record.ratio === '9:16' ||
-        record.ratio === '1:1' ||
-        record.ratio === '4:3' ||
-        record.ratio === '3:4' ||
-        record.ratio === '21:9'
-      ) {
-        setAspectRatio(record.ratio)
-      }
-      if (typeof record.duration === 'number') {
-        setDuration(Math.min(15, Math.max(4, Math.round(record.duration))))
-      }
-      if (typeof record.generate_audio === 'boolean') {
-        setNativeAudio(record.generate_audio)
-      }
-      if (typeof record.camera_fixed === 'boolean') {
-        setCameraFixed(record.camera_fixed)
-      }
+      setVideoParams((prev) =>
+        syncVideoParamsFromJson(record, videoProfile, prev)
+      )
+      setVideoMedia(extractVideoMediaFromPayload(record, videoProfile))
     } else {
       if (typeof record.input === 'string') setPrompt(record.input)
       if (
@@ -1105,13 +1133,32 @@ function MediaSession(
     props.inputView === 'form' &&
     layerDecompositionEnabled &&
     references.length !== 1
-  const videoNeedsReference =
-    mode === 'video' &&
-    props.inputView === 'form' &&
-    videoTask !== 't2v' &&
-    references.length === 0
+  const videoValidation = useMemo(
+    () =>
+      mode === 'video' && props.inputView === 'form'
+        ? validateVideoParams({
+            profile: videoProfile,
+            params: videoParams,
+            media: videoMedia,
+            prompt: effectivePrompt,
+          })
+        : null,
+    [
+      effectivePrompt,
+      mode,
+      props.inputView,
+      videoMedia,
+      videoParams,
+      videoProfile,
+    ]
+  )
+  const videoParamBlocked = Boolean(
+    videoValidation &&
+      !videoValidation.valid &&
+      videoValidation.reason !== '请输入视频提示词。'
+  )
   const insufficientReferences =
-    presetRequiresReference || layerNeedsSingleReference || videoNeedsReference
+    presetRequiresReference || layerNeedsSingleReference || videoParamBlocked
 
   const customPixelValidation =
     mode === 'image' &&
@@ -1130,7 +1177,7 @@ function MediaSession(
     supportsStudioTask(
       current,
       mode,
-      mode === 'image' ? effectiveImageTask : videoTask
+      mode === 'image' ? effectiveImageTask : videoParams.videoTask
     )
   const selectedKey = props.billingKeyId
   const keyAllowed = !!selectedKey
@@ -1150,6 +1197,13 @@ function MediaSession(
         parsedJson.value.input.trim().length > 0
       )
     }
+    if (
+      videoProfile.promptOptionalWithMedia &&
+      Array.isArray(parsedJson.value.media) &&
+      parsedJson.value.media.length > 0
+    ) {
+      return true
+    }
     return (
       typeof parsedJson.value.prompt === 'string' &&
       parsedJson.value.prompt.trim().length > 0
@@ -1159,7 +1213,9 @@ function MediaSession(
   const promptReady =
     props.inputView === 'json'
       ? jsonHasPromptOrLayer
-      : Boolean(effectivePrompt) || layerDecompositionEnabled
+      : Boolean(effectivePrompt) ||
+        layerDecompositionEnabled ||
+        videoPromptOptional
 
   let blockingReason: string | undefined
   if (jsonInvalid) {
@@ -1178,6 +1234,8 @@ function MediaSession(
     blockingReason = t(
       'Layer decomposition requires exactly 1 reference image.'
     )
+  } else if (videoParamBlocked && videoValidation?.reason) {
+    blockingReason = videoValidation.reason
   } else if (insufficientReferences) {
     blockingReason = t('Add reference materials first ({{count}} required).', {
       count: 1,
@@ -1250,14 +1308,6 @@ function MediaSession(
     }
   }
 
-  const addVideoReference = () => {
-    const cleaned = refInput.trim()
-    if (!cleaned || references.length >= 9) return
-    appendReferenceItem(cleaned)
-    setRefInput('')
-    setShowRefInput(false)
-  }
-
   const reorderReference = (fromIndex: number, toIndex: number) => {
     if (
       fromIndex < 0 ||
@@ -1276,21 +1326,45 @@ function MediaSession(
     })
   }
 
-  const moveReference = (index: number, direction: -1 | 1) => {
-    reorderReference(index, index + direction)
-  }
-
   const removeReference = (index: number) => {
     setReferences((prev) => prev.filter((_, itemIdx) => itemIdx !== index))
   }
 
+  const handlePatchVideoParams = (patch: Partial<VideoStudioParams>) => {
+    setVideoParams((prev) =>
+      reconcileVideoParams({ ...prev, ...patch }, videoProfile)
+    )
+  }
+
+  const handleAddVideoMedia = (role: VideoMediaRole, url: string) => {
+    const cleaned = url.trim()
+    if (!cleaned) return
+    const entryId = `vmedia-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setVideoMedia((prev) => [...prev, { id: entryId, role, url: cleaned }])
+  }
+
+  const handleRemoveVideoMedia = (id: string) => {
+    setVideoMedia((prev) => prev.filter((item) => item.id !== id))
+  }
+
+  const handleMoveVideoMedia = (id: string, direction: -1 | 1) => {
+    setVideoMedia((prev) => {
+      const index = prev.findIndex((item) => item.id === id)
+      const targetIndex = index + direction
+      if (index < 0 || targetIndex < 0 || targetIndex >= prev.length) {
+        return prev
+      }
+      const next = [...prev]
+      const [moved] = next.splice(index, 1)
+      next.splice(targetIndex, 0, moved)
+      return next
+    })
+  }
+
   const handleReset = () => {
     setPrompt('')
-    setResolution('720p')
-    setAspectRatio('16:9')
-    setDuration(5)
-    setNativeAudio(true)
-    setCameraFixed(false)
+    setVideoParams(createDefaultVideoParams(videoProfile))
+    setVideoMedia([])
     setImageParams(createDefaultImageParams(imageProfile))
     setVoice('marin')
     setAudioFormat('mp3')
@@ -1325,6 +1399,216 @@ function MediaSession(
       },
       ...prev.slice(0, 5),
     ])
+  }
+
+  const downloadCompletedVideo = async (options: {
+    taskId: string
+    resultUrl?: string
+    targetEndpoint: string
+    bearerToken: string
+    signal: AbortSignal
+  }): Promise<string> => {
+    const target = resolveVideoDownloadTarget(
+      options.taskId,
+      options.resultUrl,
+      options.targetEndpoint
+    )
+    if (!target.requiresAuth) {
+      return target.url
+    }
+    const downloadResponse = await fetch(target.url, {
+      signal: options.signal,
+      redirect: 'error',
+      credentials: 'omit',
+      method: 'GET',
+      headers: {
+        Authorization: options.bearerToken,
+      },
+    })
+    if (!downloadResponse.ok) {
+      const errJson = await downloadResponse.json().catch(() => null)
+      throw new Error(
+        extractErrorMessage(
+          errJson,
+          `视频已完成，但下载失败（HTTP ${downloadResponse.status}），可点击继续查询重试。`
+        )
+      )
+    }
+    const blob = await downloadResponse.blob()
+    if (options.signal.aborted) return ''
+    return URL.createObjectURL(blob)
+  }
+
+  const pollVideoTaskUntilDone = async (options: {
+    taskId: string
+    targetEndpoint: string
+    bearerToken: string
+    request: AbortController
+    runStartedAt: number
+    immediateFirstPoll: boolean
+    initialPollCount?: number
+  }) => {
+    const { taskId, targetEndpoint, bearerToken, request, runStartedAt } =
+      options
+    const normalizedBase = targetEndpoint.replace(/\/+$/, '') || '/v1/videos'
+    const pollUrl = `${normalizedBase}/${encodeURIComponent(taskId)}`
+    let pollCount = options.initialPollCount ?? 0
+
+    while (!request.signal.aborted) {
+      if (!options.immediateFirstPoll || pollCount > 0) {
+        await sleepAbortable(VIDEO_POLL_INTERVAL_MS, request.signal)
+        if (request.signal.aborted) return
+      }
+
+      let pollResponse: Response
+      try {
+        pollResponse = await fetch(pollUrl, {
+          signal: request.signal,
+          redirect: 'error',
+          credentials: 'omit',
+          method: 'GET',
+          headers: {
+            Authorization: bearerToken,
+          },
+        })
+      } catch (networkError) {
+        if (request.signal.aborted) return
+        const reason =
+          networkError instanceof Error ? networkError.message : '网络波动'
+        setVideoTaskInfo((prev) => ({
+          taskId,
+          rawStatus: prev?.rawStatus ?? 'running',
+          state: prev?.state ?? 'running',
+          progress: prev?.progress,
+          resultUrl: prev?.resultUrl,
+          errorMessage: reason,
+          endpointPath: targetEndpoint,
+          pollCount,
+          lastUpdatedAt: Date.now(),
+        }))
+        throw new Error(
+          `轮询暂时中断（${reason}）。任务 ${taskId} 仍在云端运行，请点击「继续查询」恢复，请勿重复提交。`
+        )
+      }
+
+      const pollJson = await pollResponse.json().catch(() => null)
+      if (request.signal.aborted) return
+      if (!pollResponse.ok) {
+        const errText = extractErrorMessage(
+          pollJson,
+          `状态查询失败（HTTP ${pollResponse.status}）`
+        )
+        setVideoTaskInfo((prev) => ({
+          taskId,
+          rawStatus: prev?.rawStatus ?? 'running',
+          state: prev?.state ?? 'running',
+          progress: prev?.progress,
+          resultUrl: prev?.resultUrl,
+          errorMessage: errText,
+          endpointPath: targetEndpoint,
+          pollCount,
+          lastUpdatedAt: Date.now(),
+        }))
+        throw new Error(
+          `${errText}。任务 ${taskId} 尚未丢失，请点击「继续查询」重试，请勿重复提交。`
+        )
+      }
+
+      pollCount += 1
+      const parsed = parseVideoTaskStatusResponse(pollJson, taskId)
+      setVideoTaskInfo({
+        taskId,
+        rawStatus: parsed.rawStatus,
+        state: parsed.state,
+        progress: parsed.progress,
+        resultUrl: parsed.resultUrl,
+        errorMessage: parsed.errorMessage,
+        endpointPath: targetEndpoint,
+        pollCount,
+        lastUpdatedAt: Date.now(),
+      })
+
+      if (parsed.state === 'failed') {
+        throw new Error(parsed.errorMessage || `视频任务 ${taskId} 执行失败`)
+      }
+
+      if (parsed.state === 'completed') {
+        const playableUrl = await downloadCompletedVideo({
+          taskId,
+          resultUrl: parsed.resultUrl,
+          targetEndpoint,
+          bearerToken,
+          signal: request.signal,
+        })
+        if (request.signal.aborted) return
+        setGeneratedVideoUrl(playableUrl)
+        setRunStatus('done')
+        const durationLabel = formatElapsedDuration(
+          Date.now() - runStartedAt,
+          'video'
+        )
+        const targetDurationLabel =
+          videoProfile.supportsSmartDuration && videoParams.smartDuration
+            ? '智能'
+            : `${videoParams.duration}s`
+        appendRunRecord(
+          'done',
+          `视频生成完成 · ${videoParams.resolution} · ${targetDurationLabel} · ${durationLabel}`
+        )
+        return
+      }
+    }
+  }
+
+  const handleResumeVideoTask = async (taskIdToResume: string) => {
+    const cleanedTaskId = taskIdToResume.trim()
+    if (!cleanedTaskId || pendingRun.current || !selectedKey) return
+
+    const request = new AbortController()
+    pendingRun.current = request
+    setRunStatus('running')
+    setErrorMessage(null)
+    const runStartedAt = Date.now()
+    const targetEndpoint = videoTaskInfo?.endpointPath || endpointPath
+
+    setVideoTaskInfo((prev) => ({
+      taskId: cleanedTaskId,
+      rawStatus:
+        prev?.taskId === cleanedTaskId ? prev.rawStatus : 'recovering',
+      state: prev?.taskId === cleanedTaskId ? prev.state : 'running',
+      progress: prev?.taskId === cleanedTaskId ? prev.progress : undefined,
+      resultUrl: prev?.taskId === cleanedTaskId ? prev.resultUrl : undefined,
+      endpointPath: targetEndpoint,
+      pollCount: prev?.taskId === cleanedTaskId ? prev.pollCount : 0,
+      lastUpdatedAt: Date.now(),
+    }))
+
+    try {
+      const apiKeyValue = await resolveApiKeyValue(selectedKey)
+      if (request.signal.aborted) return
+      const bearerToken = `Bearer ${apiKeyValue}`
+      await pollVideoTaskUntilDone({
+        taskId: cleanedTaskId,
+        targetEndpoint,
+        bearerToken,
+        request,
+        runStartedAt,
+        immediateFirstPoll: true,
+        initialPollCount:
+          videoTaskInfo?.taskId === cleanedTaskId ? videoTaskInfo.pollCount : 0,
+      })
+    } catch (caughtError) {
+      if (request.signal.aborted) return
+      const message =
+        caughtError instanceof Error
+          ? caughtError.message
+          : '任务恢复查询失败，请确认任务 ID 与当前密钥是否匹配。'
+      setRunStatus('error')
+      setErrorMessage(message)
+      appendRunRecord('error', message)
+    } finally {
+      pendingRun.current = null
+    }
   }
 
   const handleSubmit = async () => {
@@ -1525,18 +1809,43 @@ function MediaSession(
           extractErrorMessage(json, `请求失败（HTTP ${response.status}）`)
         )
       }
-      const directUrl =
-        json?.url ||
-        json?.data?.[0]?.url ||
-        json?.video_url ||
-        json?.output?.url ||
-        null
-      const taskId = String(
-        json?.task_id || json?.id || json?.data?.task_id || ''
-      )
-      if (typeof directUrl === 'string' && directUrl) {
-        setGeneratedVideoUrl(directUrl)
-        setVideoTaskInfo(null)
+      const created = parseVideoTaskStatusResponse(json)
+      const targetDurationLabel =
+        videoProfile.supportsSmartDuration && videoParams.smartDuration
+          ? '智能'
+          : `${videoParams.duration}s`
+      if (created.state === 'failed') {
+        throw new Error(created.errorMessage || '视频生成任务失败')
+      }
+      if (
+        created.state === 'completed' ||
+        (created.resultUrl &&
+          created.state !== 'queued' &&
+          created.state !== 'running')
+      ) {
+        const playableUrl = await downloadCompletedVideo({
+          taskId: created.taskId || 'completed',
+          resultUrl: created.resultUrl,
+          targetEndpoint: endpointPath,
+          bearerToken: authHeader,
+          signal: request.signal,
+        })
+        if (request.signal.aborted) return
+        setGeneratedVideoUrl(playableUrl)
+        setVideoTaskInfo(
+          created.taskId
+            ? {
+                taskId: created.taskId,
+                rawStatus: created.rawStatus,
+                state: 'completed',
+                progress: 100,
+                resultUrl: created.resultUrl,
+                endpointPath,
+                pollCount: 0,
+                lastUpdatedAt: Date.now(),
+              }
+            : null
+        )
         setRunStatus('done')
         const durationLabel = formatElapsedDuration(
           Date.now() - runStartedAt,
@@ -1544,15 +1853,41 @@ function MediaSession(
         )
         appendRunRecord(
           'done',
-          `视频生成完成 · ${resolution} · ${duration}s · ${durationLabel}`
+          `视频生成完成 · ${videoParams.resolution} · ${targetDurationLabel} · ${durationLabel}`
         )
-      } else {
-        const safeTaskId = taskId || 'submitted'
-        const statusText = String(json?.status || 'IN_PROGRESS')
+      } else if (created.taskId) {
         setGeneratedVideoUrl(null)
-        setVideoTaskInfo({ taskId: safeTaskId, statusText })
+        setVideoTaskInfo({
+          taskId: created.taskId,
+          rawStatus: created.rawStatus,
+          state: created.state,
+          progress: created.progress,
+          resultUrl: created.resultUrl,
+          endpointPath,
+          pollCount: 0,
+          lastUpdatedAt: Date.now(),
+        })
+        appendRunRecord('queued', `异步任务已提交 · ${created.taskId}`)
+        await pollVideoTaskUntilDone({
+          taskId: created.taskId,
+          targetEndpoint: endpointPath,
+          bearerToken: authHeader,
+          request,
+          runStartedAt,
+          immediateFirstPoll: false,
+        })
+      } else {
+        setGeneratedVideoUrl(null)
+        setVideoTaskInfo({
+          taskId: 'submitted',
+          rawStatus: created.rawStatus,
+          state: 'queued',
+          endpointPath,
+          pollCount: 0,
+          lastUpdatedAt: Date.now(),
+        })
         setRunStatus('done')
-        appendRunRecord('queued', `异步任务已提交 · ${safeTaskId}`)
+        appendRunRecord('queued', '异步任务已提交')
       }
     } catch (caughtError) {
       if (request.signal.aborted) return
@@ -1593,8 +1928,6 @@ function MediaSession(
     }
   }
 
-  const showVideoReferenceZone = props.mode === 'video' && videoTask !== 't2v'
-
   const stageStatusLabel = getStageStatusLabel(runStatus)
   const elapsedDisplay = formatElapsedDuration(runElapsedMs, mode)
   const expectedPartialImages =
@@ -1621,7 +1954,11 @@ function MediaSession(
 
   const activeImageSize = getActiveImageSize(imageProfile, imageParams)
   const imageIntentLabel = t(getImageIntentLabelKey(effectiveImageRoute.intent))
-  const videoStageBadge = `VIDEO · ${getVideoTaskLabel(videoTask)} · ${resolution}`
+  const videoDurationDisplay =
+    videoProfile.supportsSmartDuration && videoParams.smartDuration
+      ? '智能时长'
+      : `${videoParams.duration}s`
+  const videoStageBadge = `VIDEO · ${getVideoTaskLabel(videoParams.videoTask)} · ${videoParams.resolution}`
   const imageStageBadge =
     imageProfile.isSeedream ||
     imageProfile.isGeminiImage ||
@@ -1696,7 +2033,11 @@ function MediaSession(
   let stageIdleDescription =
     '调整左侧参数会同步更新规格、预估费用与请求体；提交后将使用所选密钥真实调用网关并写入日志。'
   if (videoTaskInfo) {
-    stageIdleDescription = `当前状态：${videoTaskInfo.statusText}。异步渲染结果与真实扣费明细将自动写入调用日志。`
+    const progressText =
+      videoTaskInfo.progress !== undefined
+        ? `（进度 ${videoTaskInfo.progress}%）`
+        : ''
+    stageIdleDescription = `当前状态：${videoTaskInfo.rawStatus}${progressText}。无需重新提交，点击下方按钮可继续查询进度并在完成后自动下载播放。`
   } else if (mode === 'image' && layerDecompositionEnabled) {
     stageIdleDescription = t(
       'Layer decomposition splits 1 reference image into a base canvas plus transparent RGBA layers with coordinates and optional OCR text.'
@@ -1901,18 +2242,20 @@ function MediaSession(
         },
       }
     }
-    if (videoTask === 'edit') return null
     return {
       mode,
       model,
       prompt,
       parameters: {
-        videoTask,
-        resolution,
-        aspectRatio,
-        duration,
-        nativeAudio,
-        cameraFixed,
+        videoTask: videoParams.videoTask,
+        resolution: videoParams.resolution,
+        aspectRatio: videoParams.aspectRatio,
+        duration:
+          videoProfile.supportsSmartDuration && videoParams.smartDuration
+            ? -1
+            : videoParams.duration,
+        nativeAudio: videoParams.nativeAudio,
+        cameraFixed: videoParams.cameraFixed,
       },
     }
   }
@@ -1935,211 +2278,16 @@ function MediaSession(
 
           <div className='pg-params-stack'>
             {props.mode === 'video' && (
-              <div className='pg-field'>
-                <span className='pg-field-label'>生成方式</span>
-                <div className='pg-seg-row'>
-                  {(
-                    [
-                      ['t2v', '文生视频'],
-                      ['i2v', '图生视频'],
-                      ['ref2v', '多参考生成'],
-                      ['edit', '视频编辑'],
-                    ] as const
-                  ).map(([modeKey, label]) => (
-                    <button
-                      key={modeKey}
-                      type='button'
-                      onClick={() => setVideoTask(modeKey)}
-                      className={cn(
-                        'pg-seg-btn',
-                        videoTask === modeKey && 'is-active'
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {showVideoReferenceZone && (
-              <div className='pg-upload-zone'>
-                <div className='pg-upload-top'>
-                  <span className='pg-upload-lead'>
-                    <ImageIcon size={14} />
-                    <span className='pg-upload-name'>参考素材</span>
-                    <span
-                      className='pg-upload-info'
-                      title='最多 9 个参考链接，可使用 ↑ / ↓ 调整顺序并在提示词中按序号引用'
-                    >
-                      ?
-                    </span>
-                  </span>
-                  <span className='pg-upload-actions'>
-                    <span className='pg-char-count'>
-                      {references.length} / 9
-                    </span>
-                    <button
-                      type='button'
-                      className='pg-icon-btn'
-                      disabled={references.length >= 9}
-                      aria-label='添加参考素材'
-                      title='添加参考素材链接'
-                      onClick={() => setShowRefInput((prev) => !prev)}
-                    >
-                      <Plus size={13} />
-                    </button>
-                  </span>
-                </div>
-
-                {showRefInput && (
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      type='url'
-                      className='pg-input'
-                      style={{ height: '30px', fontSize: '11.5px' }}
-                      placeholder='粘贴图片 / 视频链接后回车'
-                      value={refInput}
-                      onChange={(event) => setRefInput(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          addVideoReference()
-                        }
-                      }}
-                    />
-                    <button
-                      type='button'
-                      className='el-btn el-btn-xs el-btn-primary'
-                      onClick={addVideoReference}
-                    >
-                      添加
-                    </button>
-                  </div>
-                )}
-
-                {references.length > 0 && (
-                  <div className='pg-asset-chips'>
-                    {references.map((entry, entryIdx) => (
-                      <span key={entry.id} className='pg-asset-chip'>
-                        <span className='pg-asset-idx'>#{entryIdx + 1}</span>
-                        <span className='pg-asset-name' title={entry.url}>
-                          {extractShortLabel(entry.url)}
-                        </span>
-                        <button
-                          type='button'
-                          className='pg-asset-move'
-                          disabled={entryIdx === 0}
-                          aria-label='上移'
-                          onClick={() => moveReference(entryIdx, -1)}
-                        >
-                          <ArrowUp size={10} />
-                        </button>
-                        <button
-                          type='button'
-                          className='pg-asset-move'
-                          disabled={entryIdx === references.length - 1}
-                          aria-label='下移'
-                          onClick={() => moveReference(entryIdx, 1)}
-                        >
-                          <ArrowDown size={10} />
-                        </button>
-                        <button
-                          type='button'
-                          className='pg-asset-chip-x'
-                          aria-label='删除'
-                          onClick={() => removeReference(entryIdx)}
-                        >
-                          <X size={10} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {props.mode === 'video' && (
-              <>
-                <div className='pg-field'>
-                  <span className='pg-field-label'>分辨率</span>
-                  <div className='pg-seg-row'>
-                    {(['480p', '720p', '1080p'] as const).map((item) => (
-                      <button
-                        key={item}
-                        type='button'
-                        onClick={() => setResolution(item)}
-                        className={cn(
-                          'pg-seg-btn',
-                          resolution === item && 'is-active'
-                        )}
-                      >
-                        {item}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className='pg-field'>
-                  <span className='pg-field-label'>画幅比例</span>
-                  <div className='pg-seg-row'>
-                    {(
-                      ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const
-                    ).map((ratio) => (
-                      <button
-                        key={ratio}
-                        type='button'
-                        onClick={() => setAspectRatio(ratio)}
-                        className={cn(
-                          'pg-seg-btn',
-                          aspectRatio === ratio && 'is-active'
-                        )}
-                      >
-                        {ratio}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className='pg-field'>
-                  <div className='pg-field-head'>
-                    <span className='pg-field-label'>时长</span>
-                    <span className='pg-slider-val'>{duration}s</span>
-                  </div>
-                  <input
-                    type='range'
-                    min={4}
-                    max={15}
-                    step={1}
-                    value={duration}
-                    onChange={(event) =>
-                      setDuration(Number(event.target.value))
-                    }
-                    className='w-full accent-black dark:accent-white'
-                  />
-                </div>
-
-                <div className='pg-toggle-grid'>
-                  <label className='pg-toggle-item cursor-pointer'>
-                    <span>生成原生音频</span>
-                    <input
-                      type='checkbox'
-                      checked={nativeAudio}
-                      onChange={(event) => setNativeAudio(event.target.checked)}
-                      className='size-4 accent-black dark:accent-white'
-                    />
-                  </label>
-                  <label className='pg-toggle-item cursor-pointer'>
-                    <span>固定镜头</span>
-                    <input
-                      type='checkbox'
-                      checked={cameraFixed}
-                      onChange={(event) => setCameraFixed(event.target.checked)}
-                      className='size-4 accent-black dark:accent-white'
-                    />
-                  </label>
-                </div>
-              </>
+              <VideoParameterControls
+                profile={videoProfile}
+                params={videoParams}
+                media={videoMedia}
+                disabled={runStatus === 'running'}
+                onChangeParams={handlePatchVideoParams}
+                onAddMedia={handleAddVideoMedia}
+                onRemoveMedia={handleRemoveVideoMedia}
+                onMoveMedia={handleMoveVideoMedia}
+              />
             )}
 
             {props.mode === 'image' && (
@@ -2566,6 +2714,20 @@ function MediaSession(
                       <p className='pg-stage-running-desc'>
                         {stageRunningDescription}
                       </p>
+                      {mode === 'video' &&
+                        videoTaskInfo &&
+                        videoTaskInfo.taskId !== 'submitted' && (
+                          <p
+                            className='pg-stage-running-desc tabular-nums'
+                            style={{ opacity: 0.78, fontSize: '12px' }}
+                          >
+                            任务 {videoTaskInfo.taskId} ·{' '}
+                            {videoTaskInfo.rawStatus}
+                            {videoTaskInfo.progress !== undefined
+                              ? ` (${videoTaskInfo.progress}%)`
+                              : ''}
+                          </p>
+                        )}
                     </div>
 
                     <button
@@ -2662,6 +2824,7 @@ function MediaSession(
                         href={generatedVideoUrl}
                         target='_blank'
                         rel='noreferrer'
+                        download={`${videoTaskInfo?.taskId || activeModel.id}.mp4`}
                         className='sr-card-route-tag no-underline'
                       >
                         下载视频 ↗
@@ -2690,7 +2853,7 @@ function MediaSession(
                         </span>
                         <span className='sr-card-route-tag tabular-nums'>
                           {mode === 'video'
-                            ? `${resolution} · ${duration}s · ${aspectRatio}`
+                            ? `${videoParams.resolution} · ${videoDurationDisplay} · ${videoParams.aspectRatio}`
                             : imageStageSpec}
                         </span>
                       </div>
@@ -2719,7 +2882,37 @@ function MediaSession(
                           {stageIdleDescription}
                         </p>
                         {videoTaskInfo && (
-                          <div style={{ marginTop: '10px' }}>
+                          <div
+                            style={{
+                              marginTop: '10px',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '8px',
+                            }}
+                          >
+                            {videoTaskInfo.taskId !== 'submitted' && (
+                              <button
+                                type='button'
+                                disabled={!selectedKey}
+                                onClick={() =>
+                                  void handleResumeVideoTask(
+                                    videoTaskInfo.taskId
+                                  )
+                                }
+                                className='sr-card-route-tag'
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  cursor: selectedKey
+                                    ? 'pointer'
+                                    : 'not-allowed',
+                                }}
+                              >
+                                <RefreshCw size={11} aria-hidden='true' />
+                                <span>继续查询 / 刷新状态</span>
+                              </button>
+                            )}
                             <Link
                               to='/usage-logs'
                               className='sr-card-route-tag no-underline'
@@ -2734,6 +2927,24 @@ function MediaSession(
               </div>
             )
           })()}
+
+          {mode === 'video' && (
+            <VideoPollingGuide
+              baseUrl={baseUrl}
+              endpointPath={endpointPath}
+              payloadJson={activePayloadJson}
+              activeTaskId={
+                videoTaskInfo?.taskId && videoTaskInfo.taskId !== 'submitted'
+                  ? videoTaskInfo.taskId
+                  : undefined
+              }
+              canRecover={Boolean(selectedKey)}
+              isRunning={runStatus === 'running'}
+              onRecoverTask={(taskIdToRecover) =>
+                void handleResumeVideoTask(taskIdToRecover)
+              }
+            />
+          )}
 
           {sessionRuns.length > 0 && (
             <div

@@ -960,30 +960,6 @@ body:not([data-current-page='home']) section[data-page] > .el-container {
     inset 0 0 0 var(--hairline) var(--ring-color),
     var(--shadow-sm);
 }
-.showcase-tab-progress {
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: 3px;
-  height: 2px;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--ink-strong) 28%, transparent);
-  transform-origin: left center;
-  animation: showcaseTabProgress var(--showcase-interval-ms, 5000ms) linear
-    forwards;
-  pointer-events: none;
-}
-.showcase-shell[data-carousel-paused='true'] .showcase-tab-progress {
-  animation-play-state: paused;
-}
-@keyframes showcaseTabProgress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
 .showcase-tab-icon {
   width: 16px;
   height: 16px;
@@ -1205,7 +1181,6 @@ body:not([data-current-page='home']) section[data-page] > .el-container {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .showcase-tab-progress,
   .showcase-overlay-content {
     animation: none;
   }

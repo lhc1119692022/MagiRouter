@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
@@ -260,4 +261,69 @@ func TestChannelCircuitConcurrentHighThroughputSafety(t *testing.T) {
 	assert.Equal(t, 0, GetChannelFailureCount(2000, true, "key-0"))
 	assert.Equal(t, 0, GetChannelFailureCount(2001, true, "key-1"))
 	assert.Equal(t, 0, GetChannelFailureCount(2002, true, "key-2"))
+}
+
+func TestChannelCircuitUpstreamContextCanceledAndStreamFailures(t *testing.T) {
+	ResetAllChannelFailureCountsForTest()
+	t.Cleanup(ResetAllChannelFailureCountsForTest)
+
+	liveGin, _ := gin.CreateTestContext(httptest.NewRecorder())
+	liveGin.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+	upstreamCanceled := types.NewOpenAIError(errors.New("upstream gateway: context canceled"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+	assert.True(t, isConsecutiveDisableEligibleErrorForContext(liveGin, upstreamCanceled))
+	assert.True(t, IsAffinityEvictableError(liveGin, upstreamCanceled))
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceledGin, _ := gin.CreateTestContext(httptest.NewRecorder())
+	canceledGin.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(canceledCtx)
+	assert.False(t, isConsecutiveDisableEligibleErrorForContext(canceledGin, upstreamCanceled))
+	assert.False(t, IsAffinityEvictableError(canceledGin, upstreamCanceled))
+
+	scannerStream := relaycommon.NewStreamStatus()
+	scannerStream.SetEndReason(relaycommon.StreamEndReasonScannerErr, errors.New("unexpected EOF"))
+	ignore, success, isTimeout := ClassifyChannelAttemptWithStream(liveGin, nil, scannerStream)
+	assert.False(t, ignore)
+	assert.False(t, success)
+	assert.False(t, isTimeout)
+	synthetic := SyntheticStreamFailureError(scannerStream)
+	require.NotNil(t, synthetic)
+	assert.Equal(t, http.StatusBadGateway, synthetic.StatusCode)
+	assert.True(t, IsAffinityEvictableError(liveGin, synthetic))
+
+	timeoutStream := relaycommon.NewStreamStatus()
+	timeoutStream.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
+	ignore, success, isTimeout = ClassifyChannelAttemptWithStream(liveGin, nil, timeoutStream)
+	assert.False(t, ignore)
+	assert.False(t, success)
+	assert.True(t, isTimeout)
+	timeoutSynthetic := SyntheticStreamFailureError(timeoutStream)
+	require.NotNil(t, timeoutSynthetic)
+	assert.Equal(t, http.StatusGatewayTimeout, timeoutSynthetic.StatusCode)
+
+	clientGoneStream := relaycommon.NewStreamStatus()
+	clientGoneStream.SetEndReason(relaycommon.StreamEndReasonClientGone, context.Canceled)
+	ignore, success, isTimeout = ClassifyChannelAttemptWithStream(liveGin, nil, clientGoneStream)
+	assert.True(t, ignore)
+	assert.False(t, success)
+	assert.False(t, isTimeout)
+	assert.Nil(t, SyntheticStreamFailureError(clientGoneStream))
+
+	normalStream := relaycommon.NewStreamStatus()
+	normalStream.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+	assert.Nil(t, SyntheticStreamFailureError(normalStream))
+
+	assert.False(t, IsChannelPendingDisable(9901))
+	assert.True(t, MarkChannelPendingDisable(9901))
+	assert.False(t, MarkChannelPendingDisable(9901))
+	assert.True(t, IsChannelPendingDisable(9901))
+	ClearChannelPendingDisable(9901)
+	assert.False(t, IsChannelPendingDisable(9901))
+
+	assert.False(t, HasChannelFailureCount(9902))
+	RecordChannelFailure(9902, false, "")
+	assert.True(t, HasChannelFailureCount(9902))
+	ResetChannelFailureCount(9902, "")
+	assert.False(t, HasChannelFailureCount(9902))
 }

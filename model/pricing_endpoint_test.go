@@ -319,3 +319,37 @@ func TestGetPricingIncludesModelCreatedTime(t *testing.T) {
 	require.NotNil(t, matched)
 	assert.Equal(t, int64(1700001234), matched.CreatedTime)
 }
+
+func TestDefaultVendorMappingRecognizesSandAIMagiAndMetaMuse(t *testing.T) {
+	metaMap := make(map[string]*Model)
+	vendorMap := make(map[int]*Vendor)
+	abilities := []AbilityWithChannel{
+		{Ability: Ability{Model: "magi-2"}},
+		{Ability: Ability{Model: "muse"}},
+		{Ability: Ability{Model: "magistral-medium"}},
+		{Ability: Ability{Model: "grok-imagine-video"}},
+	}
+
+	initDefaultVendorMapping(metaMap, vendorMap, abilities)
+
+	require.Contains(t, metaMap, "magi-2")
+	sandVendor := vendorMap[metaMap["magi-2"].VendorID]
+	require.NotNil(t, sandVendor)
+	assert.Equal(t, "Sand.ai", sandVendor.Name)
+	assert.Equal(t, "SandAI", sandVendor.Icon)
+
+	require.Contains(t, metaMap, "muse")
+	metaVendor := vendorMap[metaMap["muse"].VendorID]
+	require.NotNil(t, metaVendor)
+	assert.Equal(t, "Meta", metaVendor.Name)
+	assert.Equal(t, "Meta.Color", metaVendor.Icon)
+
+	mistralVendor := vendorMap[metaMap["magistral-medium"].VendorID]
+	if mistralVendor != nil {
+		assert.NotEqual(t, "Sand.ai", mistralVendor.Name)
+	}
+
+	xaiVendor := vendorMap[metaMap["grok-imagine-video"].VendorID]
+	require.NotNil(t, xaiVendor)
+	assert.Equal(t, "xAI", xaiVendor.Name)
+}

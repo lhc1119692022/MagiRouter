@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -483,4 +484,134 @@ func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestChannelAffinityFailoverSafetyRegressions(t *testing.T) {
+	setting := operation_setting.GetChannelAffinitySetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+
+	t.Run("default cli trace rules use prefer and allow retries", func(t *testing.T) {
+		rulesByName := make(map[string]operation_setting.ChannelAffinityRule)
+		for _, rule := range previous.Rules {
+			rulesByName[rule.Name] = rule
+		}
+		for _, name := range []string{"codex cli trace", "claude cli trace"} {
+			rule, ok := rulesByName[name]
+			require.True(t, ok, "expected default rule %q", name)
+			assert.Equal(t, "prefer", rule.SessionMode)
+			assert.False(t, rule.SkipRetryOnFailure)
+		}
+	})
+
+	t.Run("strict rule cache miss resets skip retry flag", func(t *testing.T) {
+		rule := operation_setting.ChannelAffinityRule{
+			Name:               "strict-miss-rule",
+			ModelRegex:         []string{"^test-model$"},
+			KeySources:         []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+			SessionMode:        "strict",
+			SkipRetryOnFailure: true,
+			IncludeRuleName:    true,
+		}
+		*setting = operation_setting.ChannelAffinitySetting{
+			Enabled:     true,
+			SessionMode: "prefer",
+			Rules:       []operation_setting.ChannelAffinityRule{rule},
+		}
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", "miss-session-"+t.Name())
+		ctx.Set(ginKeyChannelAffinitySkipRetry, true)
+
+		channelID, found := GetPreferredChannelByAffinity(ctx, "test-model", "default")
+		assert.False(t, found)
+		assert.Zero(t, channelID)
+		assert.False(t, ShouldSkipRetryAfterChannelAffinityFailure(ctx))
+	})
+
+	t.Run("clear by rule name also removes key index entries", func(t *testing.T) {
+		ruleName := "cleanup-index-rule"
+		rule := operation_setting.ChannelAffinityRule{
+			Name:            ruleName,
+			ModelRegex:      []string{"^test-model$"},
+			KeySources:      []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+			SessionMode:     "prefer",
+			IncludeRuleName: true,
+		}
+		*setting = operation_setting.ChannelAffinitySetting{
+			Enabled:     true,
+			SessionMode: "prefer",
+			Rules:       []operation_setting.ChannelAffinityRule{rule},
+		}
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", "index-session")
+		_, found := GetPreferredChannelByAffinity(ctx, "test-model", "default")
+		require.False(t, found)
+		ctx.Set("channel_id", 42)
+		common.SetContextKey(ctx, constant.ContextKeyChannelIsMultiKey, true)
+		common.SetContextKey(ctx, constant.ContextKeyChannelMultiKeyIndex, 3)
+		RecordChannelAffinity(ctx, 42)
+
+		cacheKey, _, ok := getChannelAffinityContext(ctx)
+		require.True(t, ok)
+		suffix := affinityCacheKeySuffix(cacheKey)
+		keyIdx, existsBefore, err := getChannelAffinityKeyIndexCache().Get(suffix)
+		require.NoError(t, err)
+		assert.True(t, existsBefore)
+		assert.Equal(t, 3, keyIdx)
+
+		deleted, err := ClearChannelAffinityCacheByRuleName(ruleName)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, deleted, 1)
+		_, existsAfter, err := getChannelAffinityKeyIndexCache().Get(suffix)
+		require.NoError(t, err)
+		assert.False(t, existsAfter)
+	})
+
+	t.Run("record affinity with SwitchOnSuccess false does not rebind stale initial channel", func(t *testing.T) {
+		rule := operation_setting.ChannelAffinityRule{
+			Name:            "no-switch-rebind-rule",
+			ModelRegex:      []string{"^test-model$"},
+			KeySources:      []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+			SessionMode:     "prefer",
+			IncludeRuleName: true,
+		}
+		*setting = operation_setting.ChannelAffinitySetting{
+			Enabled:         true,
+			SessionMode:     "prefer",
+			SwitchOnSuccess: false,
+			Rules:           []operation_setting.ChannelAffinityRule{rule},
+		}
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", "no-switch-session")
+		_, found := GetPreferredChannelByAffinity(ctx, "test-model", "default")
+		require.False(t, found)
+		t.Cleanup(func() { ClearCurrentChannelAffinityCache(ctx) })
+
+		ctx.Set("channel_id", 202)
+		RecordChannelAffinity(ctx, 101)
+
+		bound, found := GetPreferredChannelByAffinity(ctx, "test-model", "default")
+		assert.False(t, found)
+		assert.Zero(t, bound)
+	})
+
+	t.Run("ShouldRecordChannelAffinity rejects HTTP 200 abnormal stream", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Writer.WriteHeader(http.StatusOK)
+
+		badStream := relaycommon.NewStreamStatus()
+		badStream.SetEndReason(relaycommon.StreamEndReasonScannerErr, errors.New("unexpected EOF"))
+		common.SetContextKey(ctx, constant.ContextKeyResponseStreamStatus, badStream)
+		assert.False(t, ShouldRecordChannelAffinity(ctx))
+
+		goodStream := relaycommon.NewStreamStatus()
+		goodStream.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+		common.SetContextKey(ctx, constant.ContextKeyResponseStreamStatus, goodStream)
+		assert.True(t, ShouldRecordChannelAffinity(ctx))
+	})
 }

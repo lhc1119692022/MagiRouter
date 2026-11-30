@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -103,6 +104,7 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelRatio, groupRatio, completionRatio float64,
 	cacheTokens int, cacheRatio float64, modelPrice float64, userGroupRatio float64) *model.LogOther {
 	MarkRequestPolicySuccess(ctx, relayInfo.StreamStatus)
+	now := time.Now()
 	other := model.NewLogOther()
 	other.SetPublic("model_ratio", modelRatio)
 	other.SetPublic("group_ratio", groupRatio)
@@ -111,7 +113,24 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other.SetPublic("cache_ratio", cacheRatio)
 	other.SetPublic("model_price", modelPrice)
 	other.SetPublic("user_group_ratio", userGroupRatio)
-	other.SetPublic("frt", float64(relayInfo.FirstResponseTime.UnixMilli()-relayInfo.StartTime.UnixMilli()))
+	frtMs := relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli()
+	other.SetPublic("frt", float64(frtMs))
+	if !relayInfo.StartTime.IsZero() {
+		if durationMs := now.Sub(relayInfo.StartTime).Milliseconds(); durationMs > 0 {
+			other.SetPublic("duration_ms", durationMs)
+		}
+	}
+	if relayInfo.IsStream {
+		var decodeMs int64
+		if relayInfo.StreamOutputChunks >= 2 && relayInfo.StreamLastTokenTime.After(relayInfo.StreamFirstTokenTime) {
+			decodeMs = relayInfo.StreamLastTokenTime.Sub(relayInfo.StreamFirstTokenTime).Milliseconds()
+		} else if relayInfo.StreamOutputChunks == 0 && relayInfo.HasSendResponse() && relayInfo.LastResponseTime.After(relayInfo.FirstResponseTime) {
+			decodeMs = relayInfo.LastResponseTime.Sub(relayInfo.FirstResponseTime).Milliseconds()
+		}
+		if decodeMs > 0 {
+			other.SetPublic("decode_ms", decodeMs)
+		}
+	}
 	if relayInfo.ReasoningEffort != "" {
 		other.SetPublic("reasoning_effort", relayInfo.ReasoningEffort)
 	}
