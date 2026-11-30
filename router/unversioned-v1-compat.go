@@ -92,6 +92,10 @@ func resolveUnversionedV1Path(request *http.Request) (string, bool) {
 		if method == http.MethodPost || method == http.MethodOptions {
 			return "/v1" + requestPath, true
 		}
+	case strings.HasPrefix(trimmedPath, "/images/tasks/") && len(trimmedPath) > len("/images/tasks/"):
+		if method == http.MethodGet || method == http.MethodOptions {
+			return "/v1" + trimmedPath, true
+		}
 	case trimmedPath == "/realtime":
 		if method == http.MethodGet || method == http.MethodOptions {
 			return "/v1/realtime", true

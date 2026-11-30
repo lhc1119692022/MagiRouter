@@ -189,7 +189,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			report(processedPlatforms, totalPlatforms)
 		}
 		processedPlatforms++
-		if len(tasks) == 0 {
+		if len(tasks) == 0 || platform == constant.TaskPlatformOpenAIImage {
 			continue
 		}
 		summary.PlatformsScanned++

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { api } from '@/lib/api'
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -36,6 +37,7 @@ function makeNonStreamLog(other: LogOtherData): UsageLog {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const queryClient of queryClients) {
     queryClient.clear()
   }
@@ -115,5 +117,63 @@ describe('non-streaming client disconnect markers', () => {
 
     expect(screen.getByText('Non-stream')).toBeInTheDocument()
     expect(container.querySelector('svg.text-destructive')).not.toBeNull()
+  })
+
+  test('loads and displays recovered image artifacts in DetailsDialog when recovered_task_id is present', async () => {
+    const token = 'a'.repeat(43)
+    const contentUrl = `https://magirouter.com/v1/tasks/img_req499/artifacts/image-1/content?access=${token}`
+    vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url === '/api/task/img_req499/artifacts') {
+        return {
+          data: {
+            success: true,
+            data: {
+              task_id: 'img_req499',
+              artifacts: [
+                {
+                  key: 'image-1',
+                  type: 'image',
+                  mime_type: 'image/png',
+                  content_url: contentUrl,
+                },
+              ],
+            },
+          },
+        }
+      }
+      return { data: { success: true, data: {} } }
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    queryClient.setQueryData(
+      ['status'],
+      {},
+      { updatedAt: Date.now() + 60_000 }
+    )
+    queryClients.push(queryClient)
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DetailsDialog
+          log={makeNonStreamLog({
+            client_disconnected: true,
+            client_disconnect_error: 'context canceled',
+            recovered_task_id: 'img_req499',
+          })}
+          isAdmin={false}
+          isRoot={false}
+          open
+          onOpenChange={() => undefined}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(screen.getByText('Recovered Output')).toBeInTheDocument()
+    expect(screen.getByText('img_req499')).toBeInTheDocument()
+    const downloadLink = await screen.findByRole('button', { name: /Download/i })
+    expect(downloadLink).toHaveAttribute('href', contentUrl)
+    expect(screen.getByAltText('image-1')).toHaveAttribute('src', contentUrl)
   })
 })

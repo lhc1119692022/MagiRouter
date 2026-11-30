@@ -129,6 +129,10 @@ func SetRelayRouter(router *gin.Engine) {
 		// host protocol endpoints (openai_image) registered by
 		// SetTaskPluginProtocolRouter; unclaimed models fall back to Relay.
 		httpRouter.POST("/edits", func(c *gin.Context) {
+			if controller.IsAsyncImageRequest(c) {
+				controller.RelayAsyncImage(c)
+				return
+			}
 			controller.Relay(c, types.RelayFormatOpenAIImage)
 		})
 

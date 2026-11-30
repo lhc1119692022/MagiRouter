@@ -44,6 +44,9 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
+	if _, disconnected := service.GetClientDisconnectInfo(c); disconnected {
+		service.SaveRecoveredImageTask(c, info, responseBody)
+	}
 
 	normalizeOpenAIUsage(&usageResp.Usage)
 	applyUsagePostProcessing(info, &usageResp.Usage, responseBody)
@@ -335,6 +338,7 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 			if info != nil && info.StreamStatus != nil {
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, writeErr)
 			}
+			service.SaveRecoveredImageTask(c, info, responseBody)
 			return &usageResp.Usage, nil
 		}
 		emitted++

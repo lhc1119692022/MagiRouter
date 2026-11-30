@@ -83,6 +83,8 @@ const (
 	ContextKeyResponseStreamStatus ContextKey = "response_stream_status"
 	ContextKeyClientDisconnected   ContextKey = "client_disconnected"
 	ContextKeyClientDisconnectErr  ContextKey = "client_disconnect_error"
+	ContextKeyRecoveredTaskId      ContextKey = "recovered_task_id"
+	ContextKeyAsyncImageTaskId     ContextKey = "async_image_task_id"
 	// ContextKeyConsumeLog holds the *model.RecordConsumeLogParams of the
 	// request's last consume log, which request plugin report hooks read.
 	ContextKeyConsumeLog ContextKey = "consume_log"

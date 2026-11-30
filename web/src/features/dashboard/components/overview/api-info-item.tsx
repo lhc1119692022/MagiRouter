@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -57,14 +57,13 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
     <div className='dash-route-row' role='group' aria-label={item.route}>
       <div className='dash-route-info'>
         <a
-          className='dash-route-url'
+          className='dash-route-url block hover:underline'
           href={item.url}
           target='_blank'
           rel='noopener noreferrer'
           title={t('Open in New Tab')}
         >
-          <span className='dash-route-url-text'>{item.url}</span>
-          <ArrowUpRight className='dash-route-external' aria-hidden='true' />
+          {item.url}
         </a>
         <div className='dash-route-note'>
           <Popover>
@@ -122,7 +121,7 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           variant='ghost'
           size='sm'
           disabled={status?.testing}
-          className='el-btn el-btn-xs el-btn-ghost dash-route-test-btn'
+          className='el-btn el-btn-xs el-btn-ghost'
           onClick={() => props.onTest(item.url)}
         >
           {t('Test latency')}
@@ -130,10 +129,10 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
         <CopyButton
           value={item.url}
           aria-label={t('Copy')}
-          variant='default'
+          variant='outline'
           size='sm'
-          className='el-btn el-btn-xs el-btn-primary dash-route-copy-btn'
-          iconClassName='size-3'
+          className='el-btn el-btn-xs el-btn-white dash-route-copy-btn'
+          iconClassName='size-3 text-muted-foreground'
         >
           {t('Copy')}
         </CopyButton>

@@ -165,7 +165,28 @@ func legacySunoAudioClips(data json.RawMessage) []map[string]any {
 }
 
 func projectTaskArtifacts(task *model.Task) ([]relaychannel.TaskArtifact, error) {
-	if task == nil || task.Status != model.TaskStatusSuccess || !taskHasPluginExecution(task) || !task.ResultRetrievable() {
+	if task == nil || task.Status != model.TaskStatusSuccess || !task.ResultRetrievable() {
+		return []relaychannel.TaskArtifact{}, nil
+	}
+	if task.Platform == constant.TaskPlatformOpenAIImage {
+		result, err := service.ParseOpenAIImageTaskResult(task)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errTaskArtifactPlugin, err)
+		}
+		if result == nil || len(result.Images) == 0 {
+			return []relaychannel.TaskArtifact{}, nil
+		}
+		artifacts := make([]relaychannel.TaskArtifact, 0, len(result.Images))
+		for _, img := range result.Images {
+			artifacts = append(artifacts, relaychannel.TaskArtifact{
+				Key:      img.Key,
+				Type:     "image",
+				MimeType: img.MimeType,
+			})
+		}
+		return validateProjectedTaskArtifacts(artifacts)
+	}
+	if !taskHasPluginExecution(task) && task.Platform != constant.TaskPlatformOpenAIImage {
 		return []relaychannel.TaskArtifact{}, nil
 	}
 	adaptor := relay.GetTaskAdaptor(task.Platform)
@@ -335,7 +356,7 @@ func TaskArtifactContent(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusConflict, "artifact_not_ready", "Task artifacts are not ready")
 		return
 	}
-	if !taskHasPluginExecution(task) {
+	if !taskHasPluginExecution(task) && task.Platform != constant.TaskPlatformOpenAIImage {
 		if artifactKey != "video" || !legacyVideoAvailable(task) {
 			writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 			return
@@ -369,6 +390,11 @@ func TaskArtifactContent(c *gin.Context) {
 	artifactStore := service.GetTaskArtifactStore()
 	if ref, resolveErr := artifactStore.Resolve(task, artifactKey); resolveErr == nil && ref != nil {
 		_ = artifactStore.Serve(c, task, ref)
+		return
+	}
+
+	if task.Platform == constant.TaskPlatformOpenAIImage {
+		serveOpenAIImageTaskArtifact(c, task, artifactKey)
 		return
 	}
 

@@ -354,6 +354,7 @@ export interface LogOtherData {
   }
   client_disconnected?: boolean
   client_disconnect_error?: string
+  recovered_task_id?: string
   // Violation fee fields
   violation_fee?: boolean
   violation_fee_code?: string

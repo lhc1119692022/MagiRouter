@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -93,7 +92,6 @@ function PublishedRoutes({
             disabled={items.some((item) => measurements[item.url]?.testing)}
             onClick={() => void measureAll()}
           >
-            <Activity className='size-3' aria-hidden='true' />
             {t('Test all routes')}
           </Button>
         )}

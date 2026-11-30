@@ -67,6 +67,7 @@ import {
 } from '@/features/pricing/lib/cache-pricing'
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
+import { TaskArtifacts } from '../task-artifacts'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
@@ -1365,6 +1366,23 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 value={other.client_disconnect_error}
               />
             )}
+          </DetailSection>
+        )}
+
+        {/* Recovered image output preserved after client disconnect */}
+        {other?.recovered_task_id && (
+          <DetailSection label={t('Recovered Output')}>
+            <DetailRow
+              label={t('Task ID')}
+              value={other.recovered_task_id}
+              mono
+            />
+            <p className='text-muted-foreground mb-2 text-xs'>
+              {t(
+                'The generated image was saved before delivery failed. You can preview or download it below.'
+              )}
+            </p>
+            <TaskArtifacts taskId={other.recovered_task_id} enabled />
           </DetailSection>
         )}
 

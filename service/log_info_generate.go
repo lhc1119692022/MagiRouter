@@ -251,7 +251,17 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 }
 
 func appendClientDisconnectStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
-	if relayInfo == nil || other == nil || relayInfo.IsStream {
+	if relayInfo == nil || other == nil {
+		return
+	}
+	if recoveredTaskID := common.GetContextKeyString(ctx, constant.ContextKeyRecoveredTaskId); recoveredTaskID != "" {
+		other.SetPublic("recovered_task_id", recoveredTaskID)
+	}
+	if asyncTaskID := common.GetContextKeyString(ctx, constant.ContextKeyAsyncImageTaskId); asyncTaskID != "" {
+		other.SetPublic("is_task", true)
+		other.SetPublic("task_id", asyncTaskID)
+	}
+	if relayInfo.IsStream {
 		return
 	}
 	reason, disconnected := GetClientDisconnectInfo(ctx)
