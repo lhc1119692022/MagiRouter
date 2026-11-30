@@ -58,6 +58,7 @@ import { VisualConditionTree } from './visual-condition-tree'
 type PricingNodeProps = {
   modelName?: string
   imageCount?: boolean
+  videoSeconds?: boolean
   node: VisualPricingNode
   source: string
   currency: PricingCurrency
@@ -65,7 +66,7 @@ type PricingNodeProps = {
   onChange: (node: VisualPricingNode) => void
   onBillingModeChange?: (
     node: Extract<VisualPricingNode, { kind: 'tier' }>,
-    mode: 'token' | 'request' | 'image'
+    mode: 'token' | 'request' | 'image' | 'second'
   ) => void
 }
 
@@ -155,6 +156,7 @@ function PricingTierFields(
         cacheMode={props.cacheMode}
         onCacheModeChange={props.onCacheModeChange}
         imageCount={props.imageCount}
+        videoSeconds={props.videoSeconds}
         currency={props.currency}
         billingUnit={node.billingUnit}
         fixedPrice={node.fixedPrice}
@@ -259,6 +261,15 @@ function PricingRuleCard(
   useEffect(() => {
     if (hasIssues) setOpen(true)
   }, [hasIssues])
+  let fixedSummaryLabel = t('Price per request')
+  let fixedSummaryUnit = t('request')
+  if (props.imageCount) {
+    fixedSummaryLabel = t('Price per image')
+    fixedSummaryUnit = t('image')
+  } else if (props.videoSeconds) {
+    fixedSummaryLabel = t('Price per second')
+    fixedSummaryUnit = t('s')
+  }
 
   return (
     <Collapsible
@@ -294,13 +305,10 @@ function PricingRuleCard(
               <span className='flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums'>
                 {tier.billingUnit === 'request' ? (
                   <span>
-                    {props.imageCount
-                      ? t('Price per image')
-                      : t('Price per request')}
-                    :{' '}
+                    {fixedSummaryLabel}:{' '}
                     {formatPricingAmount(tier.fixedPrice, props.currency) ||
                       '—'}
-                    /{props.imageCount ? t('image') : t('request')}
+                    /{fixedSummaryUnit}
                   </span>
                 ) : (
                   <>
@@ -452,12 +460,22 @@ export function VisualBillingDocumentEditor(props: {
   const { t } = useTranslation()
   const handleBillingModeChange = (
     targetTier: Extract<VisualPricingNode, { kind: 'tier' }>,
-    mode: 'token' | 'request' | 'image'
+    mode: 'token' | 'request' | 'image' | 'second'
   ) => {
     if (mode === 'image') {
       props.onChange({
         ...props.document,
         imageCount: true,
+        videoSeconds: false,
+        root: setAllTiersFixed(props.document.root),
+      })
+      return
+    }
+    if (mode === 'second') {
+      props.onChange({
+        ...props.document,
+        imageCount: false,
+        videoSeconds: true,
         root: setAllTiersFixed(props.document.root),
       })
       return
@@ -480,6 +498,7 @@ export function VisualBillingDocumentEditor(props: {
     props.onChange({
       ...props.document,
       imageCount: false,
+      videoSeconds: false,
       root: nextRoot,
     })
   }
@@ -495,6 +514,7 @@ export function VisualBillingDocumentEditor(props: {
       <PricingRuleList
         modelName={props.modelName}
         imageCount={props.document.imageCount}
+        videoSeconds={props.document.videoSeconds}
         node={props.document.root}
         prefix=''
         source={props.document.source}

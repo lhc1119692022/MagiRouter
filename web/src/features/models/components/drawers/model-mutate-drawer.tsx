@@ -245,7 +245,11 @@ export function ModelMutateDrawer(props: {
       return response
     },
     onSuccess: async (response) => {
-      form.reset(form.getValues())
+      form.reset(
+        response.data
+          ? transformModelToFormDefaults(response.data)
+          : form.getValues()
+      )
       if (response.data?.id) {
         if (!currentRow?.id) {
           setCreatedModel({ source: props.currentRow, model: response.data })
@@ -402,14 +406,22 @@ export function ModelMutateDrawer(props: {
                         control={form.control}
                         name='video_constraints'
                         render={({ field }) => (
-                          <ModelVideoConstraintsField
-                            value={field.value}
-                            onChange={(constraints) =>
-                              form.setValue('video_constraints', constraints, {
-                                shouldDirty: true,
-                              })
-                            }
-                          />
+                          <FormItem>
+                            <ModelVideoConstraintsField
+                              value={field.value}
+                              onChange={(constraints) =>
+                                form.setValue(
+                                  'video_constraints',
+                                  constraints,
+                                  {
+                                    shouldDirty: true,
+                                    shouldValidate: form.formState.isSubmitted,
+                                  }
+                                )
+                              }
+                            />
+                            <FormMessage />
+                          </FormItem>
                         )}
                       />
 

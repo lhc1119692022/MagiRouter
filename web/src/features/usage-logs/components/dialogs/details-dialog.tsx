@@ -1339,6 +1339,35 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
+        {/* Delivery status details for non-streaming client disconnect */}
+        {other?.client_disconnected && (
+          <DetailSection label={t('Delivery Status')}>
+            <DetailRow
+              label={t('Status')}
+              value={
+                <StatusBadge
+                  label={t('Client disconnected')}
+                  variant='red'
+                  size='sm'
+                  copyable={false}
+                />
+              }
+            />
+            <DetailRow
+              label={t('Note')}
+              value={t(
+                'Upstream completed and billed; client closed the connection before response delivery.'
+              )}
+            />
+            {other.client_disconnect_error && (
+              <DetailRow
+                label={t('Disconnect Reason')}
+                value={other.client_disconnect_error}
+              />
+            )}
+          </DetailSection>
+        )}
+
         {/* Stream status details */}
         {other?.stream_status && other.stream_status.status !== 'ok' && (
           <DetailSection label={t('Stream Status')}>

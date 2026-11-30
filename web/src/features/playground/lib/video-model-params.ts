@@ -19,7 +19,12 @@ export type VideoModelFamily =
   | 'muse'
   | 'generic'
 
-export type VideoModelProtocol = 'doubao' | 'wan3' | 'magi2' | 'muse' | 'generic'
+export type VideoModelProtocol =
+  | 'doubao'
+  | 'wan3'
+  | 'magi2'
+  | 'muse'
+  | 'generic'
 
 export type VideoTaskMode = VideoConstraintMode
 
@@ -530,7 +535,9 @@ function buildRestrictionBadges(
     badges.push(`仅支持 ${narrowed.resolutions.join('/')}`)
   }
 
-  const ratiosChanged = narrowed.ratios.length < base.ratios.length
+  const ratiosChanged =
+    narrowed.ratios.length !== base.ratios.length ||
+    narrowed.ratios.some((ratio) => !base.ratios.includes(ratio))
   if (ratiosChanged) {
     badges.push(
       narrowed.ratios.length <= 3
@@ -562,7 +569,7 @@ function buildRestrictionBadges(
     badges.push('不支持固定镜头')
   }
 
-  if (narrowed.mediaCaps.refImages < base.mediaCaps.refImages) {
+  if (narrowed.mediaCaps.refImages !== base.mediaCaps.refImages) {
     badges.push(
       narrowed.mediaCaps.refImages === 0
         ? '不支持参考图'
@@ -570,7 +577,7 @@ function buildRestrictionBadges(
     )
   }
 
-  if (narrowed.mediaCaps.refVideos < base.mediaCaps.refVideos) {
+  if (narrowed.mediaCaps.refVideos !== base.mediaCaps.refVideos) {
     badges.push(
       narrowed.mediaCaps.refVideos === 0
         ? '不支持参考视频'
@@ -578,7 +585,7 @@ function buildRestrictionBadges(
     )
   }
 
-  if (narrowed.mediaCaps.refAudios < base.mediaCaps.refAudios) {
+  if (narrowed.mediaCaps.refAudios !== base.mediaCaps.refAudios) {
     badges.push(
       narrowed.mediaCaps.refAudios === 0
         ? '不支持参考音频'
@@ -598,53 +605,53 @@ function applyConstraintsToProfile(
   constraints: VideoModelConstraints
 ): void {
   if (constraints.modes?.length) {
-    const matchedModes = profile.modes.filter((mode) =>
-      constraints.modes?.includes(mode)
-    )
-    profile.modes =
-      matchedModes.length > 0 ? matchedModes : [...constraints.modes]
-  }
-  if (constraints.resolutions?.length) {
-    profile.resolutions = intersectResolutions(
-      profile.resolutions,
-      constraints.resolutions,
-      profile.protocol
-    )
-  }
-  if (constraints.ratios?.length) {
-    const matchedRatios = profile.ratios.filter((ratio) =>
-      constraints.ratios?.includes(ratio)
-    )
-    if (matchedRatios.length > 0) {
-      profile.ratios = matchedRatios
+    profile.modes = [...constraints.modes]
+    if (
+      constraints.modes.includes('i2v') &&
+      profile.mediaCaps.firstFrame === 0
+    ) {
+      profile.mediaCaps.firstFrame = 1
     }
   }
+  if (constraints.resolutions?.length) {
+    const mapped: VideoResolutionOption[] = []
+    for (const item of constraints.resolutions) {
+      const formatted = formatResolutionForProtocol(item, profile.protocol)
+      if (formatted && !mapped.includes(formatted)) {
+        mapped.push(formatted)
+      }
+    }
+    if (mapped.length > 0) {
+      profile.resolutions = mapped
+    }
+  }
+  if (constraints.ratios?.length) {
+    profile.ratios = [...constraints.ratios]
+  }
   if (constraints.minDuration !== undefined) {
-    profile.minDuration = Math.max(profile.minDuration, constraints.minDuration)
+    profile.minDuration = constraints.minDuration
   }
   if (constraints.maxDuration !== undefined) {
-    profile.maxDuration = Math.min(profile.maxDuration, constraints.maxDuration)
+    profile.maxDuration = constraints.maxDuration
   }
   if (profile.minDuration > profile.maxDuration) {
-    profile.minDuration = profile.maxDuration
+    if (
+      constraints.minDuration !== undefined &&
+      constraints.maxDuration === undefined
+    ) {
+      profile.maxDuration = profile.minDuration
+    } else {
+      profile.minDuration = profile.maxDuration
+    }
   }
   if (constraints.maxRefImages !== undefined) {
-    profile.mediaCaps.refImages = Math.min(
-      profile.mediaCaps.refImages,
-      constraints.maxRefImages
-    )
+    profile.mediaCaps.refImages = constraints.maxRefImages
   }
   if (constraints.maxRefVideos !== undefined) {
-    profile.mediaCaps.refVideos = Math.min(
-      profile.mediaCaps.refVideos,
-      constraints.maxRefVideos
-    )
+    profile.mediaCaps.refVideos = constraints.maxRefVideos
   }
   if (constraints.maxRefAudios !== undefined) {
-    profile.mediaCaps.refAudios = Math.min(
-      profile.mediaCaps.refAudios,
-      constraints.maxRefAudios
-    )
+    profile.mediaCaps.refAudios = constraints.maxRefAudios
   }
   if (constraints.disableAudio) {
     profile.supportsAudio = false
@@ -704,19 +711,30 @@ export function resolveVideoModelProfile(
   const inputModalities = pricingModel?.input_modalities
   if (inputModalities && inputModalities.length > 0) {
     const modalitySet = new Set(inputModalities)
-    if (!modalitySet.has('video')) {
+    if (
+      !modalitySet.has('video') &&
+      configuredConstraints?.maxRefVideos === undefined
+    ) {
       narrowed.mediaCaps.refVideos = 0
     }
-    if (!modalitySet.has('audio')) {
+    if (
+      !modalitySet.has('audio') &&
+      configuredConstraints?.maxRefAudios === undefined
+    ) {
       narrowed.mediaCaps.refAudios = 0
     }
-    if (!modalitySet.has('image')) {
+    if (
+      !modalitySet.has('image') &&
+      configuredConstraints?.maxRefImages === undefined &&
+      !configuredConstraints?.modes?.includes('i2v')
+    ) {
       narrowed.mediaCaps.firstFrame = 0
       narrowed.mediaCaps.lastFrame = 0
       narrowed.mediaCaps.refImages = 0
       narrowed.modes = narrowed.modes.filter((mode) => mode !== 'i2v')
     }
     if (
+      !configuredConstraints?.modes?.length &&
       modalitySet.has('text') &&
       !modalitySet.has('image') &&
       !modalitySet.has('video') &&
@@ -781,6 +799,15 @@ export function resolveVideoModelProfile(
     narrowed.maxDuration,
     Math.max(narrowed.minDuration, narrowed.defaultDuration)
   )
+  if (
+    narrowed.mediaCaps.firstFrame !== base.mediaCaps.firstFrame ||
+    narrowed.mediaCaps.lastFrame !== base.mediaCaps.lastFrame ||
+    narrowed.mediaCaps.refImages !== base.mediaCaps.refImages ||
+    narrowed.mediaCaps.refVideos !== base.mediaCaps.refVideos ||
+    narrowed.mediaCaps.refAudios !== base.mediaCaps.refAudios
+  ) {
+    narrowed.mediaNote = undefined
+  }
 
   const restrictionBadges = buildRestrictionBadges(base, narrowed)
   return {
@@ -818,9 +845,9 @@ export function createDefaultVideoParams(
       : profile.defaultMode
 
   const matchedResolution = preset?.resolution
-    ? profile.resolutions.find(
+    ? (profile.resolutions.find(
         (res) => res.toLowerCase() === preset.resolution?.toLowerCase()
-      ) ?? profile.defaultResolution
+      ) ?? profile.defaultResolution)
     : profile.defaultResolution
 
   const matchedRatio =
@@ -1180,10 +1207,7 @@ export function syncVideoParamsFromJson(
     (typeof record.ratio === 'string' && record.ratio) ||
     (typeof record.size === 'string' && record.size) ||
     undefined
-  if (
-    rawRatio &&
-    profile.ratios.includes(rawRatio as VideoAspectRatioOption)
-  ) {
+  if (rawRatio && profile.ratios.includes(rawRatio as VideoAspectRatioOption)) {
     next.aspectRatio = rawRatio as VideoAspectRatioOption
   }
 
@@ -1587,9 +1611,9 @@ export function buildVideoPollingGuideSnippets(input: {
   const powershellScript = [
     `$BaseUrl = "${baseUrl}"`,
     '$Headers = @{ Authorization = "Bearer $env:MAGIROUTER_API_KEY" }',
-    '$Body = @\'',
+    "$Body = @'",
     singleLinePayload,
-    '\'@',
+    "'@",
     '',
     '# 第 1 步：创建视频任务（拿到 task_id 后勿重复提交）',
     `$Created = Invoke-RestMethod -Method Post -Uri "$BaseUrl${endpointPath}" -Headers $Headers -ContentType "application/json" -Body $Body`,

@@ -7,6 +7,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
+const MaxVideoSeconds = 3600
+
 type RequestInput struct {
 	Headers map[string]string
 	Body    []byte
@@ -14,6 +16,9 @@ type RequestInput struct {
 	// ImageCount is a validated billing quantity, separate from the frozen
 	// request's n. Settlement can replace it with the actual returned count.
 	ImageCount *int
+	// VideoSeconds is a validated video duration in seconds, bounded to
+	// (0, MaxVideoSeconds].
+	VideoSeconds *float64
 }
 
 // TokenParams holds all token dimensions passed into an Expr evaluation.
@@ -51,6 +56,7 @@ const (
 // TraceResult holds side-channel info captured while an expression runs.
 type TraceResult struct {
 	ImageCount   *int               `json:"image_count,omitempty"`
+	VideoSeconds *float64           `json:"video_seconds,omitempty"`
 	BillingUnit  BillingUnit        `json:"billing_unit"`
 	FixedPrice   *float64           `json:"fixed_price,omitempty"`
 	MatchedTier  string             `json:"matched_tier"`
@@ -64,6 +70,7 @@ type TraceResult struct {
 // compiled program pointers.
 type BillingSnapshot struct {
 	EstimatedImageCount       *int           `json:"estimated_image_count,omitempty"`
+	EstimatedVideoSeconds     *float64       `json:"estimated_video_seconds,omitempty"`
 	BillingMode               string         `json:"billing_mode"`
 	ModelName                 string         `json:"model_name"`
 	ExprString                string         `json:"expr_string"`
@@ -90,6 +97,7 @@ type TieredResult struct {
 	// the shared injection path, not as additional snapshot state.
 	BillingTokens          *TokenParams       `json:"-"`
 	ImageCount             *int               `json:"image_count,omitempty"`
+	VideoSeconds           *float64           `json:"video_seconds,omitempty"`
 	BillingUnit            BillingUnit        `json:"billing_unit"`
 	FixedPrice             *float64           `json:"fixed_price,omitempty"`
 	ActualQuotaBeforeGroup float64            `json:"actual_quota_before_group"`

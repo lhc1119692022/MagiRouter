@@ -81,6 +81,8 @@ const (
 	ContextKeyLanguage             ContextKey = "language"
 	ContextKeyIsStream             ContextKey = "is_stream"
 	ContextKeyResponseStreamStatus ContextKey = "response_stream_status"
+	ContextKeyClientDisconnected   ContextKey = "client_disconnected"
+	ContextKeyClientDisconnectErr  ContextKey = "client_disconnect_error"
 	// ContextKeyConsumeLog holds the *model.RecordConsumeLogParams of the
 	// request's last consume log, which request plugin report hooks read.
 	ContextKeyConsumeLog ContextKey = "consume_log"

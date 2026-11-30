@@ -2003,7 +2003,10 @@ export function createDefaultImageParams(
     layerTextRecognition: false,
     sequentialGeneration: 'disabled',
     sequentialMaxImages: 15,
-    stream: false,
+    stream:
+      profile.supportsStream &&
+      presetFormat !== 'gif' &&
+      presetFormat !== 'svg',
     partialImages: 0,
     frameCount: 9,
     frameDurationMs: 200,

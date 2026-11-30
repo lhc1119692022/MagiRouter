@@ -40,6 +40,10 @@ export function policyLabel(t: TFunction, value: string): string {
       return t('Request completed')
     case 'stream_not_successful':
       return t('Stream did not complete successfully')
+    case 'client_disconnected':
+      return t('Client disconnected before response delivery')
+    case 'client':
+      return t('Client')
     case 'channel':
       return t('Channel')
     case 'global':

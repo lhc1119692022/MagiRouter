@@ -4,7 +4,6 @@ import {
   Image as ImageIcon,
   Lock,
   Plus,
-  ShieldAlert,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -224,25 +223,6 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
 
   return (
     <>
-      {profile.isRestricted && (
-        <div
-          className='pg-video-restriction-banner'
-          data-testid='pg-video-restriction-banner'
-        >
-          <div className='pg-video-restriction-head'>
-            <ShieldAlert size={13} aria-hidden='true' />
-            <span>受限能力配置已生效（已自动隐藏或锁定不支持的选项）</span>
-          </div>
-          <div className='pg-video-restriction-badges'>
-            {profile.restrictionBadges.map((badge) => (
-              <span key={badge} className='pg-video-restriction-badge'>
-                {badge}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className='pg-field'>
         <span className='pg-field-label'>生成方式</span>
         {profile.modes.length === 1 ? (
@@ -297,20 +277,13 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
           </div>
 
           <div className='pg-video-media-caps'>
-            {availableRoles.map((roleItem) => (
-              <span
-                key={roleItem.role}
-                className={cn(
-                  'pg-video-cap-pill',
-                  roleItem.max === 0 && 'is-disabled'
-                )}
-              >
-                {roleItem.label}{' '}
-                {roleItem.max === 0
-                  ? '不支持'
-                  : `${roleItem.count}/${roleItem.max}`}
-              </span>
-            ))}
+            {availableRoles
+              .filter((roleItem) => roleItem.max > 0)
+              .map((roleItem) => (
+                <span key={roleItem.role} className='pg-video-cap-pill'>
+                  {roleItem.label} {roleItem.count}/{roleItem.max}
+                </span>
+              ))}
           </div>
 
           {profile.mediaNote && (

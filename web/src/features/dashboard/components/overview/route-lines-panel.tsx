@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, Globe } from 'lucide-react'
+import { Activity } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -84,12 +84,7 @@ function PublishedRoutes({
       aria-label={t('API routes')}
     >
       <div className='dash-panel-head'>
-        <div className='dash-route-head-title'>
-          <span className='dash-route-head-icon' aria-hidden='true'>
-            <Globe className='size-3.5' />
-          </span>
-          <h2 className='dash-panel-title'>{t('API routes')}</h2>
-        </div>
+        <h2 className='dash-panel-title'>{t('API routes')}</h2>
         {items.length > 0 && (
           <Button
             variant='link'

@@ -35,6 +35,7 @@ export type TokenTierCondition = {
 export type TokenTier = {
   conditionText?: string
   imageCount?: boolean
+  videoSeconds?: boolean
   billingUnit?: 'token' | 'request'
   fixedPrice?: number
   label: string
@@ -142,7 +143,8 @@ function tokenTier(
     if (
       input.kind === 'variable' &&
       input.name !== 'len' &&
-      input.name !== 'image_count'
+      input.name !== 'image_count' &&
+      input.name !== 'video_seconds'
     ) {
       variable = input.name
     } else {
@@ -223,6 +225,14 @@ export function readTokenTierChain(node: ExpressionNode): TokenTier[] | null {
           readTokenTierChain(pricing)?.map((tier) => ({
             ...tier,
             imageCount: true,
+          })) ?? null
+        )
+      }
+      if (factor.kind === 'variable' && factor.name === 'video_seconds') {
+        return (
+          readTokenTierChain(pricing)?.map((tier) => ({
+            ...tier,
+            videoSeconds: true,
           })) ?? null
         )
       }

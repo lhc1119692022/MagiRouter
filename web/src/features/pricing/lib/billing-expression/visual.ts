@@ -61,6 +61,7 @@ export type VisualBillingDocument = {
   source: string
   root: VisualPricingNode
   imageCount?: boolean
+  videoSeconds?: boolean
 }
 export type VisualBillingIssue = { id: string; message: string }
 export type VisualBillingSerialization =
@@ -181,6 +182,7 @@ function readVisualPricing(node: ExpressionNode): VisualPricingNode | null {
       term.left.kind !== 'variable' ||
       term.left.name === 'len' ||
       term.left.name === 'image_count' ||
+      term.left.name === 'video_seconds' ||
       term.right.kind !== 'literal' ||
       typeof term.right.value !== 'number' ||
       term.right.value < 0
@@ -205,13 +207,21 @@ function readVisualPricing(node: ExpressionNode): VisualPricingNode | null {
   }
 }
 
-function imageCountPricingRoot(node: ExpressionNode): ExpressionNode | null {
+function quantityMultiplierPricingRoot(
+  node: ExpressionNode
+): { kind: 'image' | 'second'; root: ExpressionNode } | null {
   if (node.kind !== 'binary' || node.operator !== '*') return null
   if (node.right.kind === 'variable' && node.right.name === 'image_count') {
-    return node.left
+    return { kind: 'image', root: node.left }
   }
   if (node.left.kind === 'variable' && node.left.name === 'image_count') {
-    return node.right
+    return { kind: 'image', root: node.right }
+  }
+  if (node.right.kind === 'variable' && node.right.name === 'video_seconds') {
+    return { kind: 'second', root: node.left }
+  }
+  if (node.left.kind === 'variable' && node.left.name === 'video_seconds') {
+    return { kind: 'second', root: node.right }
   }
   return null
 }
@@ -221,10 +231,16 @@ export function parseVisualBillingDocument(
 ): VisualBillingDocument | null {
   const compiled = compileBillingExpression(source)
   if (compiled.status !== 'ready') return null
-  const pricing = imageCountPricingRoot(compiled.ast) ?? compiled.ast
+  const multiplier = quantityMultiplierPricingRoot(compiled.ast)
+  const pricing = multiplier?.root ?? compiled.ast
   const root = readVisualPricing(pricing)
   if (!root) return null
-  const document = { source, root, imageCount: pricing !== compiled.ast }
+  const document: VisualBillingDocument = {
+    source,
+    root,
+    imageCount: multiplier?.kind === 'image',
+    videoSeconds: multiplier?.kind === 'second',
+  }
   return serializeVisualBillingDocument(document).ok ? document : null
 }
 
@@ -483,7 +499,7 @@ export function serializeVisualBillingDocument(
   const issues: VisualBillingIssue[] = []
   let body = writeVisualPricing(document.root, document.source, issues)
   if (
-    document.imageCount &&
+    (document.imageCount || document.videoSeconds) &&
     document.root.kind === 'branch' &&
     document.root.origin?.kind !== 'conditional'
   ) {
@@ -503,21 +519,26 @@ export function serializeVisualBillingDocument(
       ],
     }
   }
-  const existingImageRoot = imageCountPricingRoot(original.ast)
-  const wasImageCount = existingImageRoot !== null
+  const existingMultiplier = quantityMultiplierPricingRoot(original.ast)
+  const existingKind = existingMultiplier?.kind ?? 'none'
+  let targetKind: 'none' | 'image' | 'second' = 'none'
+  if (document.imageCount) targetKind = 'image'
+  else if (document.videoSeconds) targetKind = 'second'
   let source: string
-  if (Boolean(document.imageCount) === wasImageCount) {
-    const pricingOrigin = existingImageRoot ?? original.ast
+  if (targetKind === existingKind) {
+    const pricingOrigin = existingMultiplier?.root ?? original.ast
     source =
       document.source.slice(0, pricingOrigin.start) +
       body +
       document.source.slice(pricingOrigin.end)
-  } else if (document.imageCount) {
+  } else if (targetKind === 'image' || targetKind === 'second') {
     const wrapped =
       document.root.kind === 'branch' && !body.startsWith('(')
         ? `(${body})`
         : body
-    source = `${wrapped} * image_count`
+    const multiplierVar =
+      targetKind === 'image' ? 'image_count' : 'video_seconds'
+    source = `${wrapped} * ${multiplierVar}`
   } else {
     source = body
   }

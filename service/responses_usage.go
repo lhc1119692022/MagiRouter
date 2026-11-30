@@ -73,11 +73,17 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 			a.info.ObserveStreamOutputToken()
 		}
 		a.outputText.WriteString(event.Delta)
+	case dto.ResponsesOutputTypeItemAdded:
+		if event.Item != nil && event.Item.Type == "reasoning" {
+			a.info.ObserveStreamOutputToken()
+		}
 	case dto.ResponsesOutputTypeItemDone:
 		if event.Item == nil {
 			return
 		}
 		switch event.Item.Type {
+		case "reasoning":
+			a.info.ObserveStreamOutputToken()
 		case dto.BuildInCallWebSearchCall, dto.BuildInCallFileSearchCall, dto.BuildInCallFunctionCall:
 			a.info.CountBillableToolCall(event.Item.Type, event.Item.Name)
 		case dto.ResponsesOutputTypeImageGenerationCall:

@@ -326,16 +326,28 @@ export function getDynamicPriceEntries(
     tier.billingUnit === 'request' &&
     typeof tier.fixedPrice === 'number'
   ) {
+    let label = 'Price per request'
+    let shortLabel = 'Per-call'
+    let unit: DynamicPriceEntry['unit'] = 'request'
+    if (tier.imageCount) {
+      label = 'Price per image'
+      shortLabel = 'Per image'
+      unit = 'image'
+    } else if (tier.videoSeconds) {
+      label = 'Price per second'
+      shortLabel = 'Per Second'
+      unit = 'second'
+    }
     return [
       {
         key: 'fixed',
         field: 'fixedPrice',
-        label: tier.imageCount ? 'Price per image' : 'Price per request',
-        shortLabel: tier.imageCount ? 'Per image' : 'Per-call',
+        label,
+        shortLabel,
         labelKind: 'i18n',
         value: tier.fixedPrice,
         formatted: formatTaskUsageUnitPrice(tier.fixedPrice, options),
-        unit: tier.imageCount ? 'image' : 'request',
+        unit,
       },
     ]
   }
@@ -616,6 +628,7 @@ export function getDynamicPricingSummary(
           (entry) =>
             entry.unit === 'request' ||
             entry.unit === 'image' ||
+            entry.unit === 'second' ||
             PRIMARY_DYNAMIC_FIELDS.has(entry.field)
         ),
     secondaryEntries: isTaskUsage
@@ -626,6 +639,7 @@ export function getDynamicPricingSummary(
           (entry) =>
             entry.unit !== 'request' &&
             entry.unit !== 'image' &&
+            entry.unit !== 'second' &&
             !PRIMARY_DYNAMIC_FIELDS.has(entry.field)
         ),
     isTaskUsage,

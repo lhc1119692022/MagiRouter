@@ -165,6 +165,8 @@ interface StreamTpsCellProps {
   isSyncTask?: boolean
   tokensPerSecond?: number | null
   streamStatus?: LogOtherData['stream_status']
+  clientDisconnected?: boolean
+  clientDisconnectError?: string
   className?: string
 }
 
@@ -172,6 +174,8 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
   const { t } = useTranslation()
   const showStreamError =
     props.isStream && props.streamStatus && props.streamStatus.status !== 'ok'
+  const showClientDisconnect =
+    !props.isStream && props.clientDisconnected === true
   const tpsLabel =
     props.tokensPerSecond != null
       ? `${Math.round(props.tokensPerSecond)} t/s`
@@ -196,24 +200,35 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         )}
       >
         {streamLabel}
-        {showStreamError && (
+        {(showStreamError || showClientDisconnect) && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger
                 render={<CircleAlert className='text-destructive size-3' />}
               />
               <TooltipContent>
-                <div className='space-y-0.5 text-xs'>
-                  <p>
-                    {t('Stream Status')}: {t('Error')}
-                  </p>
-                  <p>{props.streamStatus?.end_reason || 'unknown'}</p>
-                  {(props.streamStatus?.error_count ?? 0) > 0 && (
+                {showStreamError ? (
+                  <div className='space-y-0.5 text-xs'>
                     <p>
-                      {t('Soft Errors')}: {props.streamStatus?.error_count}
+                      {t('Stream Status')}: {t('Error')}
                     </p>
-                  )}
-                </div>
+                    <p>{props.streamStatus?.end_reason || 'unknown'}</p>
+                    {(props.streamStatus?.error_count ?? 0) > 0 && (
+                      <p>
+                        {t('Soft Errors')}: {props.streamStatus?.error_count}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className='space-y-0.5 text-xs'>
+                    <p>
+                      {t('Delivery Status')}: {t('Client disconnected')}
+                    </p>
+                    {props.clientDisconnectError && (
+                      <p>{props.clientDisconnectError}</p>
+                    )}
+                  </div>
+                )}
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>

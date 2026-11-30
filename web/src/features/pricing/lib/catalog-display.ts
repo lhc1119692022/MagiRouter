@@ -161,7 +161,7 @@ export function resolveCatalogPriceDisplay(
 
     const requestCandidates: Array<{
       price: number
-      unit: 'request' | 'image'
+      unit: 'request' | 'image' | 'second'
     }> = []
     for (const tier of activeTiers) {
       if (
@@ -171,15 +171,22 @@ export function resolveCatalogPriceDisplay(
         Number.isFinite(tier.fixedPrice) &&
         tier.fixedPrice >= 0
       ) {
+        let unit: 'request' | 'image' | 'second' = 'request'
+        if (tier.imageCount) unit = 'image'
+        else if (tier.videoSeconds) unit = 'second'
         requestCandidates.push({
           price: tier.fixedPrice,
-          unit: tier.imageCount ? 'image' : 'request',
+          unit,
         })
       }
     }
     if (requestCandidates.length === 0) {
       for (const entry of dynamicSummary.primaryEntries) {
-        if (entry.unit === 'request' || entry.unit === 'image') {
+        if (
+          entry.unit === 'request' ||
+          entry.unit === 'image' ||
+          entry.unit === 'second'
+        ) {
           const candidate = entry.minValue ?? entry.value
           if (Number.isFinite(candidate) && candidate >= 0) {
             requestCandidates.push({ price: candidate, unit: entry.unit })
@@ -196,7 +203,9 @@ export function resolveCatalogPriceDisplay(
         bestRequest.price,
         dynamicPriceOptions
       )
-      const unitLabel = bestRequest.unit === 'image' ? t('image') : t('call')
+      let unitLabel = t('call')
+      if (bestRequest.unit === 'image') unitLabel = t('image')
+      else if (bestRequest.unit === 'second') unitLabel = t('s')
       const showStarting =
         !displayGroup.isSelectedGroup ||
         Boolean(dynamicSummary.isMixedBilling) ||
@@ -426,7 +435,7 @@ export function resolveCatalogTablePriceDisplay(
 
     const requestCandidates: Array<{
       price: number
-      unit: 'request' | 'image'
+      unit: 'request' | 'image' | 'second'
     }> = []
     for (const tier of activeTiers) {
       if (
@@ -436,15 +445,22 @@ export function resolveCatalogTablePriceDisplay(
         Number.isFinite(tier.fixedPrice) &&
         tier.fixedPrice >= 0
       ) {
+        let unit: 'request' | 'image' | 'second' = 'request'
+        if (tier.imageCount) unit = 'image'
+        else if (tier.videoSeconds) unit = 'second'
         requestCandidates.push({
           price: tier.fixedPrice,
-          unit: tier.imageCount ? 'image' : 'request',
+          unit,
         })
       }
     }
     if (requestCandidates.length === 0) {
       for (const entry of dynamicSummary.primaryEntries) {
-        if (entry.unit === 'request' || entry.unit === 'image') {
+        if (
+          entry.unit === 'request' ||
+          entry.unit === 'image' ||
+          entry.unit === 'second'
+        ) {
           const candidate = entry.minValue ?? entry.value
           if (Number.isFinite(candidate) && candidate >= 0) {
             requestCandidates.push({ price: candidate, unit: entry.unit })
@@ -535,8 +551,9 @@ export function resolveCatalogTablePriceDisplay(
         bestRequest.price,
         dynamicPriceOptions
       )
-      const requestUnitLabel =
-        bestRequest.unit === 'image' ? t('image') : t('call')
+      let requestUnitLabel = t('call')
+      if (bestRequest.unit === 'image') requestUnitLabel = t('image')
+      else if (bestRequest.unit === 'second') requestUnitLabel = t('s')
       const requestSuffix = formatSuffix(requestUnitLabel, true)
       const tokenPart = buildDynamicTokenRows(bestTokenTier, false)
       return {

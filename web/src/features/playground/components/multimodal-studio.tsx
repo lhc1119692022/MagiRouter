@@ -426,6 +426,33 @@ function parseSseGeneratedImages(
   return partialResults
 }
 
+function extractSseErrorMessage(rawText: string): string | null {
+  for (const line of rawText.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const dataStr = trimmed.slice(5).trim()
+    if (!dataStr || dataStr === '[DONE]') continue
+    try {
+      const parsed: unknown = JSON.parse(dataStr)
+      if (!parsed || typeof parsed !== 'object') continue
+      const record = parsed as Record<string, unknown>
+      const eventType =
+        typeof record.type === 'string' ? record.type.toLowerCase() : ''
+      if (
+        record.error ||
+        eventType === 'error' ||
+        eventType === 'upstream_error'
+      ) {
+        const message = extractErrorMessage(record, '')
+        if (message) return message
+      }
+    } catch {
+      // ignore non-JSON SSE keepalive lines
+    }
+  }
+  return null
+}
+
 function getVideoTaskLabel(task: 't2v' | 'i2v' | 'ref2v' | 'edit'): string {
   if (task === 'i2v') return '图生视频'
   if (task === 'ref2v') return '多参考生成'
@@ -1658,6 +1685,7 @@ function MediaSession(
         })
         const contentType = response.headers.get('content-type') ?? ''
         let items: GeneratedImageItem[] = []
+        let sseErrorMessage: string | null = null
         if (response.ok && contentType.includes('text/event-stream')) {
           if (response.body?.getReader) {
             const reader = response.body.getReader()
@@ -1704,10 +1732,16 @@ function MediaSession(
             fullText += decoder.decode()
             if (request.signal.aborted) return
             items = parseSseGeneratedImages(fullText, imageParams.outputFormat)
+            if (items.length === 0) {
+              sseErrorMessage = extractSseErrorMessage(fullText)
+            }
           } else {
             const rawText = await response.text()
             if (request.signal.aborted) return
             items = parseSseGeneratedImages(rawText, imageParams.outputFormat)
+            if (items.length === 0) {
+              sseErrorMessage = extractSseErrorMessage(rawText)
+            }
           }
         } else {
           const json = await response.json().catch(() => null)
@@ -1723,6 +1757,9 @@ function MediaSession(
           )
         }
         if (items.length === 0) {
+          if (sseErrorMessage) {
+            throw new Error(sseErrorMessage)
+          }
           throw new Error('接口已返回成功，但未包含可预览的图像地址或 Base64。')
         }
         setGeneratedImages(items)
@@ -2930,9 +2967,6 @@ function MediaSession(
 
           {mode === 'video' && (
             <VideoPollingGuide
-              baseUrl={baseUrl}
-              endpointPath={endpointPath}
-              payloadJson={activePayloadJson}
               activeTaskId={
                 videoTaskInfo?.taskId && videoTaskInfo.taskId !== 'submitted'
                   ? videoTaskInfo.taskId

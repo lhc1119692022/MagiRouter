@@ -582,7 +582,7 @@ func TestInferFirstPartyKeyAndCanonicalVendorsForSandAIAndMetaMuse(t *testing.T)
 
 	sandName, sandVendor, sandIcon, ok := resolveCanonicalVendor("sandai", "zh", nil)
 	require.True(t, ok)
-	assert.Equal(t, "Sand.ai", sandName)
+	assert.Equal(t, "SandAI", sandName)
 	assert.Equal(t, "SandAI", sandVendor.Icon)
 	assert.Equal(t, "SandAI", sandIcon)
 

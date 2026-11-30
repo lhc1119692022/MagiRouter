@@ -73,3 +73,42 @@ func TestBuildBillingExprRequestInputFromRequest(t *testing.T) {
 	require.Equal(t, "user", ojson.GetBytes(input.Body, "messages.0.role").String())
 	require.Equal(t, float64(3000), ojson.GetBytes(input.Body, "max_tokens").Float())
 }
+
+func TestResolveVideoBillingRequestInput(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		want    *float64
+		wantErr bool
+	}{
+		{name: "numeric seconds", body: `{"model":"magi-2","seconds":5}`, want: lo.ToPtr(5.0)},
+		{name: "string seconds", body: `{"model":"magi-2","seconds":"8"}`, want: lo.ToPtr(8.0)},
+		{name: "duration field", body: `{"model":"magi-2","duration":10}`, want: lo.ToPtr(10.0)},
+		{name: "nested parameters duration", body: `{"model":"magi-2","parameters":{"duration":4.5}}`, want: lo.ToPtr(4.5)},
+		{name: "omitted defaults to nil", body: `{"model":"magi-2"}`},
+		{name: "rejects zero", body: `{"seconds":0}`, wantErr: true},
+		{name: "rejects negative", body: `{"duration":-2}`, wantErr: true},
+		{name: "rejects oversized", body: `{"seconds":3601}`, wantErr: true},
+		{name: "rejects non-numeric string", body: `{"seconds":"abc"}`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader([]byte(tc.body)))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+			input, err := ResolveVideoBillingRequestInput(ctx, &relaycommon.RelayInfo{}, billingexpr.RequestInput{})
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Nil(t, input.VideoSeconds)
+			} else {
+				require.NotNil(t, input.VideoSeconds)
+				assert.InDelta(t, *tc.want, *input.VideoSeconds, 1e-9)
+			}
+		})
+	}
+}

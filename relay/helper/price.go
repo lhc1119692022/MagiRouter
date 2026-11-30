@@ -386,6 +386,12 @@ func modelPriceHelperTieredWithExpr(c *gin.Context, info *relaycommon.RelayInfo,
 			return hosttypes.PriceData{}, err
 		}
 	}
+	if usedVars["video_seconds"] {
+		requestInput, err = ResolveVideoBillingRequestInput(c, info, requestInput)
+		if err != nil {
+			return hosttypes.PriceData{}, err
+		}
+	}
 
 	rawCost, trace, err := billingexpr.RunExprByHashWithRequest(exprStr, exprHash, billingexpr.TokenParams{
 		P:   float64(promptTokens),
@@ -418,6 +424,7 @@ func modelPriceHelperTieredWithExpr(c *gin.Context, info *relaycommon.RelayInfo,
 
 	snapshot := &billingexpr.BillingSnapshot{
 		EstimatedImageCount:       trace.ImageCount,
+		EstimatedVideoSeconds:     trace.VideoSeconds,
 		BillingMode:               billing_setting.BillingModeTieredExpr,
 		ModelName:                 billingModelName,
 		ExprString:                exprStr,

@@ -1,9 +1,13 @@
 package helper
 
 import (
+	"fmt"
 	"maps"
+	"math"
+	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -74,6 +78,87 @@ func ResolveImageBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 	return input, nil
 }
 
+// ResolveVideoBillingRequestInput extracts and bounds the billable video
+// duration in seconds for expressions that reference video_seconds.
+func ResolveVideoBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo, input billingexpr.RequestInput) (billingexpr.RequestInput, error) {
+	if input.VideoSeconds != nil {
+		if err := validateVideoSeconds(*input.VideoSeconds); err != nil {
+			return input, err
+		}
+		return input, nil
+	}
+
+	bodyBytes := input.Body
+	if len(bodyBytes) == 0 {
+		var err error
+		bodyBytes, err = readIncomingBillingExprBody(c)
+		if err != nil {
+			return input, err
+		}
+	}
+	if len(bodyBytes) > 0 {
+		for _, path := range []string{"seconds", "duration", "parameters.seconds", "parameters.duration"} {
+			result := ojson.GetBytes(bodyBytes, path)
+			if !result.Exists() || result.Type == ojson.Null {
+				continue
+			}
+			var seconds float64
+			switch result.Type {
+			case ojson.Number:
+				seconds = result.Float()
+			case ojson.String:
+				trimmed := strings.TrimSpace(result.String())
+				if trimmed == "" {
+					continue
+				}
+				parsed, err := strconv.ParseFloat(trimmed, 64)
+				if err != nil {
+					return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
+				}
+				seconds = parsed
+			default:
+				return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
+			}
+			if err := validateVideoSeconds(seconds); err != nil {
+				return input, err
+			}
+			input.VideoSeconds = &seconds
+			return input, nil
+		}
+	}
+
+	if c != nil && c.Request != nil && c.Request.MultipartForm != nil {
+		for _, field := range []string{"seconds", "duration"} {
+			values := c.Request.MultipartForm.Value[field]
+			if len(values) == 0 {
+				continue
+			}
+			trimmed := strings.TrimSpace(values[0])
+			if trimmed == "" {
+				continue
+			}
+			seconds, err := strconv.ParseFloat(trimmed, 64)
+			if err != nil {
+				return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
+			}
+			if err := validateVideoSeconds(seconds); err != nil {
+				return input, err
+			}
+			input.VideoSeconds = &seconds
+			return input, nil
+		}
+	}
+
+	return input, nil
+}
+
+func validateVideoSeconds(seconds float64) error {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 || seconds > float64(relaycommon.MaxTaskDurationSeconds) {
+		return fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
+	}
+	return nil
+}
+
 func BuildBillingExprRequestInputFromRequest(request dto.Request, headers map[string]string) (billingexpr.RequestInput, error) {
 	input := billingexpr.RequestInput{
 		Headers: cloneStringMap(headers),
@@ -108,6 +193,10 @@ func cloneRequestInput(src billingexpr.RequestInput) billingexpr.RequestInput {
 	if src.ImageCount != nil {
 		count := *src.ImageCount
 		input.ImageCount = &count
+	}
+	if src.VideoSeconds != nil {
+		seconds := *src.VideoSeconds
+		input.VideoSeconds = &seconds
 	}
 	if len(src.Body) > 0 {
 		input.Body = append([]byte(nil), src.Body...)

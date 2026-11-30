@@ -929,6 +929,7 @@ func applyBatchModelTagUpdate(
 	capLabels []string,
 ) (string, error) {
 	ordinary, declarations := SplitCatalogTaskTags(existingTags)
+	capDeclarations, vcapDeclaration := SplitModelDeclarations(declarations)
 
 	switch tagsMode {
 	case "":
@@ -953,7 +954,7 @@ func applyBatchModelTagUpdate(
 	switch capMode {
 	case "":
 	case "auto":
-		declarations = ""
+		capDeclarations = ""
 	case "set":
 		ordered := []string{"text", "image", "video", "audio", "transcription", "other"}
 		allowed := map[string]bool{
@@ -982,21 +983,28 @@ func applyBatchModelTagUpdate(
 			}
 		}
 		if len(codes) == 0 {
-			declarations = "@mr:catalog:v1=none"
+			capDeclarations = "@mr:catalog:v1=none"
 		} else {
-			declarations = "@mr:catalog:v1=" + strings.Join(codes, "+")
+			capDeclarations = "@mr:catalog:v1=" + strings.Join(codes, "+")
 		}
 	default:
 		return "", errors.New("invalid capability labels mode")
 	}
 
-	if ordinary == "" {
-		return declarations, nil
+	parts := make([]string, 0, 3)
+	if ordinary != "" {
+		parts = append(parts, ordinary)
 	}
-	if declarations == "" {
-		return ordinary, nil
+	if capDeclarations != "" {
+		parts = append(parts, capDeclarations)
 	}
-	return NormalizeModelTags(ordinary + "," + declarations), nil
+	if vcapDeclaration != "" {
+		parts = append(parts, vcapDeclaration)
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	return NormalizeModelTags(strings.Join(parts, ",")), nil
 }
 
 func BatchUpdateModels(req ModelBatchUpdateRequest) (ModelBatchUpdateResult, error) {

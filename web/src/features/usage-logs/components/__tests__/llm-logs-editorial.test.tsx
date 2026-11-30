@@ -211,7 +211,7 @@ test('renders editorial LLM logs stat strip and split 12-column table layout wit
   expect(within(rows[0]).getByText('GPT Fast')).toBeVisible()
   expect(within(rows[0]).getByText('0.5x')).toBeVisible()
   expect(within(rows[0]).getByText('Stream')).toBeVisible()
-  expect(within(rows[0]).getByText('100 t/s')).toBeVisible()
+  expect(within(rows[0]).getByText('102 t/s')).toBeVisible()
   expect(within(rows[0]).getByText('12.6K → 2K')).toBeVisible()
   expect(within(rows[0]).getByText('71%')).toBeVisible()
   expect(within(rows[0]).getByText('8.9K')).toBeVisible()

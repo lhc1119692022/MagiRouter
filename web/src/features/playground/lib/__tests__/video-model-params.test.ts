@@ -200,7 +200,9 @@ describe('video-model-params profiles', () => {
       watermark: false,
       shot_type: 'multi',
       negative_prompt: 'blurry',
-      media: [{ type: 'first_frame', url: 'https://cdn.example.com/start.png' }],
+      media: [
+        { type: 'first_frame', url: 'https://cdn.example.com/start.png' },
+      ],
     })
 
     expect(
@@ -244,6 +246,45 @@ describe('video-model-params profiles', () => {
       ])
     )
 
+    const restrictedSeedanceWithNoCamera = resolveVideoModelProfile(
+      makeModel('Seedance 2.0', {
+        tags: '@mr:vcap:v1=m:t2v;r:720p;d:5;au:0;cf:0;sd:0',
+      })
+    )
+    const restrictedPayload = buildVideoRequestPayload({
+      model: 'Seedance 2.0',
+      prompt: 'City skyline at dusk',
+      profile: restrictedSeedanceWithNoCamera,
+      params: createDefaultVideoParams(restrictedSeedanceWithNoCamera),
+      media: [],
+    })
+    expect(restrictedPayload.metadata).toEqual({
+      resolution: '720p',
+      ratio: '16:9',
+      watermark: false,
+    })
+    expect(
+      'generate_audio' in
+        (restrictedPayload.metadata as Record<string, unknown>)
+    ).toBe(false)
+    expect(
+      'camera_fixed' in (restrictedPayload.metadata as Record<string, unknown>)
+    ).toBe(false)
+
+    const restrictedWanNoAudio = resolveVideoModelProfile(
+      makeModel('wan-3.0-prime', {
+        tags: '@mr:vcap:v1=r:720p;au:0',
+      })
+    )
+    const restrictedWanPayload = buildVideoRequestPayload({
+      model: 'wan-3.0-prime',
+      prompt: 'Calm river',
+      profile: restrictedWanNoAudio,
+      params: createDefaultVideoParams(restrictedWanNoAudio),
+      media: [],
+    })
+    expect('audio' in restrictedWanPayload).toBe(false)
+
     const restrictedWan = resolveVideoModelProfile(
       makeModel('wan-3.0-prime', {
         tags: '@mr:vcap:v1=r:720p',
@@ -264,6 +305,40 @@ describe('video-model-params profiles', () => {
     expect(schemaRestricted.resolutions).toEqual(['720p'])
     expect(schemaRestricted.supportsAudio).toBe(false)
     expect(schemaRestricted.mediaCaps.refVideos).toBe(0)
+
+    const customMagi2 = resolveVideoModelProfile(
+      makeModel('magi-2-1080p-按条', {
+        tags: '@mr:catalog:v1=video,@mr:vcap:v1=r:1080p;a:16:9+21:9;d:4-30;ri:10;rv:5;ra:5',
+      })
+    )
+    expect(customMagi2.resolutions).toEqual(['1080p'])
+    expect(customMagi2.ratios).toEqual(['16:9', '21:9'])
+    expect(customMagi2.minDuration).toBe(4)
+    expect(customMagi2.maxDuration).toBe(30)
+    expect(customMagi2.mediaCaps).toEqual({
+      firstFrame: 1,
+      lastFrame: 0,
+      refImages: 10,
+      refVideos: 5,
+      refAudios: 5,
+    })
+    expect(customMagi2.mediaNote).toBeUndefined()
+
+    const shortGeneric = resolveVideoModelProfile(
+      makeModel('custom-video-v1', {
+        tags: '@mr:vcap:v1=d:1-3',
+      })
+    )
+    expect(shortGeneric.minDuration).toBe(1)
+    expect(shortGeneric.maxDuration).toBe(3)
+
+    const longGeneric = resolveVideoModelProfile(
+      makeModel('custom-video-v1', {
+        tags: '@mr:vcap:v1=d:20-30',
+      })
+    )
+    expect(longGeneric.minDuration).toBe(20)
+    expect(longGeneric.maxDuration).toBe(30)
   })
 
   it('parses async task responses, resolves authenticated /content downloads, and builds polling guides', () => {
@@ -322,7 +397,9 @@ describe('video-model-params profiles', () => {
       payloadJson: '{"model":"muse","prompt":"hello"}',
       taskId: 'task_12345',
     })
-    expect(snippets.submitCurl).toContain('POST "https://api-new.ip233.com/v1/videos"')
+    expect(snippets.submitCurl).toContain(
+      'POST "https://api-new.ip233.com/v1/videos"'
+    )
     expect(snippets.pollCurl).toContain('/v1/videos/task_12345')
     expect(snippets.downloadCurl).toContain('/v1/videos/task_12345/content')
     expect(snippets.bashScript).toContain('sleep 5')

@@ -121,6 +121,9 @@ func ClassifyChannelAttemptOutcome(c *gin.Context, err *types.NewAPIError) (igno
 func ClassifyChannelAttemptWithStream(c *gin.Context, err *types.NewAPIError, stream *relaycommon.StreamStatus) (ignore bool, success bool, isTimeout bool) {
 	if err == nil {
 		if stream == nil {
+			if _, disconnected := GetClientDisconnectInfo(c); disconnected {
+				return true, false, false
+			}
 			return false, true, false
 		}
 		if stream.EndReason == relaycommon.StreamEndReasonClientGone {

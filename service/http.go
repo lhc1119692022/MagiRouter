@@ -2,12 +2,15 @@ package service
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 
 	"github.com/gin-gonic/gin"
@@ -55,11 +58,66 @@ func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
 	return allowedUpstreamResponseHeaders[http.CanonicalHeaderKey(k)]
 }
 
+func sanitizeClientDisconnectError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded.Error()
+	}
+	return "response write failed"
+}
+
+// MarkClientDisconnected records that the client closed the connection before
+// or while receiving a non-streaming response. Billing settlement stays intact
+// so completed upstream work is still accounted for, while logs surface that
+// delivery did not finish.
+func MarkClientDisconnected(c *gin.Context, err error) {
+	if c == nil {
+		return
+	}
+	common.SetContextKey(c, constant.ContextKeyClientDisconnected, true)
+	if reason := sanitizeClientDisconnectError(err); reason != "" && common.GetContextKeyString(c, constant.ContextKeyClientDisconnectErr) == "" {
+		common.SetContextKey(c, constant.ContextKeyClientDisconnectErr, reason)
+	}
+}
+
+// GetClientDisconnectInfo reports whether a non-streaming response observed a
+// client disconnect, along with a sanitized public reason.
+func GetClientDisconnectInfo(c *gin.Context) (string, bool) {
+	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyClientDisconnected) {
+		return "", false
+	}
+	return common.GetContextKeyString(c, constant.ContextKeyClientDisconnectErr), true
+}
+
+func flushResponseWriterError(w http.ResponseWriter) error {
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	writer := w
+	for writer != nil {
+		if flusher, ok := writer.(interface{ FlushError() error }); ok {
+			return flusher.FlushError()
+		}
+		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		writer = unwrapper.Unwrap()
+	}
+	return nil
+}
+
 func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	if c.Writer == nil {
 		return
 	}
 
+	clientGoneBeforeWrite := c.Request != nil && c.Request.Context().Err() != nil
 	body := io.NopCloser(bytes.NewBuffer(data))
 
 	// We shouldn't set the header before we parse the response body, because the parse part may fail.
@@ -71,8 +129,17 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 			if len(v) == 0 || !ShouldCopyUpstreamHeader(c, k, v) {
 				continue
 			}
-			c.Writer.Header().Set(k, v[0])
+			if !clientGoneBeforeWrite {
+				c.Writer.Header().Set(k, v[0])
+			}
 		}
+	}
+
+	if clientGoneBeforeWrite {
+		ctxErr := c.Request.Context().Err()
+		MarkClientDisconnected(c, ctxErr)
+		logger.LogWarn(c, common.LogText("client disconnected before response delivery: %s", ctxErr.Error()))
+		return
 	}
 
 	// set Content-Length header manually BEFORE calling WriteHeader
@@ -87,7 +154,16 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 
 	_, err := io.Copy(c.Writer, body)
 	if err != nil {
+		MarkClientDisconnected(c, err)
 		logger.LogError(c, common.LogText("failed to copy response body: %s", err.Error()))
 	}
-	c.Writer.Flush()
+	if flushErr := flushResponseWriterError(c.Writer); flushErr != nil {
+		MarkClientDisconnected(c, flushErr)
+		logger.LogError(c, common.LogText("failed to flush response body: %s", flushErr.Error()))
+	}
+	if c.Request != nil {
+		if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+			MarkClientDisconnected(c, ctxErr)
+		}
+	}
 }

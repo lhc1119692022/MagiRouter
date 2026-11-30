@@ -259,6 +259,17 @@ class BillingRuntime {
         }
         return { value }
       }
+      if (node.name === 'video_seconds') {
+        const value = this.context.videoSeconds ?? 1
+        if (!Number.isFinite(value) || value <= 0 || value > 3600) {
+          throw new BillingExpressionError({
+            code: 'number',
+            detail: 'video_seconds must be greater than 0 and at most 3600',
+            position: node.start,
+          })
+        }
+        return { value }
+      }
       const value = this.context.tokens?.[node.name]
       if (value === undefined) {
         throw new BillingExpressionError({
@@ -560,6 +571,9 @@ export function evaluateBillingExpression(
       billingUnit: runtime.billingUnit,
       ...(compiled.variables.has('image_count')
         ? { imageCount: context.imageCount ?? 1 }
+        : {}),
+      ...(compiled.variables.has('video_seconds')
+        ? { videoSeconds: context.videoSeconds ?? 1 }
         : {}),
       ...(runtime.fixedPrice !== undefined
         ? { fixedPrice: runtime.fixedPrice }

@@ -255,6 +255,7 @@ describe('local billing expression evaluation', () => {
   test.each(contract)('agrees with the Go engine: $name', (fixture) => {
     const result = evaluateBillingExpression(fixture.expression, {
       imageCount: fixture.imageCount,
+      videoSeconds: fixture.videoSeconds,
       tokens: fixture.tokens as Partial<Record<TokenVariable, number>>,
       request: {
         body: fixture.body ?? {},
@@ -269,6 +270,9 @@ describe('local billing expression evaluation', () => {
     if (fixture.billingUnit) {
       expect(result.billingUnit).toBe(fixture.billingUnit)
       expect(result.fixedPrice).toBe(fixture.fixedPrice)
+    }
+    if (fixture.videoSeconds !== undefined) {
+      expect(result.videoSeconds).toBe(fixture.videoSeconds)
     }
     expect(result.requestRules.map((rule) => rule.multiplier)).toEqual(
       fixture.multipliers ?? []

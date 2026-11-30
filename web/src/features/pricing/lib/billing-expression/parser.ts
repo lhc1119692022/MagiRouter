@@ -443,7 +443,10 @@ function validateFixedPricingTree(
       [node.right, node.left],
       [node.left, node.right],
     ]) {
-      if (factor.kind === 'variable' && factor.name === 'image_count') {
+      if (
+        factor.kind === 'variable' &&
+        (factor.name === 'image_count' || factor.name === 'video_seconds')
+      ) {
         validateFixedPricingTree(pricing, rules)
         return
       }
@@ -520,6 +523,15 @@ export function compileBillingExpression(source: string): CompilationResult {
     })
     if (dependencies.functions.has('fixed')) {
       validateFixedPricingTree(ast, requestRules)
+      if (
+        dependencies.variables.has('image_count') &&
+        dependencies.variables.has('video_seconds')
+      ) {
+        throw new BillingExpressionError({
+          code: 'type',
+          detail: 'Fixed pricing cannot combine image_count and video_seconds.',
+        })
+      }
     }
     result = {
       status: 'ready',

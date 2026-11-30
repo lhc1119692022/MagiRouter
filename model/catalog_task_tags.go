@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -181,8 +182,8 @@ func SplitCatalogTaskTags(tags string) (ordinary, declarations string) {
 		if trimmed == "" {
 			continue
 		}
-		kind, value, _ := strings.Cut(trimmed, "=")
-		if !isCatalogDeclaration(kind, value) {
+		kind, value, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq || !isCatalogDeclaration(kind, value) {
 			if !seenTag[trimmed] {
 				kept = append(kept, trimmed)
 				seenTag[trimmed] = true
@@ -197,6 +198,35 @@ func SplitCatalogTaskTags(tags string) (ordinary, declarations string) {
 	return strings.Join(kept, ","), strings.Join(local, ",")
 }
 
+func SplitModelDeclarations(declarations string) (capabilityDecls, videoConstraintDecl string) {
+	var caps []string
+	var vcap string
+	for tag := range strings.SplitSeq(strings.ReplaceAll(declarations, "，", ","), ",") {
+		trimmed := strings.TrimSpace(tag)
+		if trimmed == "" {
+			continue
+		}
+		kind, value, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq || !isCatalogDeclaration(kind, value) {
+			continue
+		}
+		if kind == "@mr:vcap:v1" {
+			if vcap == "" {
+				vcap = trimmed
+			}
+			continue
+		}
+		caps = append(caps, trimmed)
+	}
+	return strings.Join(caps, ","), vcap
+}
+
+func HasCatalogCapabilityDeclaration(tags string) bool {
+	_, declarations := SplitCatalogTaskTags(tags)
+	capDecls, _ := SplitModelDeclarations(declarations)
+	return capDecls != ""
+}
+
 func NormalizeModelTags(tags string) string {
 	ordinary, declarations := SplitCatalogTaskTags(tags)
 	if ordinary == "" {
@@ -208,7 +238,117 @@ func NormalizeModelTags(tags string) string {
 	return ordinary + "," + declarations
 }
 
+func parseStrictDigitsInRange(raw string, minVal, maxVal int) (int, bool) {
+	if raw == "" {
+		return 0, false
+	}
+	for index := 0; index < len(raw); index++ {
+		if raw[index] < '0' || raw[index] > '9' {
+			return 0, false
+		}
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < minVal || parsed > maxVal {
+		return 0, false
+	}
+	return parsed, true
+}
+
+func isVideoConstraintDeclarationValue(body string) bool {
+	if body == "" {
+		return false
+	}
+	recognizedAny := false
+	for segment := range strings.SplitSeq(body, ";") {
+		if segment == "" {
+			return false
+		}
+		key, value, hasColon := strings.Cut(segment, ":")
+		if !hasColon || key == "" || value == "" {
+			return false
+		}
+		switch key {
+		case "m":
+			for part := range strings.SplitSeq(value, "+") {
+				switch part {
+				case "t2v", "i2v", "ref2v":
+				default:
+					return false
+				}
+			}
+			recognizedAny = true
+		case "r":
+			for part := range strings.SplitSeq(value, "+") {
+				switch strings.ToLower(part) {
+				case "480p", "720p", "1080p", "4k":
+				default:
+					return false
+				}
+			}
+			recognizedAny = true
+		case "a":
+			for part := range strings.SplitSeq(value, "+") {
+				switch part {
+				case "16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive":
+				default:
+					return false
+				}
+			}
+			recognizedAny = true
+		case "d":
+			parts := strings.Split(value, "-")
+			if len(parts) == 1 {
+				if _, ok := parseStrictDigitsInRange(parts[0], 1, 300); !ok {
+					return false
+				}
+				recognizedAny = true
+			} else if len(parts) == 2 {
+				minVal, hasMin := 0, false
+				if parts[0] != "" {
+					parsed, ok := parseStrictDigitsInRange(parts[0], 1, 300)
+					if !ok {
+						return false
+					}
+					minVal = parsed
+					hasMin = true
+				}
+				maxVal, hasMax := 0, false
+				if parts[1] != "" {
+					parsed, ok := parseStrictDigitsInRange(parts[1], 1, 300)
+					if !ok {
+						return false
+					}
+					maxVal = parsed
+					hasMax = true
+				}
+				if (!hasMin && !hasMax) || (hasMin && hasMax && minVal > maxVal) {
+					return false
+				}
+				recognizedAny = true
+			} else {
+				return false
+			}
+		case "ri", "rv", "ra":
+			if _, ok := parseStrictDigitsInRange(value, 0, 20); !ok {
+				return false
+			}
+			recognizedAny = true
+		case "au", "cf", "sd":
+			if value != "0" {
+				return false
+			}
+			recognizedAny = true
+		default:
+			return false
+		}
+	}
+	return recognizedAny
+}
+
 func isCatalogDeclaration(kind, value string) bool {
+	if kind == "@mr:vcap:v1" {
+		return isVideoConstraintDeclarationValue(value)
+	}
 	if kind != "@mr:tasks:v1" && kind != "@mr:catalog:v1" {
 		return false
 	}

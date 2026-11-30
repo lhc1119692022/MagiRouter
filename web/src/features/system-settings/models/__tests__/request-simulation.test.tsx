@@ -78,6 +78,32 @@ describe('request simulation', () => {
       'image_count must be between 1 and 128'
     )
   })
+  test('simulates billable video duration in seconds and rejects out-of-range durations', async () => {
+    render(
+      <RequestSimulation
+        expression='tier("video", fixed(0.1)) * video_seconds'
+        mode='token'
+        currency={USD_PRICING_CURRENCY}
+      />
+    )
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Request simulation' }))
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Video duration (seconds)' }),
+      { target: { value: '8' } }
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Simulated request cost: $0.8'
+    )
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'Video duration (seconds)' }),
+      { target: { value: '3601' } }
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'video_seconds must be greater than 0 and at most 3600'
+    )
+  })
   test('simulates schema boolean usage without changing public task matrix rules', async () => {
     const user = userEvent.setup()
     render(

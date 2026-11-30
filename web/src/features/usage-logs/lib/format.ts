@@ -301,6 +301,12 @@ export function getLogTokenSummary(
   }
 }
 
+const MIN_STREAM_DECODE_MS = 200
+const MIN_LEGACY_FRT_DECODE_MS = 2000
+const MIN_BURST_RECOVERY_FRT_DECODE_MS = 1000
+const MIN_FRT_WIDENING_DELTA_MS = 500
+const MAX_PLAUSIBLE_STREAM_DECODE_TPS = 1500
+
 export function getLogTokensPerSecond(
   log: Pick<UsageLog, 'use_time' | 'completion_tokens' | 'is_stream'>,
   other: LogOtherData | null
@@ -308,38 +314,91 @@ export function getLogTokensPerSecond(
   const completionTokens = log.completion_tokens || 0
   if (completionTokens <= 0) return null
 
-  if (
-    log.is_stream &&
-    other?.decode_ms != null &&
-    Number.isFinite(other.decode_ms) &&
-    other.decode_ms > 0
-  ) {
-    return completionTokens / (other.decode_ms / 1000)
-  }
-
-  const totalDurationMs =
+  const preciseDurationMs =
     other?.duration_ms != null &&
     Number.isFinite(other.duration_ms) &&
     other.duration_ms > 0
       ? other.duration_ms
-      : log.use_time > 0
-        ? log.use_time * 1000
-        : 0
+      : null
+  const hasPreciseDuration = preciseDurationMs != null
+  let totalDurationMs = 0
+  if (preciseDurationMs != null) {
+    totalDurationMs = preciseDurationMs
+  } else if (log.use_time > 0) {
+    totalDurationMs = log.use_time * 1000
+  }
 
-  if (totalDurationMs <= 0) return null
+  if (log.is_stream) {
+    const rawDecodeMs =
+      other?.decode_ms != null &&
+      Number.isFinite(other.decode_ms) &&
+      other.decode_ms > 0
+        ? other.decode_ms
+        : null
+    const hasRawDecodeMs = rawDecodeMs != null
+    const decodeMs =
+      rawDecodeMs != null && rawDecodeMs >= MIN_STREAM_DECODE_MS
+        ? rawDecodeMs
+        : null
+    const frtMs =
+      other?.frt != null && Number.isFinite(other.frt) && other.frt > 0
+        ? other.frt
+        : null
+    const frtDecodeMs =
+      frtMs != null && totalDurationMs > frtMs ? totalDurationMs - frtMs : null
+    const isResponsesPath =
+      typeof other?.request_path === 'string' &&
+      other.request_path.toLowerCase().includes('/responses')
 
-  if (
-    log.is_stream &&
-    other?.frt != null &&
-    Number.isFinite(other.frt) &&
-    other.frt > 0
-  ) {
-    const decodeMs = totalDurationMs - other.frt
-    if (decodeMs >= 200) {
-      return completionTokens / (decodeMs / 1000)
+    let effectiveDecodeMs = decodeMs
+    if (!isResponsesPath && hasPreciseDuration && frtDecodeMs != null) {
+      if (
+        effectiveDecodeMs != null &&
+        frtDecodeMs >= effectiveDecodeMs + MIN_FRT_WIDENING_DELTA_MS
+      ) {
+        effectiveDecodeMs = frtDecodeMs
+      } else if (effectiveDecodeMs == null) {
+        const minFrtMs = hasRawDecodeMs
+          ? MIN_BURST_RECOVERY_FRT_DECODE_MS
+          : MIN_STREAM_DECODE_MS
+        if (frtDecodeMs >= minFrtMs) {
+          effectiveDecodeMs = frtDecodeMs
+        }
+      }
+    } else if (effectiveDecodeMs == null && frtDecodeMs != null) {
+      let minFrtMs = MIN_STREAM_DECODE_MS
+      if (!hasPreciseDuration) {
+        minFrtMs = MIN_LEGACY_FRT_DECODE_MS
+      } else if (hasRawDecodeMs) {
+        minFrtMs = MIN_BURST_RECOVERY_FRT_DECODE_MS
+      }
+      if (frtDecodeMs >= minFrtMs) {
+        effectiveDecodeMs = frtDecodeMs
+      }
+    }
+
+    if (effectiveDecodeMs != null) {
+      const decodeTps = completionTokens / (effectiveDecodeMs / 1000)
+      if (decodeTps <= MAX_PLAUSIBLE_STREAM_DECODE_TPS) {
+        return decodeTps
+      }
+      const minRecoveryMs = hasPreciseDuration
+        ? MIN_BURST_RECOVERY_FRT_DECODE_MS
+        : MIN_LEGACY_FRT_DECODE_MS
+      if (
+        frtDecodeMs != null &&
+        frtDecodeMs > effectiveDecodeMs &&
+        frtDecodeMs >= minRecoveryMs
+      ) {
+        const recoveredTps = completionTokens / (frtDecodeMs / 1000)
+        if (recoveredTps <= MAX_PLAUSIBLE_STREAM_DECODE_TPS) {
+          return recoveredTps
+        }
+      }
     }
   }
 
+  if (totalDurationMs <= 0) return null
   return completionTokens / (totalDurationMs / 1000)
 }
 

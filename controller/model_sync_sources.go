@@ -61,7 +61,7 @@ var canonicalVendors = []canonicalVendorSpec{
 	{Key: "mistral", ZHName: "Mistral", ENName: "Mistral", VendorIcon: "Mistral.Color", ModelIcon: "Mistral.Color", Aliases: []string{"mistral", "mistralai", "mistral ai"}},
 	{Key: "cohere", ZHName: "Cohere", ENName: "Cohere", VendorIcon: "Cohere.Color", ModelIcon: "Cohere.Color", Aliases: []string{"cohere"}},
 	{Key: "meta", ZHName: "Meta", ENName: "Meta", VendorIcon: "Meta.Color", ModelIcon: "Meta.Color", Aliases: []string{"meta", "meta-llama"}},
-	{Key: "sandai", ZHName: "Sand.ai", ENName: "Sand.ai", VendorIcon: "SandAI", ModelIcon: "SandAI", Aliases: []string{"sandai", "sand.ai", "sand-ai", "sand ai"}},
+	{Key: "sandai", ZHName: "SandAI", ENName: "SandAI", VendorIcon: "SandAI", ModelIcon: "SandAI", Aliases: []string{"sandai", "sand.ai", "sand-ai", "sand ai"}},
 	{Key: "perplexity", ZHName: "Perplexity", ENName: "Perplexity", VendorIcon: "Perplexity.Color", ModelIcon: "Perplexity.Color", Aliases: []string{"perplexity"}},
 	{Key: "stepfun", ZHName: "StepFun", ENName: "StepFun", VendorIcon: "Stepfun", ModelIcon: "Stepfun", Aliases: []string{"stepfun", "stepfun (china)", "stepfun (global)", "stepfun step plan (china)"}},
 	{Key: "baichuan", ZHName: "Baichuan", ENName: "Baichuan", VendorIcon: "Baichuan.Color", ModelIcon: "Baichuan.Color", Aliases: []string{"baichuan"}},

@@ -39,14 +39,51 @@ const videoConstraintsSchema = z
     modes: z.array(z.enum(VIDEO_CONSTRAINT_MODES)).optional(),
     resolutions: z.array(z.enum(VIDEO_CONSTRAINT_RESOLUTIONS)).optional(),
     ratios: z.array(z.enum(VIDEO_CONSTRAINT_RATIOS)).optional(),
-    minDuration: z.number().int().min(1).max(300).optional(),
-    maxDuration: z.number().int().min(1).max(300).optional(),
-    maxRefImages: z.number().int().min(0).max(20).optional(),
-    maxRefVideos: z.number().int().min(0).max(20).optional(),
-    maxRefAudios: z.number().int().min(0).max(20).optional(),
+    minDuration: z
+      .number()
+      .int('时长须为 1～300 之间的整数')
+      .min(1, '时长须为 1～300 之间的整数')
+      .max(300, '时长须为 1～300 之间的整数')
+      .optional(),
+    maxDuration: z
+      .number()
+      .int('时长须为 1～300 之间的整数')
+      .min(1, '时长须为 1～300 之间的整数')
+      .max(300, '时长须为 1～300 之间的整数')
+      .optional(),
+    maxRefImages: z
+      .number()
+      .int('参考素材上限须为 0～20 之间的整数')
+      .min(0, '参考素材上限须为 0～20 之间的整数')
+      .max(20, '参考素材上限须为 0～20 之间的整数')
+      .optional(),
+    maxRefVideos: z
+      .number()
+      .int('参考素材上限须为 0～20 之间的整数')
+      .min(0, '参考素材上限须为 0～20 之间的整数')
+      .max(20, '参考素材上限须为 0～20 之间的整数')
+      .optional(),
+    maxRefAudios: z
+      .number()
+      .int('参考素材上限须为 0～20 之间的整数')
+      .min(0, '参考素材上限须为 0～20 之间的整数')
+      .max(20, '参考素材上限须为 0～20 之间的整数')
+      .optional(),
     disableAudio: z.boolean().optional(),
     disableCameraFixed: z.boolean().optional(),
     disableSmartDuration: z.boolean().optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.minDuration !== undefined &&
+      value.maxDuration !== undefined &&
+      value.minDuration > value.maxDuration
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: '最小时长不能大于最大时长',
+      })
+    }
   })
   .nullable()
   .optional()

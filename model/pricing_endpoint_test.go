@@ -335,7 +335,7 @@ func TestDefaultVendorMappingRecognizesSandAIMagiAndMetaMuse(t *testing.T) {
 	require.Contains(t, metaMap, "magi-2")
 	sandVendor := vendorMap[metaMap["magi-2"].VendorID]
 	require.NotNil(t, sandVendor)
-	assert.Equal(t, "Sand.ai", sandVendor.Name)
+	assert.Equal(t, "SandAI", sandVendor.Name)
 	assert.Equal(t, "SandAI", sandVendor.Icon)
 
 	require.Contains(t, metaMap, "muse")
@@ -346,7 +346,7 @@ func TestDefaultVendorMappingRecognizesSandAIMagiAndMetaMuse(t *testing.T) {
 
 	mistralVendor := vendorMap[metaMap["magistral-medium"].VendorID]
 	if mistralVendor != nil {
-		assert.NotEqual(t, "Sand.ai", mistralVendor.Name)
+		assert.NotEqual(t, "SandAI", mistralVendor.Name)
 	}
 
 	xaiVendor := vendorMap[metaMap["grok-imagine-video"].VendorID]

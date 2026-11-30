@@ -236,7 +236,7 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
   { name: 'Kling', icon: 'Kling.Color', keywords: ['kling'] },
   { name: 'Vidu', icon: 'Vidu.Color', keywords: ['vidu'] },
   {
-    name: 'Sand.ai',
+    name: 'SandAI',
     icon: 'SandAI',
     keywords: ['sand.ai/', 'sandai/', 'sand-ai/'],
     pattern: /(?:^|[/.:])magi(?:$|[-_.:0-9])/,

@@ -55,10 +55,6 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
 
   return (
     <div className='dash-route-row' role='group' aria-label={item.route}>
-      <span
-        aria-hidden='true'
-        className={cn('dash-route-accent', getBgColorClass(item.color))}
-      />
       <div className='dash-route-info'>
         <a
           className='dash-route-url'

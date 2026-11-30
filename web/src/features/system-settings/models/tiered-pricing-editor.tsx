@@ -136,6 +136,11 @@ const PRESET_GROUPS: PresetGroup[] = [
         label: 'Video (Per Video)',
         expr: 'tier("video", fixed(0.4))',
       },
+      {
+        key: 'per-video-second',
+        label: 'Video (Per Second)',
+        expr: 'tier("video", fixed(0.1)) * video_seconds',
+      },
       { key: 'flat', label: 'Flat', expr: 'tier("base", p * 2 + c * 4)' },
       {
         key: 'claude-opus',
@@ -332,7 +337,8 @@ function RawExprEditor({ exprString, onChange }: RawExprEditorProps) {
             {t('Variables')}: <code>len</code>, <code>p</code>, <code>c</code>,{' '}
             <code>cr</code>, <code>cc</code>, <code>cc1h</code>,{' '}
             <code>cc12h</code>, <code>img</code>, <code>img_cr</code>,{' '}
-            <code>img_o</code>, <code>ai</code>, <code>ao</code>
+            <code>img_o</code>, <code>ai</code>, <code>ao</code>,{' '}
+            <code>image_count</code>, <code>video_seconds</code>
           </div>
           <div>
             {t('Functions')}: <code>tier(name, value)</code>,{' '}
@@ -715,7 +721,7 @@ function PresetSection({ applyPreset }: PresetSectionProps) {
                 className='h-7 text-xs'
                 onClick={() => applyPreset(preset)}
               >
-                {preset.label}
+                {t(preset.label)}
               </Button>
             ))}
           </div>
@@ -1006,7 +1012,7 @@ Important: len is NOT affected by auto-exclusion. Tier conditions should use len
 ### Built-in Functions
 
 - tier(name, value) — labels the billing tier; must wrap the cost expression
-- fixed(amount) — a finite non-negative USD price per request, used only as tier("name", fixed(0.01)); replaces token charges in that leaf. Other leaves may still use token prices. Group/request multipliers and existing tool surcharges still apply. Unsupported for task usage expressions and Realtime.
+- fixed(amount) — a finite non-negative USD price per request, used only as tier("name", fixed(0.01)); replaces token charges in that leaf. May be multiplied by image_count (per image) or video_seconds (per second). Other leaves may still use token prices. Group/request multipliers and existing tool surcharges still apply. Unsupported for task usage expressions and Realtime.
 - max(a, b), min(a, b) — maximum/minimum
 - ceil(x), floor(x), abs(x) — ceiling, floor, absolute value
 - header(name) — reads a request header

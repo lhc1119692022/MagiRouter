@@ -114,10 +114,13 @@ function PriceField({
 
 type TierPriceFieldsProps = {
   imageCount?: boolean
+  videoSeconds?: boolean
   billingUnit?: 'token' | 'request'
   fixedPrice?: string
   onBillingUnitChange?: (unit: 'token' | 'request') => void
-  onBillingModeChange?: (mode: 'token' | 'request' | 'image') => void
+  onBillingModeChange?: (
+    mode: 'token' | 'request' | 'image' | 'second'
+  ) => void
   onFixedPriceChange?: (value: string) => void
   currency: PricingCurrency
   prices: Partial<Record<VisualPrice['variable'], number | string>>
@@ -179,22 +182,28 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
       />
     )
   }
-  let currentBillingMode: 'token' | 'request' | 'image' = 'token'
+  let currentBillingMode: 'token' | 'request' | 'image' | 'second' = 'token'
   if (props.billingUnit === 'request') {
-    currentBillingMode = props.imageCount ? 'image' : 'request'
+    if (props.imageCount) currentBillingMode = 'image'
+    else if (props.videoSeconds) currentBillingMode = 'second'
+    else currentBillingMode = 'request'
   }
-  const supportsImageMode = Boolean(props.onBillingModeChange)
-  const billingItems = supportsImageMode
+  const supportsExtendedMode = Boolean(props.onBillingModeChange)
+  let fallbackRequestLabel = t('Per-call')
+  if (props.imageCount) fallbackRequestLabel = t('Price per image')
+  else if (props.videoSeconds) fallbackRequestLabel = t('Price per second')
+  const billingItems = supportsExtendedMode
     ? [
         { value: 'token', label: t('Per token') },
         { value: 'request', label: t('Per-call') },
         { value: 'image', label: t('Price per image') },
+        { value: 'second', label: t('Price per second') },
       ]
     : [
         { value: 'token', label: t('Per token') },
         {
           value: 'request',
-          label: props.imageCount ? t('Price per image') : t('Per-call'),
+          label: fallbackRequestLabel,
         },
       ]
   const billingControl = (props.onBillingModeChange ||
@@ -202,11 +211,18 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
     <Select
       items={billingItems}
       value={
-        supportsImageMode ? currentBillingMode : (props.billingUnit ?? 'token')
+        supportsExtendedMode
+          ? currentBillingMode
+          : (props.billingUnit ?? 'token')
       }
       onValueChange={(value) => {
-        if (supportsImageMode) {
-          if (value === 'token' || value === 'request' || value === 'image') {
+        if (supportsExtendedMode) {
+          if (
+            value === 'token' ||
+            value === 'request' ||
+            value === 'image' ||
+            value === 'second'
+          ) {
             props.onBillingModeChange?.(value)
           }
           return
@@ -235,21 +251,24 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
     </Select>
   )
   if (props.billingUnit === 'request') {
+    let fixedPriceLabel = t('Price per request')
+    let fixedPriceHint = `${props.currency.symbol}/${t('request')} · ${t('Fixed charge per request or per video.')}`
+    if (props.imageCount) {
+      fixedPriceLabel = t('Price per image')
+      fixedPriceHint = `${props.currency.symbol}/${t('image')} · ${t('Multiplied by billable image count (image_count).')}`
+    } else if (props.videoSeconds) {
+      fixedPriceLabel = t('Price per second')
+      fixedPriceHint = `${props.currency.symbol}/${t('s')} · ${t('Multiplied by billable video duration in seconds (video_seconds).')}`
+    }
     return (
       <>
         {billingControl}
         <PriceField
           currency={props.currency}
-          label={
-            props.imageCount ? t('Price per image') : t('Price per request')
-          }
+          label={fixedPriceLabel}
           value={props.fixedPrice ?? ''}
           onChange={(value) => props.onFixedPriceChange?.(value)}
-          hint={
-            props.imageCount
-              ? `${props.currency.symbol}/${t('image')} · ${t('Multiplied by billable image count (image_count).')}`
-              : `${props.currency.symbol}/${t('request')} · ${t('Fixed charge per request or per video.')}`
-          }
+          hint={fixedPriceHint}
           invalid={props.invalidVariables?.includes('fixed')}
         />
       </>

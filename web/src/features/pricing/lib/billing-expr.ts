@@ -274,6 +274,8 @@ export type TierCondition = {
 export type ParsedTier = {
   billingUnit?: 'token' | 'request'
   fixedPrice?: number
+  imageCount?: boolean
+  videoSeconds?: boolean
   conditionText?: string
   label: string
   conditions: TierCondition[]
@@ -303,6 +305,7 @@ function mapTokenTier(
   return {
     label: tier.label,
     ...(tier.imageCount ? { imageCount: true } : {}),
+    ...(tier.videoSeconds ? { videoSeconds: true } : {}),
     conditions: tier.conditions,
     ...(tier.billingUnit === 'request'
       ? { billingUnit: tier.billingUnit, fixedPrice: tier.fixedPrice }

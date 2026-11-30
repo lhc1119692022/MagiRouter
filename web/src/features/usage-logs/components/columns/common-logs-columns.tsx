@@ -958,11 +958,16 @@ export function useCommonLogsColumns(
             log.is_stream &&
             other?.stream_status &&
             other.stream_status.status !== 'ok'
+          const showClientDisconnect =
+            !log.is_stream && other?.client_disconnected === true
 
           return (
             <div className='logs-type-pair'>
               <span
-                className={cn('logs-icon-chip', showStreamError && 'is-err')}
+                className={cn(
+                  'logs-icon-chip',
+                  (showStreamError || showClientDisconnect) && 'is-err'
+                )}
                 title={streamLabel}
               >
                 {log.is_stream ? (
@@ -971,7 +976,7 @@ export function useCommonLogsColumns(
                   <CircleArrowRight aria-hidden='true' />
                 )}
                 <span>{streamLabel}</span>
-                {showStreamError && (
+                {(showStreamError || showClientDisconnect) && (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger
@@ -980,18 +985,29 @@ export function useCommonLogsColumns(
                         }
                       />
                       <TooltipContent>
-                        <div className='space-y-0.5 text-xs'>
-                          <p>
-                            {t('Stream Status')}: {t('Error')}
-                          </p>
-                          <p>{other.stream_status?.end_reason || 'unknown'}</p>
-                          {(other.stream_status?.error_count ?? 0) > 0 && (
+                        {showStreamError ? (
+                          <div className='space-y-0.5 text-xs'>
                             <p>
-                              {t('Soft Errors')}:{' '}
-                              {other.stream_status?.error_count}
+                              {t('Stream Status')}: {t('Error')}
                             </p>
-                          )}
-                        </div>
+                            <p>{other.stream_status?.end_reason || 'unknown'}</p>
+                            {(other.stream_status?.error_count ?? 0) > 0 && (
+                              <p>
+                                {t('Soft Errors')}:{' '}
+                                {other.stream_status?.error_count}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className='space-y-0.5 text-xs'>
+                            <p>
+                              {t('Delivery Status')}: {t('Client disconnected')}
+                            </p>
+                            {other?.client_disconnect_error && (
+                              <p>{other.client_disconnect_error}</p>
+                            )}
+                          </div>
+                        )}
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>

@@ -271,6 +271,41 @@
     "fixedPrice": 0.04
   },
   {
+    "name": "video seconds pricing",
+    "expression": "tier(\"video\", fixed(0.1)) * video_seconds",
+    "videoSeconds": 5,
+    "cost": 500000,
+    "tier": "video",
+    "billingUnit": "request",
+    "fixedPrice": 0.1
+  },
+  {
+    "name": "video seconds and resolution adjustment",
+    "expression": "tier(\"video\", fixed(0.1)) * video_seconds * (param(\"resolution\") == \"1080p\" ? 2 : 1)",
+    "videoSeconds": 8,
+    "body": {
+      "resolution": "1080p"
+    },
+    "cost": 1600000,
+    "tier": "video",
+    "billingUnit": "request",
+    "fixedPrice": 0.1,
+    "multipliers": [
+      2
+    ],
+    "matched": [
+      true
+    ]
+  },
+  {
+    "name": "default video seconds",
+    "expression": "tier(\"video\", fixed(0.1)) * video_seconds",
+    "cost": 100000,
+    "tier": "video",
+    "billingUnit": "request",
+    "fixedPrice": 0.1
+  },
+  {
     "name": "audio pricing ignores text cache discounts",
     "expression": "(ai > 0 || ao > 0) ? tier(\"audio\", max(len - ai, 0) * 2 + c * 6 + ai * 4 + ao * 4) : tier(\"base\", p * 2 + c * 6 + cr * 0.2)",
     "tokens": {

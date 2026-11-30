@@ -77,13 +77,17 @@ export function RequestSimulation(props: RequestSimulationProps) {
   const headersId = useId()
   const timeId = useId()
   const imageCountId = useId()
+  const videoSecondsId = useId()
   const [imageCount, setImageCount] = useState('1')
+  const [videoSeconds, setVideoSeconds] = useState('5')
   const compiled = useMemo(
     () => compileBillingExpression(props.expression),
     [props.expression]
   )
   const usesImageCount =
     compiled.status === 'ready' && compiled.variables.has('image_count')
+  const usesVideoSeconds =
+    compiled.status === 'ready' && compiled.variables.has('video_seconds')
   const booleanFields = Object.entries(props.usageSchema ?? {}).filter(
     ([, field]) => field.type === 'boolean'
   )
@@ -171,6 +175,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
     }
     return evaluateBillingExpression(props.expression, {
       imageCount: Number(imageCount),
+      videoSeconds: Number(videoSeconds),
       tokens: props.tokens,
       usage,
       now,
@@ -182,6 +187,7 @@ export function RequestSimulation(props: RequestSimulationProps) {
   }, [
     open,
     imageCount,
+    videoSeconds,
     body,
     headers,
     timeMode,
@@ -237,6 +243,25 @@ export function RequestSimulation(props: RequestSimulationProps) {
             />
             <FieldDescription>
               {t('Reserve requested images; settle returned images.')}
+            </FieldDescription>
+          </Field>
+        )}
+        {usesVideoSeconds && (
+          <Field>
+            <FieldLabel htmlFor={videoSecondsId}>
+              {t('Video duration (seconds)')}
+            </FieldLabel>
+            <Input
+              id={videoSecondsId}
+              type='number'
+              min={0.1}
+              max={3600}
+              step='any'
+              value={videoSeconds}
+              onChange={(event) => setVideoSeconds(event.target.value)}
+            />
+            <FieldDescription>
+              {t('Reserve requested duration; settle actual video duration.')}
             </FieldDescription>
           </Field>
         )}

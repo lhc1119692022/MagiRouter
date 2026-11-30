@@ -397,8 +397,7 @@ func modelConfigIssueScore(metadata *model.Model) int {
 		score += 10
 	}
 	if metadata.Id > 0 {
-		_, declarations := model.SplitCatalogTaskTags(metadata.Tags)
-		if declarations == "" {
+		if !model.HasCatalogCapabilityDeclaration(metadata.Tags) {
 			score += 5
 		}
 	}

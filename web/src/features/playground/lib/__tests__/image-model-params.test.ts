@@ -519,6 +519,10 @@ describe('buildImageRequestPayload', () => {
   it('builds OpenAI GPT Image 2.5 payloads with auto defaults, extended quality, compression, stream, and images[] edits', () => {
     const profile = resolveImageModelProfile('gpt-image-2.5-flare')
     const defaults = createDefaultImageParams(profile)
+    expect(defaults.stream).toBe(true)
+    expect(
+      createDefaultImageParams(resolveImageModelProfile('dall-e-3')).stream
+    ).toBe(false)
 
     expect(
       buildImageRequestPayload({
@@ -537,6 +541,8 @@ describe('buildImageRequestPayload', () => {
       background: 'auto',
       output_format: 'png',
       moderation: 'low',
+      stream: true,
+      partial_images: 0,
     })
 
     const editPayload = buildImageRequestPayload({

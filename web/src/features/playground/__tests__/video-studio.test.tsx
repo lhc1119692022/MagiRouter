@@ -216,23 +216,52 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     expect(videoEl).toHaveAttribute('src', 'blob:muse-finished-video')
   })
 
-  it('hides disallowed controls and displays restriction badges for tiered restricted models', async () => {
-    await renderVideoPlayground('Seedance 2.0', {
-      tags: '@mr:vcap:v1=m:t2v;r:720p;d:5;au:0;rv:0;sd:0',
+  it('silently hides disallowed controls without a warning banner and omits disabled fields from the request body', async () => {
+    const user = await renderVideoPlayground('Seedance 2.0', {
+      tags: '@mr:vcap:v1=m:t2v;r:720p;d:5;au:0;cf:0;rv:0;sd:0',
     })
 
-    const banner = screen.getByTestId('pg-video-restriction-banner')
-    expect(within(banner).getByText('仅文生视频')).toBeVisible()
-    expect(within(banner).getByText('仅支持 720p')).toBeVisible()
-    expect(within(banner).getByText('时长固定 5s')).toBeVisible()
-    expect(within(banner).getByText('不支持音频生成')).toBeVisible()
-
+    expect(screen.queryByTestId('pg-video-restriction-banner')).toBeNull()
     expect(screen.getByText('文生视频（固定）')).toBeVisible()
     expect(screen.getByText('720p（固定输出）')).toBeVisible()
     expect(screen.getByText('固定 5 秒')).toBeVisible()
     expect(screen.queryByRole('button', { name: '1080p' })).toBeNull()
     expect(screen.queryByRole('button', { name: '4k' })).toBeNull()
     expect(screen.queryByText('生成原生音频')).toBeNull()
+    expect(screen.queryByText('固定镜头')).toBeNull()
+
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'restricted-key' } },
+    })
+    let capturedBody: Record<string, unknown> | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === 'string') {
+          capturedBody = JSON.parse(init.body) as Record<string, unknown>
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'task_restricted',
+            status: 'completed',
+            result_url: 'https://cdn.example.test/video.mp4',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      })
+    )
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Sunset over mountains'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    await waitFor(() => expect(capturedBody).not.toBeNull())
+    const metadata = (capturedBody?.metadata ?? {}) as Record<string, unknown>
+    expect('generate_audio' in metadata).toBe(false)
+    expect('camera_fixed' in metadata).toBe(false)
+    expect(metadata.resolution).toBe('720p')
   })
 
   it('recovers an existing async task by task_id without recreating a new task', async () => {
@@ -276,7 +305,7 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     const guide = screen.getByTestId('pg-video-polling-guide')
     await user.click(
       within(guide).getByRole('button', {
-        name: /异步轮询与下载指南/,
+        name: /已有任务？按任务 ID 恢复查询/,
       })
     )
     await user.type(

@@ -352,6 +352,8 @@ export interface LogOtherData {
     end_error?: string
     errors?: string[]
   }
+  client_disconnected?: boolean
+  client_disconnect_error?: string
   // Violation fee fields
   violation_fee?: boolean
   violation_fee_code?: string

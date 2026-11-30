@@ -480,19 +480,27 @@ export function DynamicPricingBreakdown({
       )
     ) {
       for (const field of fields) field.showTokenUnit = true
+      const hasImageCount = tiers.some(
+        (tier) => !isTaskBreakdownTier(tier) && tier.imageCount
+      )
+      const hasVideoSeconds = tiers.some(
+        (tier) => !isTaskBreakdownTier(tier) && tier.videoSeconds
+      )
+      let fixedLabel = 'Price per request'
+      let fixedUnit: BreakdownPriceField['unit'] = 'request'
+      if (hasImageCount) {
+        fixedLabel = 'Price per image'
+        fixedUnit = 'image'
+      } else if (hasVideoSeconds) {
+        fixedLabel = 'Price per second'
+        fixedUnit = 'second'
+      }
       fields.push({
         id: 'fixedPrice',
-        label: tiers.some(
-          (tier) => !isTaskBreakdownTier(tier) && tier.imageCount
-        )
-          ? 'Price per image'
-          : 'Price per request',
+        label: fixedLabel,
         labelKind: 'i18n',
-        unit: tiers.some(
-          (tier) => !isTaskBreakdownTier(tier) && tier.imageCount
-        )
-          ? 'image'
-          : 'request',
+        unit: fixedUnit,
+        showZero: true,
         value: (tier) =>
           !isTaskBreakdownTier(tier) && tier.billingUnit === 'request'
             ? Number(tier.fixedPrice)

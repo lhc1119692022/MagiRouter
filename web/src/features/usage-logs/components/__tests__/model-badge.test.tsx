@@ -249,7 +249,7 @@ const providers = [
   },
   { category: 'Kling', models: ['kling-v2'] },
   { category: 'Vidu', models: ['vidu-q2'] },
-  { category: 'Sand.ai', models: ['magi-2', 'sand.ai/magi-2'] },
+  { category: 'SandAI', models: ['magi-2', 'sand.ai/magi-2'] },
   { category: 'Suno', models: ['suno-v4'] },
   { category: 'Jimeng', models: ['jimeng-v3'] },
 ]

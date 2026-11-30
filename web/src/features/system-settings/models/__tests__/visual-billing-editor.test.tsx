@@ -1230,3 +1230,28 @@ test('preserves legacy numeric drafts when editing an independent time multiplie
   fireEvent.blur(start)
   expect(start).toHaveValue(0)
 })
+
+test('applies the Video (Per Second) preset in visual mode and updates the per-second price', async () => {
+  const user = userEvent.setup()
+  const onBillingExprChange = vi.fn()
+  render(
+    <TieredPricingEditor
+      billingExpr='tier("base", p * 2 + c * 4)'
+      requestRuleExpr=''
+      onBillingExprChange={onBillingExprChange}
+      onRequestRuleExprChange={vi.fn()}
+    />
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Video (Per Second)' }))
+  expect(onBillingExprChange).toHaveBeenLastCalledWith(
+    'tier("video", fixed(0.1)) * video_seconds'
+  )
+
+  const priceInput = screen.getByRole('textbox', { name: 'Price per second' })
+  expect(priceInput).toHaveValue('0.1')
+  fireEvent.change(priceInput, { target: { value: '0.25' } })
+  expect(onBillingExprChange).toHaveBeenLastCalledWith(
+    'tier("video", fixed(0.25)) * video_seconds'
+  )
+})

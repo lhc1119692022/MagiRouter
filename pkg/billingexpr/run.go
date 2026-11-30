@@ -66,21 +66,32 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 		}
 		trace.ImageCount = &imageCount
 	}
+	videoSeconds := 1.0
+	if usedVars["video_seconds"] {
+		if request.VideoSeconds != nil {
+			videoSeconds = *request.VideoSeconds
+		}
+		if math.IsNaN(videoSeconds) || math.IsInf(videoSeconds, 0) || videoSeconds <= 0 || videoSeconds > MaxVideoSeconds {
+			return 0, trace, fmt.Errorf("video_seconds must be greater than 0 and at most %d", MaxVideoSeconds)
+		}
+		trace.VideoSeconds = &videoSeconds
+	}
 
 	env := map[string]any{
-		"image_count": float64(imageCount),
-		"p":           params.P,
-		"c":           params.C,
-		"len":         params.Len,
-		"cr":          params.CR,
-		"cc":          params.CC,
-		"cc1h":        params.CC1h,
-		"cc12h":       params.CC12h,
-		"img":         params.Img,
-		"img_cr":      params.ImgCR,
-		"img_o":       params.ImgO,
-		"ai":          params.AI,
-		"ao":          params.AO,
+		"image_count":   float64(imageCount),
+		"video_seconds": videoSeconds,
+		"p":             params.P,
+		"c":             params.C,
+		"len":           params.Len,
+		"cr":            params.CR,
+		"cc":            params.CC,
+		"cc1h":          params.CC1h,
+		"cc12h":         params.CC12h,
+		"img":           params.Img,
+		"img_cr":        params.ImgCR,
+		"img_o":         params.ImgO,
+		"ai":            params.AI,
+		"ao":            params.AO,
 		"tier": func(name string, value float64) float64 {
 			trace.MatchedTier = name
 			trace.Cost = value

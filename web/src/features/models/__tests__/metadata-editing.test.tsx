@@ -812,21 +812,87 @@ describe('metadata editing', () => {
     )
     const user = userEvent.setup()
     const createVendorButton = await screen.findByRole('button', {
-      name: 'Create & select Sand.ai',
+      name: 'Create & select SandAI',
     })
     await user.click(createVendorButton)
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/vendors/', {
-        name: 'Sand.ai',
+        name: 'SandAI',
         icon: 'SandAI',
       })
     )
     await waitFor(() =>
       expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue(
-        'Sand.ai'
+        'SandAI'
       )
     )
     expect(screen.getByText('SandAI')).toBeVisible()
+    client.clear()
+  })
+
+  it('edits video constraints durations without swapping mid-typing, blocks inverted ranges, and persists tags', async () => {
+    let saved: Model = {
+      ...model,
+      model_name: 'magi-2-1080p-按条',
+      tags: '@mr:catalog:v1=video',
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url === '/api/models/7' ? saved : { items: [] },
+      },
+    }))
+    const put = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
+      saved = { ...saved, ...(data as Partial<Model>) }
+      return { data: { success: true, data: saved } }
+    })
+    const client = renderModelActions(saved, 10)
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const toggle = await screen.findByRole('button', {
+      name: /视频参数能力限制/,
+    })
+    await user.click(toggle)
+
+    await user.click(screen.getByRole('checkbox', { name: '1080p' }))
+    const minDuration = screen.getByLabelText('最小时长（秒，留空不限）')
+    const maxDuration = screen.getByLabelText('最大时长（秒，留空不限）')
+
+    await user.type(minDuration, '4')
+    await user.type(maxDuration, '30')
+    expect(minDuration).toHaveValue(4)
+    expect(maxDuration).toHaveValue(30)
+
+    await user.clear(maxDuration)
+    await user.type(maxDuration, '15')
+    expect(minDuration).toHaveValue(4)
+    expect(maxDuration).toHaveValue(15)
+
+    await user.clear(minDuration)
+    await user.type(minDuration, '20')
+    expect(minDuration).toHaveValue(20)
+    expect(maxDuration).toHaveValue(15)
+    expect(screen.getByText('最小时长不能大于最大时长。')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(screen.getByText('最小时长不能大于最大时长')).toBeVisible()
+    )
+    expect(put).not.toHaveBeenCalled()
+
+    await user.clear(minDuration)
+    await user.type(minDuration, '4')
+    await user.clear(maxDuration)
+    await user.type(maxDuration, '30')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(saved.tags).toBe('@mr:catalog:v1=video,@mr:vcap:v1=r:1080p;d:4-30')
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(await screen.findByRole('checkbox', { name: '1080p' })).toBeChecked()
+    expect(screen.getByLabelText('最小时长（秒，留空不限）')).toHaveValue(4)
+    expect(screen.getByLabelText('最大时长（秒，留空不限）')).toHaveValue(30)
     client.clear()
   })
 })

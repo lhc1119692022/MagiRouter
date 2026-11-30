@@ -78,7 +78,9 @@ export function adjustSyncPrice(
     if (node.kind === 'binary' && node.operator === '*') {
       const factor = [node.left, node.right].find(
         (candidate) =>
-          (candidate.kind === 'variable' && candidate.name === 'image_count') ||
+          (candidate.kind === 'variable' &&
+            (candidate.name === 'image_count' ||
+              candidate.name === 'video_seconds')) ||
           compiled.requestRules.some((rule) => rule.node === candidate)
       )
       if (!factor) return unsupported

@@ -280,7 +280,9 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	info.UpdateImageCount(openaiImageResponseCount(responseBody))
 
 	helper.SetEventStreamHeaders(c)
-	c.Status(http.StatusOK)
+	if !c.Writer.Written() {
+		c.Status(http.StatusOK)
+	}
 
 	created := ojson.GetBytes(responseBody, "created").Int()
 	if created == 0 {

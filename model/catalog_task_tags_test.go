@@ -18,6 +18,34 @@ func TestSplitAndNormalizeCatalogTaskTags(t *testing.T) {
 	)
 	require.Equal(t, "@mr:catalog:v1=none", NormalizeModelTags(",，@mr:catalog:v1=none"))
 	require.Equal(t, "", NormalizeModelTags(" , ， "))
+
+	ordinaryWithVcap, declarationsWithVcap := SplitCatalogTaskTags(
+		"推荐,@mr:vcap:v1=r:1080p;d:4-30,@mr:catalog:v1=video,@mr:vcap:v1=r:720p",
+	)
+	require.Equal(t, "推荐", ordinaryWithVcap)
+	require.Equal(t, "@mr:vcap:v1=r:1080p;d:4-30,@mr:catalog:v1=video", declarationsWithVcap)
+	require.True(t, HasCatalogCapabilityDeclaration("@mr:catalog:v1=video,@mr:vcap:v1=r:1080p"))
+	require.False(t, HasCatalogCapabilityDeclaration("@mr:vcap:v1=r:1080p;d:4-30"))
+
+	updatedReplace, err := applyBatchModelTagUpdate(
+		"旧标签,@mr:catalog:v1=video,@mr:vcap:v1=r:1080p;d:4-30",
+		"replace",
+		"新标签",
+		"",
+		nil,
+	)
+	require.NoError(t, err)
+	require.Equal(t, "新标签,@mr:catalog:v1=video,@mr:vcap:v1=r:1080p;d:4-30", updatedReplace)
+
+	updatedCapAuto, err := applyBatchModelTagUpdate(
+		"旧标签,@mr:catalog:v1=video,@mr:vcap:v1=r:1080p;d:4-30",
+		"",
+		"",
+		"auto",
+		nil,
+	)
+	require.NoError(t, err)
+	require.Equal(t, "旧标签,@mr:vcap:v1=r:1080p;d:4-30", updatedCapAuto)
 }
 
 func TestResolveModelCapabilityCategories(t *testing.T) {

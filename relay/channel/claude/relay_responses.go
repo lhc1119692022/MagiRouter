@@ -119,6 +119,12 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			info.ObserveResponseModel(claudeResponse.Message.Model)
 			info.UpstreamModelName = claudeResponse.Message.Model
 		}
+		if claudeResponse.Type == "content_block_delta" && claudeResponse.Delta != nil &&
+			((claudeResponse.Delta.Text != nil && *claudeResponse.Delta.Text != "") ||
+				(claudeResponse.Delta.Thinking != nil && *claudeResponse.Delta.Thinking != "") ||
+				(claudeResponse.Delta.PartialJson != nil && *claudeResponse.Delta.PartialJson != "")) {
+			info.ObserveStreamOutputToken()
+		}
 		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
 		countClaudeStreamBillableTools(info, &claudeResponse)
 		hostedEvents, consumed, err := hostedBridge.Convert(&claudeResponse, state)

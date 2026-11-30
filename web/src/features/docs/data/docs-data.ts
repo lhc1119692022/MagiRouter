@@ -157,7 +157,7 @@ const DOCS_FAMILY_RULES: Array<{
   {
     test: /^(?:sand\.ai\/|sandai\/|sand-ai\/)?magi(?:$|[-_.:0-9])/i,
     name: 'Magi 系列',
-    vendor: 'Sand.ai',
+    vendor: 'SandAI',
     cap: 'video',
   },
   {

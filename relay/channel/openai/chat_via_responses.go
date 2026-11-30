@@ -279,6 +279,17 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
+		switch streamResp.Type {
+		case "response.output_text.delta", "response.function_call_arguments.delta",
+			"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.refusal.delta":
+			if streamResp.Delta != "" {
+				info.ObserveStreamOutputToken()
+			}
+		case dto.ResponsesOutputTypeItemAdded, dto.ResponsesOutputTypeItemDone:
+			if streamResp.Item != nil && streamResp.Item.Type == "reasoning" {
+				info.ObserveStreamOutputToken()
+			}
+		}
 		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
 			upstreamFailed = true
 			if streamResp.Response != nil {

@@ -115,19 +115,32 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other.SetPublic("user_group_ratio", userGroupRatio)
 	frtMs := relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli()
 	other.SetPublic("frt", float64(frtMs))
+	endTime := now
+	if relayInfo.IsStream && relayInfo.LastResponseTime.After(relayInfo.StartTime) {
+		endTime = relayInfo.LastResponseTime
+	}
 	if !relayInfo.StartTime.IsZero() {
-		if durationMs := now.Sub(relayInfo.StartTime).Milliseconds(); durationMs > 0 {
+		if durationMs := endTime.Sub(relayInfo.StartTime).Milliseconds(); durationMs > 0 {
 			other.SetPublic("duration_ms", durationMs)
 		}
 	}
 	if relayInfo.IsStream {
-		var decodeMs int64
+		var tokenSpanMs, streamSpanMs int64
 		if relayInfo.StreamOutputChunks >= 2 && relayInfo.StreamLastTokenTime.After(relayInfo.StreamFirstTokenTime) {
-			decodeMs = relayInfo.StreamLastTokenTime.Sub(relayInfo.StreamFirstTokenTime).Milliseconds()
-		} else if relayInfo.StreamOutputChunks == 0 && relayInfo.HasSendResponse() && relayInfo.LastResponseTime.After(relayInfo.FirstResponseTime) {
-			decodeMs = relayInfo.LastResponseTime.Sub(relayInfo.FirstResponseTime).Milliseconds()
+			tokenSpanMs = relayInfo.StreamLastTokenTime.Sub(relayInfo.StreamFirstTokenTime).Milliseconds()
 		}
-		if decodeMs > 0 {
+		if relayInfo.HasSendResponse() && relayInfo.LastResponseTime.After(relayInfo.FirstResponseTime) {
+			streamSpanMs = relayInfo.LastResponseTime.Sub(relayInfo.FirstResponseTime).Milliseconds()
+		}
+		decodeMs := tokenSpanMs
+		if relayInfo.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses {
+			if streamSpanMs > decodeMs {
+				decodeMs = streamSpanMs
+			}
+		} else if decodeMs == 0 && relayInfo.StreamOutputChunks == 0 {
+			decodeMs = streamSpanMs
+		}
+		if decodeMs >= 200 {
 			other.SetPublic("decode_ms", decodeMs)
 		}
 	}
@@ -153,6 +166,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	appendParamOverrideInfo(relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
 	appendStreamStatus(relayInfo, other)
+	appendClientDisconnectStatus(ctx, relayInfo, other)
 	appendRouteDecisionInfo(ctx, other)
 	return other
 }
@@ -234,6 +248,20 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 		streamInfo["errors"] = messages
 	}
 	other.SetPublic("stream_status", streamInfo)
+}
+
+func appendClientDisconnectStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
+	if relayInfo == nil || other == nil || relayInfo.IsStream {
+		return
+	}
+	reason, disconnected := GetClientDisconnectInfo(ctx)
+	if !disconnected {
+		return
+	}
+	other.SetPublic("client_disconnected", true)
+	if reason != "" {
+		other.SetPublic("client_disconnect_error", reason)
+	}
 }
 
 func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
@@ -409,6 +437,9 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 		if result.ImageCount != nil {
 			other.SetPublic("image_count", *result.ImageCount)
 		}
+		if result.VideoSeconds != nil {
+			other.SetPublic("video_seconds", *result.VideoSeconds)
+		}
 		other.SetPublic("matched_tier", result.MatchedTier)
 		if result.BillingUnit != "" {
 			other.SetPublic("billing_unit", result.BillingUnit)
@@ -422,6 +453,9 @@ func InjectTieredBillingInfo(other *model.LogOther, relayInfo *relaycommon.Relay
 	} else if snap.EstimatedBillingUnit != "" {
 		if snap.EstimatedImageCount != nil {
 			other.SetPublic("image_count", *snap.EstimatedImageCount)
+		}
+		if snap.EstimatedVideoSeconds != nil {
+			other.SetPublic("video_seconds", *snap.EstimatedVideoSeconds)
 		}
 		other.SetPublic("matched_tier", snap.EstimatedTier)
 		other.SetPublic("billing_unit", snap.EstimatedBillingUnit)

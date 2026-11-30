@@ -256,6 +256,9 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 	} else if snap.EstimatedImageCount != nil {
 		requestInput.ImageCount = snap.EstimatedImageCount
 	}
+	if requestInput.VideoSeconds == nil && snap.EstimatedVideoSeconds != nil {
+		requestInput.VideoSeconds = snap.EstimatedVideoSeconds
+	}
 
 	tr, err := billingexpr.ComputeTieredQuotaWithRequest(snap, params, requestInput)
 	if err != nil {

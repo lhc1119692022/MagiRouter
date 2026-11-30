@@ -39,6 +39,10 @@ func TestFixedPriceBranches(t *testing.T) {
 		_, _, err := billingexpr.RunExprWithRequest(`tier("image", fixed(0.04)) * image_count`, billingexpr.TokenParams{}, billingexpr.RequestInput{ImageCount: &count})
 		require.ErrorContains(t, err, "image_count")
 	}
+	for _, seconds := range []float64{-1, 0, 3601} {
+		_, _, err := billingexpr.RunExprWithRequest(`tier("video", fixed(0.1)) * video_seconds`, billingexpr.TokenParams{}, billingexpr.RequestInput{VideoSeconds: &seconds})
+		require.ErrorContains(t, err, "video_seconds")
+	}
 }
 
 func TestFixedPriceRejectsInvalidLeavesIncludingUnselectedBranches(t *testing.T) {
@@ -53,6 +57,7 @@ func TestFixedPriceRejectsInvalidLeavesIncludingUnselectedBranches(t *testing.T)
 		`fixed(0.01)`,
 		`tier("bad", fixed(0.01)) * p`,
 		`tier("bad", fixed(0.01)) * (param("fast") == true ? -2 : 1)`,
+		`tier("bad", fixed(0.01)) * image_count * video_seconds`,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			_, err := billingexpr.CompileFromCache(expression)
@@ -1158,31 +1163,36 @@ func TestFrontendSimulationContract(t *testing.T) {
 	data, err := os.ReadFile("testdata/frontend_simulation.json")
 	require.NoError(t, err)
 	var cases []struct {
-		Name        string
-		Expression  string
-		Tokens      billingexpr.TokenParams
-		Body        map[string]any
-		Headers     map[string]string
-		Usage       map[string]any
-		Cost        float64
-		Tier        string
-		Multipliers []float64
-		Matched     []bool
-		BillingUnit billingexpr.BillingUnit
-		FixedPrice  *float64
-		ImageCount  *int
+		Name         string
+		Expression   string
+		Tokens       billingexpr.TokenParams
+		Body         map[string]any
+		Headers      map[string]string
+		Usage        map[string]any
+		Cost         float64
+		Tier         string
+		Multipliers  []float64
+		Matched      []bool
+		BillingUnit  billingexpr.BillingUnit
+		FixedPrice   *float64
+		ImageCount   *int
+		VideoSeconds *float64
 	}
 	require.NoError(t, common.Unmarshal(data, &cases))
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			body, err := common.Marshal(tc.Body)
 			require.NoError(t, err)
-			cost, trace, err := billingexpr.RunExprWithRequest(tc.Expression, tc.Tokens, billingexpr.RequestInput{Body: body, Headers: tc.Headers, Usage: tc.Usage, ImageCount: tc.ImageCount})
+			cost, trace, err := billingexpr.RunExprWithRequest(tc.Expression, tc.Tokens, billingexpr.RequestInput{Body: body, Headers: tc.Headers, Usage: tc.Usage, ImageCount: tc.ImageCount, VideoSeconds: tc.VideoSeconds})
 			require.NoError(t, err)
 			assert.InDelta(t, tc.Cost, cost, 1e-9)
 			assert.Equal(t, tc.Tier, trace.MatchedTier)
 			if tc.ImageCount != nil {
 				assert.Equal(t, tc.ImageCount, trace.ImageCount)
+			}
+			if tc.VideoSeconds != nil {
+				require.NotNil(t, trace.VideoSeconds)
+				assert.InDelta(t, *tc.VideoSeconds, *trace.VideoSeconds, 1e-9)
 			}
 			if tc.BillingUnit != "" {
 				assert.Equal(t, tc.BillingUnit, trace.BillingUnit)

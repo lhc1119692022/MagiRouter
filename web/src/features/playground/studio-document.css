@@ -2488,40 +2488,6 @@ html[data-theme='dark'] .pg-layer-ocr-pill,
   color: var(--ink-muted);
   flex-shrink: 0;
 }
-.pg-video-restriction-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: color-mix(in srgb, #d97706 10%, var(--bg-subtle));
-  box-shadow: inset 0 0 0 var(--hairline)
-    color-mix(in srgb, #d97706 32%, transparent);
-}
-.pg-video-restriction-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-strong);
-}
-.pg-video-restriction-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.pg-video-restriction-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-  background: var(--bg-surface);
-  color: var(--ink-strong);
-  box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
-}
 .pg-video-locked-pill {
   display: inline-flex;
   align-items: center;
@@ -2549,11 +2515,6 @@ html[data-theme='dark'] .pg-layer-ocr-pill,
   background: var(--bg-surface);
   color: var(--ink-strong);
   box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
-}
-.pg-video-cap-pill.is-disabled {
-  opacity: 0.55;
-  color: var(--ink-muted);
-  text-decoration: line-through;
 }
 .pg-video-guide {
   margin-top: 12px;
@@ -2591,38 +2552,6 @@ html[data-theme='dark'] .pg-layer-ocr-pill,
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.pg-video-guide-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.pg-video-code-card {
-  border-radius: 9px;
-  background: var(--bg-surface);
-  box-shadow: inset 0 0 0 var(--hairline) var(--ring-color);
-  overflow: hidden;
-}
-.pg-video-code-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  border-bottom: var(--hairline) solid var(--divider-color);
-}
-.pg-video-code-pre {
-  margin: 0;
-  padding: 9px 10px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  overflow-x: auto;
-  color: var(--ink-strong);
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 @media (max-width: 640px) {
   .pg-document .pg-head-right .theme-switch {

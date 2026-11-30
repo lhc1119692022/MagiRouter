@@ -212,6 +212,8 @@ export function CommonLogMobileCard<TData>(props: {
                   isSyncTask={other?.task_sync === true}
                   tokensPerSecond={tokensPerSecond}
                   streamStatus={other?.stream_status}
+                  clientDisconnected={other?.client_disconnected}
+                  clientDisconnectError={other?.client_disconnect_error}
                 />
               )}
               {props.cells.has('use_time') && (

@@ -11,7 +11,6 @@ import {
   VIDEO_CONSTRAINT_RATIOS,
   VIDEO_CONSTRAINT_RESOLUTIONS,
   hasVideoConstraints,
-  normalizeVideoConstraints,
   type VideoConstraintMode,
   type VideoConstraintRatio,
   type VideoConstraintResolution,
@@ -24,20 +23,91 @@ const MODE_LABELS: Record<VideoConstraintMode, string> = {
   ref2v: '多参考生成',
 }
 
-function parseOptionalNonNegativeInt(raw: string): number | undefined {
+function parseOptionalNumberInput(raw: string): number | undefined {
   const trimmed = raw.trim()
   if (!trimmed) return undefined
-  const parsed = Number.parseInt(trimmed, 10)
-  if (!Number.isFinite(parsed) || parsed < 0) return undefined
-  return Math.min(20, parsed)
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? parsed : undefined
 }
 
-function parseOptionalDuration(raw: string): number | undefined {
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  const parsed = Number.parseInt(trimmed, 10)
-  if (!Number.isFinite(parsed) || parsed < 1) return undefined
-  return Math.min(300, parsed)
+function cleanDraftVideoConstraints(
+  constraints: VideoModelConstraints
+): VideoModelConstraints | null {
+  const cleaned: VideoModelConstraints = {}
+
+  if (constraints.modes && constraints.modes.length > 0) {
+    const ordered = VIDEO_CONSTRAINT_MODES.filter((mode) =>
+      constraints.modes?.includes(mode)
+    )
+    if (ordered.length > 0) cleaned.modes = ordered
+  }
+
+  if (constraints.resolutions && constraints.resolutions.length > 0) {
+    const lowerSet = new Set(
+      constraints.resolutions.map((res) => res.toLowerCase())
+    )
+    const ordered = VIDEO_CONSTRAINT_RESOLUTIONS.filter((res) =>
+      lowerSet.has(res)
+    )
+    if (ordered.length > 0) cleaned.resolutions = ordered
+  }
+
+  if (constraints.ratios && constraints.ratios.length > 0) {
+    const ordered = VIDEO_CONSTRAINT_RATIOS.filter((ratio) =>
+      constraints.ratios?.includes(ratio)
+    )
+    if (ordered.length > 0) cleaned.ratios = ordered
+  }
+
+  if (
+    typeof constraints.minDuration === 'number' &&
+    Number.isFinite(constraints.minDuration)
+  ) {
+    cleaned.minDuration = constraints.minDuration
+  }
+  if (
+    typeof constraints.maxDuration === 'number' &&
+    Number.isFinite(constraints.maxDuration)
+  ) {
+    cleaned.maxDuration = constraints.maxDuration
+  }
+  if (
+    typeof constraints.maxRefImages === 'number' &&
+    Number.isFinite(constraints.maxRefImages)
+  ) {
+    cleaned.maxRefImages = constraints.maxRefImages
+  }
+  if (
+    typeof constraints.maxRefVideos === 'number' &&
+    Number.isFinite(constraints.maxRefVideos)
+  ) {
+    cleaned.maxRefVideos = constraints.maxRefVideos
+  }
+  if (
+    typeof constraints.maxRefAudios === 'number' &&
+    Number.isFinite(constraints.maxRefAudios)
+  ) {
+    cleaned.maxRefAudios = constraints.maxRefAudios
+  }
+
+  if (constraints.disableAudio) cleaned.disableAudio = true
+  if (constraints.disableCameraFixed) cleaned.disableCameraFixed = true
+  if (constraints.disableSmartDuration) cleaned.disableSmartDuration = true
+
+  return Object.keys(cleaned).length > 0 ? cleaned : null
+}
+
+function isInvalidDuration(value?: number): boolean {
+  return (
+    value !== undefined &&
+    (!Number.isInteger(value) || value < 1 || value > 300)
+  )
+}
+
+function isInvalidRefLimit(value?: number): boolean {
+  return (
+    value !== undefined && (!Number.isInteger(value) || value < 0 || value > 20)
+  )
 }
 
 export function ModelVideoConstraintsField(props: {
@@ -53,13 +123,22 @@ export function ModelVideoConstraintsField(props: {
   }, [active])
 
   const current = props.value ?? {}
+  const minDurationInvalid = isInvalidDuration(current.minDuration)
+  const maxDurationInvalid = isInvalidDuration(current.maxDuration)
+  const durationRangeInvalid =
+    current.minDuration !== undefined &&
+    current.maxDuration !== undefined &&
+    current.minDuration > current.maxDuration
+  const maxRefImagesInvalid = isInvalidRefLimit(current.maxRefImages)
+  const maxRefVideosInvalid = isInvalidRefLimit(current.maxRefVideos)
+  const maxRefAudiosInvalid = isInvalidRefLimit(current.maxRefAudios)
 
   const updateConstraints = (patch: Partial<VideoModelConstraints>) => {
     const merged: VideoModelConstraints = {
       ...current,
       ...patch,
     }
-    props.onChange(normalizeVideoConstraints(merged) ?? null)
+    props.onChange(cleanDraftVideoConstraints(merged))
   }
 
   const toggleMode = (mode: VideoConstraintMode, checked: boolean) => {
@@ -128,7 +207,7 @@ export function ModelVideoConstraintsField(props: {
         <div className='mt-3 space-y-4 border-t pt-3'>
           <p className='text-muted-foreground text-xs leading-relaxed'>
             未勾选的维度保持模型默认全能力；仅需勾选或填写上游明确限定的项，Playground
-            参数面板会自动隐藏或锁定不支持的选项，避免用户选错参数报错。
+            参数面板会自动隐藏不支持的选项，并在发送请求时完全省略对应禁用参数。
           </p>
 
           <div className='flex flex-wrap items-center gap-2'>
@@ -244,106 +323,137 @@ export function ModelVideoConstraintsField(props: {
             </div>
           </div>
 
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-            <div className='space-y-1'>
-              <Label htmlFor={`${id}-min-duration`} className='text-xs'>
-                最小时长（秒，留空不限）
-              </Label>
-              <Input
-                id={`${id}-min-duration`}
-                type='number'
-                min={1}
-                max={300}
-                placeholder='例如 5'
-                value={current.minDuration ?? ''}
-                onChange={(event) =>
-                  updateConstraints({
-                    minDuration: parseOptionalDuration(event.target.value),
-                  })
-                }
-              />
+          <div className='space-y-1.5'>
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+              <div className='space-y-1'>
+                <Label htmlFor={`${id}-min-duration`} className='text-xs'>
+                  最小时长（秒，留空不限）
+                </Label>
+                <Input
+                  id={`${id}-min-duration`}
+                  type='number'
+                  min={1}
+                  max={300}
+                  step={1}
+                  aria-invalid={minDurationInvalid || durationRangeInvalid}
+                  placeholder='例如 5'
+                  value={current.minDuration ?? ''}
+                  onChange={(event) =>
+                    updateConstraints({
+                      minDuration: parseOptionalNumberInput(event.target.value),
+                    })
+                  }
+                />
+              </div>
+              <div className='space-y-1'>
+                <Label htmlFor={`${id}-max-duration`} className='text-xs'>
+                  最大时长（秒，留空不限）
+                </Label>
+                <Input
+                  id={`${id}-max-duration`}
+                  type='number'
+                  min={1}
+                  max={300}
+                  step={1}
+                  aria-invalid={maxDurationInvalid || durationRangeInvalid}
+                  placeholder='例如 10'
+                  value={current.maxDuration ?? ''}
+                  onChange={(event) =>
+                    updateConstraints({
+                      maxDuration: parseOptionalNumberInput(event.target.value),
+                    })
+                  }
+                />
+              </div>
             </div>
-            <div className='space-y-1'>
-              <Label htmlFor={`${id}-max-duration`} className='text-xs'>
-                最大时长（秒，留空不限）
-              </Label>
-              <Input
-                id={`${id}-max-duration`}
-                type='number'
-                min={1}
-                max={300}
-                placeholder='例如 10'
-                value={current.maxDuration ?? ''}
-                onChange={(event) =>
-                  updateConstraints({
-                    maxDuration: parseOptionalDuration(event.target.value),
-                  })
-                }
-              />
-            </div>
+            {(minDurationInvalid || maxDurationInvalid) && (
+              <p className='text-destructive text-xs'>
+                时长须为 1～300 之间的整数。
+              </p>
+            )}
+            {durationRangeInvalid && (
+              <p className='text-destructive text-xs'>
+                最小时长不能大于最大时长。
+              </p>
+            )}
           </div>
 
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
-            <div className='space-y-1'>
-              <Label htmlFor={`${id}-max-ref-images`} className='text-xs'>
-                参考图上限（0 为禁用）
-              </Label>
-              <Input
-                id={`${id}-max-ref-images`}
-                type='number'
-                min={0}
-                max={20}
-                placeholder='留空按默认'
-                value={current.maxRefImages ?? ''}
-                onChange={(event) =>
-                  updateConstraints({
-                    maxRefImages: parseOptionalNonNegativeInt(
-                      event.target.value
-                    ),
-                  })
-                }
-              />
+          <div className='space-y-1.5'>
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-3'>
+              <div className='space-y-1'>
+                <Label htmlFor={`${id}-max-ref-images`} className='text-xs'>
+                  参考图上限（0 为禁用）
+                </Label>
+                <Input
+                  id={`${id}-max-ref-images`}
+                  type='number'
+                  min={0}
+                  max={20}
+                  step={1}
+                  aria-invalid={maxRefImagesInvalid}
+                  placeholder='留空按默认'
+                  value={current.maxRefImages ?? ''}
+                  onChange={(event) =>
+                    updateConstraints({
+                      maxRefImages: parseOptionalNumberInput(
+                        event.target.value
+                      ),
+                    })
+                  }
+                />
+              </div>
+              <div className='space-y-1'>
+                <Label htmlFor={`${id}-max-ref-videos`} className='text-xs'>
+                  参考视频上限（0 为禁用）
+                </Label>
+                <Input
+                  id={`${id}-max-ref-videos`}
+                  type='number'
+                  min={0}
+                  max={20}
+                  step={1}
+                  aria-invalid={maxRefVideosInvalid}
+                  placeholder='留空按默认'
+                  value={current.maxRefVideos ?? ''}
+                  onChange={(event) =>
+                    updateConstraints({
+                      maxRefVideos: parseOptionalNumberInput(
+                        event.target.value
+                      ),
+                    })
+                  }
+                />
+              </div>
+              <div className='space-y-1'>
+                <Label htmlFor={`${id}-max-ref-audios`} className='text-xs'>
+                  参考音频上限（0 为禁用）
+                </Label>
+                <Input
+                  id={`${id}-max-ref-audios`}
+                  type='number'
+                  min={0}
+                  max={20}
+                  step={1}
+                  aria-invalid={maxRefAudiosInvalid}
+                  placeholder='留空按默认'
+                  value={current.maxRefAudios ?? ''}
+                  onChange={(event) =>
+                    updateConstraints({
+                      maxRefAudios: parseOptionalNumberInput(
+                        event.target.value
+                      ),
+                    })
+                  }
+                />
+              </div>
             </div>
-            <div className='space-y-1'>
-              <Label htmlFor={`${id}-max-ref-videos`} className='text-xs'>
-                参考视频上限（0 为禁用）
-              </Label>
-              <Input
-                id={`${id}-max-ref-videos`}
-                type='number'
-                min={0}
-                max={20}
-                placeholder='留空按默认'
-                value={current.maxRefVideos ?? ''}
-                onChange={(event) =>
-                  updateConstraints({
-                    maxRefVideos: parseOptionalNonNegativeInt(
-                      event.target.value
-                    ),
-                  })
-                }
-              />
-            </div>
-            <div className='space-y-1'>
-              <Label htmlFor={`${id}-max-ref-audios`} className='text-xs'>
-                参考音频上限（0 为禁用）
-              </Label>
-              <Input
-                id={`${id}-max-ref-audios`}
-                type='number'
-                min={0}
-                max={20}
-                placeholder='留空按默认'
-                value={current.maxRefAudios ?? ''}
-                onChange={(event) =>
-                  updateConstraints({
-                    maxRefAudios: parseOptionalNonNegativeInt(
-                      event.target.value
-                    ),
-                  })
-                }
-              />
-            </div>
+            {(maxRefImagesInvalid ||
+              maxRefVideosInvalid ||
+              maxRefAudiosInvalid) && (
+              <p className='text-destructive text-xs'>
+                参考素材上限须为 0～20 之间的整数。
+              </p>
+            )}
           </div>
 
           <div className='grid grid-cols-1 gap-2.5 sm:grid-cols-3'>
@@ -352,7 +462,7 @@ export function ModelVideoConstraintsField(props: {
                 htmlFor={`${id}-disable-audio`}
                 className='cursor-pointer text-xs'
               >
-                禁止生成原生音频
+                禁用原生音频（隐藏且不传参）
               </Label>
               <Switch
                 id={`${id}-disable-audio`}
@@ -367,7 +477,7 @@ export function ModelVideoConstraintsField(props: {
                 htmlFor={`${id}-disable-camera-fixed`}
                 className='cursor-pointer text-xs'
               >
-                禁止固定镜头参数
+                禁用固定镜头（隐藏且不传参）
               </Label>
               <Switch
                 id={`${id}-disable-camera-fixed`}
@@ -384,7 +494,7 @@ export function ModelVideoConstraintsField(props: {
                 htmlFor={`${id}-disable-smart-duration`}
                 className='cursor-pointer text-xs'
               >
-                禁止智能时长 (-1)
+                禁用智能时长（隐藏且不传 -1）
               </Label>
               <Switch
                 id={`${id}-disable-smart-duration`}

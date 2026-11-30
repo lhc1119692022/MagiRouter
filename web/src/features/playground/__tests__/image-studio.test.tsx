@@ -576,7 +576,9 @@ describe('Image Playground Studio', () => {
 
     expect(screen.queryByRole('group', { name: 'Moderation level' })).toBeNull()
 
-    await user.click(screen.getByRole('switch', { name: 'Stream output' }))
+    expect(
+      screen.getByRole('switch', { name: 'Stream output' })
+    ).toHaveAttribute('aria-checked', 'true')
     await user.click(
       within(
         screen.getByRole('group', { name: 'Partial preview images' })
@@ -710,7 +712,9 @@ describe('Image Playground Studio', () => {
 
     await user.click(screen.getByRole('button', { name: 'Auto group' }))
     await user.click(screen.getByRole('switch', { name: 'Web search' }))
-    await user.click(screen.getByRole('switch', { name: 'Stream output' }))
+    expect(
+      screen.getByRole('switch', { name: 'Stream output' })
+    ).toHaveAttribute('aria-checked', 'true')
     await user.type(
       screen.getByRole('textbox', { name: /Prompt/ }),
       'Shanghai skyline live weather graphic'
@@ -1113,5 +1117,37 @@ describe('Image Playground Studio', () => {
       n: 1,
       response_format: 'b64_json',
     })
+  })
+
+  it('surfaces SSE error messages emitted after keepalive heartbeats instead of empty-image fallback', async () => {
+    const user = await renderImagePlayground('gpt-image-2.5-flare')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'gpt-image-sse-key' } },
+    })
+    const ssePayload = [
+      ': keep-alive',
+      '',
+      'data: {"error":{"message":"upstream image generation timed out"}}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n')
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(ssePayload, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Studio product photo'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    expect(
+      await screen.findByText('upstream image generation timed out')
+    ).toBeVisible()
   })
 })

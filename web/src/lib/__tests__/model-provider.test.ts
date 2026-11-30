@@ -63,10 +63,10 @@ describe('resolveModelProvider', () => {
     )
   })
 
-  it('maps Sand.ai Magi and Meta Muse models without colliding with other families', () => {
+  it('maps SandAI Magi and Meta Muse models without colliding with other families', () => {
     for (const model of ['magi-2', 'Magi-2', 'magi', 'sand.ai/magi-2', 'sandai/magi-1']) {
       expect(resolveModelProvider(model)).toMatchObject({
-        name: 'Sand.ai',
+        name: 'SandAI',
         icon: 'SandAI',
       })
     }
