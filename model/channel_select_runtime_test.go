@@ -434,3 +434,88 @@ func TestGetRandomSatisfiedChannel_MultiTierPriorityExclusion(t *testing.T) {
 		})
 	}
 }
+
+func TestGetRandomSatisfiedChannelFailsOverToLowerPriorityWhenTopTierDegraded(t *testing.T) {
+	db := setupChannelSelectRuntimeDB(t)
+	tiers := []struct {
+		id       int
+		priority int64
+	}{
+		{id: 701, priority: 100},
+		{id: 702, priority: 50},
+		{id: 703, priority: 10},
+	}
+	weight := uint(100)
+	for _, tier := range tiers {
+		priority := tier.priority
+		require.NoError(t, db.Create(&Channel{
+			Id:       tier.id,
+			Type:     constant.ChannelTypeOpenAI,
+			Key:      fmt.Sprintf("sk-tier-%d", tier.id),
+			Status:   common.ChannelStatusEnabled,
+			Name:     fmt.Sprintf("tier-degraded-%d", tier.id),
+			Models:   "seedream-5-5",
+			Group:    "image-pro",
+			Priority: &priority,
+			Weight:   &weight,
+		}).Error)
+		require.NoError(t, db.Create(&Ability{
+			Group:     "image-pro",
+			Model:     "seedream-5-5",
+			ChannelId: tier.id,
+			Enabled:   true,
+			Priority:  &priority,
+			Weight:    weight,
+		}).Error)
+	}
+
+	for _, cacheEnabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cache=%t", cacheEnabled), func(t *testing.T) {
+			channelrouting.ResetForTest()
+			t.Cleanup(channelrouting.ResetForTest)
+			common.MemoryCacheEnabled = cacheEnabled
+			if cacheEnabled {
+				InitChannelCache()
+			}
+
+			selected, err := GetRandomSatisfiedChannel("image-pro", "seedream-5-5", 0, nil)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, 701, selected.Id)
+
+			// Two 504 timeouts on highest-priority channel route new traffic to tier 1.
+			for range 2 {
+				channelrouting.RecordAttempt(701, channelrouting.AttemptSample{
+					LatencyMs:           60000,
+					Success:             false,
+					IsTimeout:           true,
+					SkipLatencyDemotion: true,
+				})
+			}
+			selected, err = GetRandomSatisfiedChannel("image-pro", "seedream-5-5", 0, nil)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, 702, selected.Id)
+
+			// Three non-timeout failures on tier 1 route new traffic to tier 2.
+			for range 3 {
+				channelrouting.RecordAttempt(702, channelrouting.AttemptSample{
+					LatencyMs:           500,
+					Success:             false,
+					SkipLatencyDemotion: true,
+				})
+			}
+			selected, err = GetRandomSatisfiedChannel("image-pro", "seedream-5-5", 0, nil)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, 703, selected.Id)
+
+			// Clearing soft demotion immediately restores top-tier selection.
+			channelrouting.ClearSoftDemotion(701)
+			selected, err = GetRandomSatisfiedChannel("image-pro", "seedream-5-5", 0, nil)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, 701, selected.Id)
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -318,8 +319,34 @@ func TestChannelCircuitUpstreamContextCanceledAndStreamFailures(t *testing.T) {
 	assert.True(t, MarkChannelPendingDisable(9901))
 	assert.False(t, MarkChannelPendingDisable(9901))
 	assert.True(t, IsChannelPendingDisable(9901))
+	assert.True(t, channelrouting.IsPendingDisable(9901))
 	ClearChannelPendingDisable(9901)
 	assert.False(t, IsChannelPendingDisable(9901))
+	assert.False(t, channelrouting.IsPendingDisable(9901))
+
+	prevAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = false
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = prevAutoDisable })
+
+	err524 := types.NewOpenAIError(errors.New("origin error"), types.ErrorCodeBadResponseStatusCode, 524)
+	ignore, success, isTimeout = ClassifyChannelAttemptWithStream(liveGin, err524, nil)
+	assert.False(t, ignore)
+	assert.False(t, success)
+	assert.True(t, isTimeout)
+
+	err401 := types.NewOpenAIError(errors.New("invalid api key"), types.ErrorCodeBadResponseStatusCode, http.StatusUnauthorized)
+	ignore, success, isTimeout = ClassifyChannelAttemptWithStream(liveGin, err401, nil)
+	assert.False(t, ignore)
+	assert.False(t, success)
+	assert.False(t, isTimeout)
+	assert.True(t, IsAffinityEvictableError(liveGin, err401))
+
+	errQuotaKeyword := types.NewOpenAIError(errors.New("Your credit balance is too low"), types.ErrorCodeBadResponseStatusCode, http.StatusForbidden)
+	ignore, success, isTimeout = ClassifyChannelAttemptWithStream(liveGin, errQuotaKeyword, nil)
+	assert.False(t, ignore)
+	assert.False(t, success)
+	assert.False(t, isTimeout)
+	assert.True(t, IsAffinityEvictableError(liveGin, errQuotaKeyword))
 
 	assert.False(t, HasChannelFailureCount(9902))
 	RecordChannelFailure(9902, false, "")

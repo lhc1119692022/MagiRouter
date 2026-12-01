@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -126,4 +127,73 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, 2102, second.Id)
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+}
+
+func TestCacheGetRandomSatisfiedChannelFailsOverAutoGroupWhenPrimaryGroupDegraded(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	channelrouting.ResetForTest()
+	t.Cleanup(channelrouting.ResetForTest)
+
+	const modelName = "seedream-auto-fallback-model"
+	createChannelSelectAutoGroupsChannel(t, db, 2201, "vip", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2202, "default", modelName)
+	model.InitChannelCache()
+
+	newParam := func() (*gin.Context, *RetryParam) {
+		gin.SetMode(gin.TestMode)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+		retry := 0
+		return ctx, &RetryParam{
+			Ctx:         ctx,
+			TokenGroup:  "auto",
+			ModelName:   modelName,
+			RequestPath: "/v1/images/generations",
+			Retry:       &retry,
+		}
+	}
+
+	// Primary group is picked when healthy.
+	ctx1, param1 := newParam()
+	ch, group, err := CacheGetRandomSatisfiedChannel(param1)
+	require.NoError(t, err)
+	require.NotNil(t, ch)
+	assert.Equal(t, 2201, ch.Id)
+	assert.Equal(t, "vip", group)
+	assert.Empty(t, common.GetContextKeyString(ctx1, constant.ContextKeyRouteFallbackFrom))
+
+	// After two 504 timeouts on vip's sole channel, auto routing fails over to default.
+	for range 2 {
+		channelrouting.RecordAttempt(2201, channelrouting.AttemptSample{
+			LatencyMs:           60000,
+			Success:             false,
+			IsTimeout:           true,
+			SkipLatencyDemotion: true,
+		})
+	}
+	ctx2, param2 := newParam()
+	ch, group, err = CacheGetRandomSatisfiedChannel(param2)
+	require.NoError(t, err)
+	require.NotNil(t, ch)
+	assert.Equal(t, 2202, ch.Id)
+	assert.Equal(t, "default", group)
+	assert.Equal(t, "vip", common.GetContextKeyString(ctx2, constant.ContextKeyRoutePrimaryGroup))
+	assert.Equal(t, "vip", common.GetContextKeyString(ctx2, constant.ContextKeyRouteFallbackFrom))
+
+	// If every group is degraded, fallback still returns the primary group instead of nil.
+	for range 2 {
+		channelrouting.RecordAttempt(2202, channelrouting.AttemptSample{
+			LatencyMs:           60000,
+			Success:             false,
+			IsTimeout:           true,
+			SkipLatencyDemotion: true,
+		})
+	}
+	_, param3 := newParam()
+	ch, group, err = CacheGetRandomSatisfiedChannel(param3)
+	require.NoError(t, err)
+	require.NotNil(t, ch)
+	assert.Equal(t, 2201, ch.Id)
+	assert.Equal(t, "vip", group)
 }

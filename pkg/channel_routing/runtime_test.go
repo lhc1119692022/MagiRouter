@@ -170,3 +170,111 @@ func TestChannelRoutingConcurrentSelectAndRecordRaceFree(t *testing.T) {
 		assert.Greater(t, snap.SampleCount, int64(0))
 	}
 }
+
+func TestConsecutiveNonTimeoutFailuresTriggerSoftDemotionAndRecover(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	current := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	nowFunc = func() time.Time { return current }
+
+	RecordAttempt(40, AttemptSample{LatencyMs: 200, Success: false})
+	RecordAttempt(40, AttemptSample{LatencyMs: 200, Success: false})
+	assert.False(t, IsSoftDemoted(40))
+
+	RecordAttempt(40, AttemptSample{LatencyMs: 200, Success: false})
+	assert.True(t, IsSoftDemoted(40))
+
+	// Cooldown expires after 60s and exposes channel for recovery probe.
+	current = current.Add(61 * time.Second)
+	assert.False(t, IsSoftDemoted(40))
+
+	// A failed recovery probe immediately re-demotes with exponential backoff (120s).
+	RecordAttempt(40, AttemptSample{LatencyMs: 200, Success: false})
+	assert.True(t, IsSoftDemoted(40))
+	current = current.Add(90 * time.Second)
+	assert.True(t, IsSoftDemoted(40))
+
+	// A healthy non-slow success clears failure soft demotion even for slower image models.
+	RecordAttempt(40, AttemptSample{LatencyMs: 9000, Success: true})
+	assert.False(t, IsSoftDemoted(40))
+}
+
+func TestSkipLatencyDemotionAllowsHealthySlowImagesButDemotesTimeouts(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	nowFunc = func() time.Time { return base }
+
+	for range 5 {
+		RecordAttempt(41, AttemptSample{LatencyMs: 22000, Success: true, SkipLatencyDemotion: true})
+	}
+	assert.False(t, IsSoftDemoted(41))
+
+	RecordAttempt(41, AttemptSample{LatencyMs: 60000, Success: false, IsTimeout: true, SkipLatencyDemotion: true})
+	assert.False(t, IsSoftDemoted(41))
+	RecordAttempt(41, AttemptSample{LatencyMs: 60000, Success: false, IsTimeout: true, SkipLatencyDemotion: true})
+	assert.True(t, IsSoftDemoted(41))
+
+	// A normal slow image success clears timeout demotion immediately.
+	RecordAttempt(41, AttemptSample{LatencyMs: 18000, Success: true, SkipLatencyDemotion: true})
+	assert.False(t, IsSoftDemoted(41))
+}
+
+func TestSelectTieredCandidateFailsOverAcrossPrioritiesAndRecovers(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	current := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	nowFunc = func() time.Time { return current }
+
+	candidates := []TieredCandidate{
+		{ChannelID: 85, Priority: 100, Weight: 100},
+		{ChannelID: 86, Priority: 50, Weight: 100},
+		{ChannelID: 87, Priority: 10, Weight: 100},
+	}
+
+	assert.Equal(t, 0, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.5 }))
+
+	// Two consecutive 504 timeouts soft-demote tier 0 (#85), routing new traffic to tier 1 (#86).
+	RecordAttempt(85, AttemptSample{LatencyMs: 60000, Success: false, IsTimeout: true, SkipLatencyDemotion: true})
+	RecordAttempt(85, AttemptSample{LatencyMs: 60000, Success: false, IsTimeout: true, SkipLatencyDemotion: true})
+	for range 10 {
+		assert.Equal(t, 1, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.0 }))
+	}
+
+	// When tier 1 (#86) also degrades via repeated 5xx failures, traffic moves to tier 2 (#87).
+	for range 3 {
+		RecordAttempt(86, AttemptSample{LatencyMs: 300, Success: false})
+	}
+	assert.Equal(t, 2, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.5 }))
+
+	// When all tiers are soft-demoted, fallback stays on startTierIdx instead of failing.
+	for range 2 {
+		RecordAttempt(87, AttemptSample{LatencyMs: 60000, Success: false, IsTimeout: true})
+	}
+	assert.Equal(t, 0, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.5 }))
+
+	// If tier 0 is pending disable while tier 1 is only soft-demoted, avoid pending disable.
+	MarkPendingDisable(85, 30*time.Second)
+	assert.Equal(t, 1, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.5 }))
+	ClearPendingDisable(85)
+
+	// Once cooldown expires, traffic automatically probes tier 0 (#85) again.
+	current = current.Add(61 * time.Second)
+	assert.Equal(t, 0, selectTieredCandidateWithRNG(candidates, 0, func(n int) int { return 0 }, func() float64 { return 0.5 }))
+}
+
+func TestSelectCandidateStrictlyAvoidsPendingDisablePeer(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	MarkPendingDisable(10, 30*time.Second)
+	candidates := []Candidate{
+		{ChannelID: 10, Weight: 100},
+		{ChannelID: 20, Weight: 100},
+	}
+	// Even on exploration roll (< 0.05), pending-disable channel must not be picked.
+	assert.Equal(t, 1, selectCandidateWithRNG(candidates, func(n int) int { return 0 }, func() float64 { return 0.0 }))
+}

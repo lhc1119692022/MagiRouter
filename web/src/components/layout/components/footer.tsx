@@ -51,6 +51,27 @@ const NEW_API_FOOTER_ATTRIBUTION_KEY = [
   'projectAttributionSuffix',
 ].join('.')
 
+const DEFAULT_SUPPORT_EMAIL = 'support@magirouter.com'
+
+function SupportContactLink(props: { leadingSeparator?: boolean }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {props.leadingSeparator && (
+        <span aria-hidden='true' className='text-muted-foreground/30'>
+          ·
+        </span>
+      )}
+      <a
+        href={`mailto:${DEFAULT_SUPPORT_EMAIL}`}
+        className='hover:text-foreground transition-colors duration-200'
+      >
+        {t('Support')}: {DEFAULT_SUPPORT_EMAIL}
+      </a>
+    </>
+  )
+}
+
 function FooterLinkItem(props: { link: FooterLink }) {
   const { t } = useTranslation()
   const isExternal = props.link.href.startsWith('http')
@@ -229,6 +250,9 @@ export function Footer(props: FooterProps) {
   const displayColumns = props.columns ?? fallbackColumns
 
   if (footerHtml) {
+    const hasSupportEmail = footerHtml
+      .toLowerCase()
+      .includes(DEFAULT_SUPPORT_EMAIL)
     return (
       <footer
         className={cn(
@@ -243,6 +267,7 @@ export function Footer(props: FooterProps) {
               dangerouslySetInnerHTML={{ __html: footerHtml }}
             />
             <div className='border-border/60 text-muted-foreground/45 flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t pt-4 text-xs sm:w-auto sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5'>
+              {!hasSupportEmail && <SupportContactLink />}
               <LegalLinks />
               <ProjectAttribution currentYear={currentYear} inline />
             </div>
@@ -304,6 +329,7 @@ export function Footer(props: FooterProps) {
               &copy; {currentYear} {displayName}.{' '}
               {props.copyright ?? t('footer.defaultCopyright')}
             </span>
+            <SupportContactLink leadingSeparator />
             <LegalLinks leadingSeparator />
           </div>
           <ProjectAttribution currentYear={currentYear} />

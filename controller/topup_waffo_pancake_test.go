@@ -88,3 +88,21 @@ func TestGetWaffoPancakePayMoney(t *testing.T) {
 		})
 	}
 }
+
+func TestWaffoPancakeCurrencyNormalization(t *testing.T) {
+	originalCurrency := setting.WaffoPancakeCurrency
+	t.Cleanup(func() {
+		setting.WaffoPancakeCurrency = originalCurrency
+	})
+
+	require.Equal(t, "USD", setting.NormalizeWaffoPancakeCurrency(""))
+	require.Equal(t, "USD", setting.NormalizeWaffoPancakeCurrency("  "))
+	require.Equal(t, "CNY", setting.NormalizeWaffoPancakeCurrency(" cny "))
+	require.Equal(t, "USD", setting.NormalizeWaffoPancakeCurrency("usd"))
+
+	setting.WaffoPancakeCurrency = "cny"
+	require.Equal(t, "CNY", setting.GetWaffoPancakeCurrency())
+
+	setting.WaffoPancakeCurrency = ""
+	require.Equal(t, "USD", setting.GetWaffoPancakeCurrency())
+}

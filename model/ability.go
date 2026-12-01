@@ -294,69 +294,44 @@ func GetChannel(
 		}
 		abilities = filterAbilitiesByConstraints(abilities, model, filters)
 	}
-	if len(abilities) > 0 {
-		pool := abilities
-		useUntriedHighestTier := false
-		if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 {
-			untried := make([]Ability, 0, len(abilities))
-			for _, ability := range abilities {
-				if _, tried := excluded[ability.ChannelId]; !tried {
-					untried = append(untried, ability)
-				}
-			}
-			if len(untried) > 0 {
-				pool = untried
-				useUntriedHighestTier = true
-			}
-		}
-		priorities := make([]int64, 0)
-		seen := make(map[int64]bool)
-		for _, ability := range pool {
-			priority := int64(0)
-			if ability.Priority != nil {
-				priority = *ability.Priority
-			}
-			if !seen[priority] {
-				seen[priority] = true
-				priorities = append(priorities, priority)
-			}
-		}
-		sort.Slice(priorities, func(i, j int) bool { return priorities[i] > priorities[j] })
-		tierIdx := 0
-		if !useUntriedHighestTier {
-			tierIdx = retry
-			if tierIdx >= len(priorities) {
-				tierIdx = len(priorities) - 1
-			}
-			if tierIdx < 0 {
-				tierIdx = 0
-			}
-		}
-		targetPriority := priorities[tierIdx]
-		abilities = lo.Filter(pool, func(ability Ability, _ int) bool {
-			return ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
-		})
-	}
-	channel := Channel{}
-	if len(abilities) > 0 {
-		if len(abilities) == 1 {
-			channel.Id = abilities[0].ChannelId
-		} else {
-			candidates := make([]channelrouting.Candidate, len(abilities))
-			for i, ability := range abilities {
-				candidates[i] = channelrouting.Candidate{
-					ChannelID: ability.ChannelId,
-					Weight:    int(ability.Weight) + 10,
-				}
-			}
-			selectedIdx := channelrouting.SelectCandidate(candidates)
-			if selectedIdx >= 0 && selectedIdx < len(abilities) {
-				channel.Id = abilities[selectedIdx].ChannelId
-			}
-		}
-	} else {
+	if len(abilities) == 0 {
 		return nil, nil
 	}
+	pool := abilities
+	useUntriedHighestTier := false
+	if excluded := extractExcludedChannelIDs(filters); len(excluded) > 0 {
+		untried := make([]Ability, 0, len(abilities))
+		for _, ability := range abilities {
+			if _, tried := excluded[ability.ChannelId]; !tried {
+				untried = append(untried, ability)
+			}
+		}
+		if len(untried) > 0 {
+			pool = untried
+			useUntriedHighestTier = true
+		}
+	}
+	candidates := make([]channelrouting.TieredCandidate, len(pool))
+	for i, ability := range pool {
+		priority := int64(0)
+		if ability.Priority != nil {
+			priority = *ability.Priority
+		}
+		candidates[i] = channelrouting.TieredCandidate{
+			ChannelID: ability.ChannelId,
+			Priority:  priority,
+			Weight:    int(ability.Weight) + 10,
+		}
+	}
+	startTierIdx := 0
+	if !useUntriedHighestTier {
+		startTierIdx = retry
+	}
+	selectedIdx := channelrouting.SelectTieredCandidate(candidates, startTierIdx)
+	if selectedIdx < 0 || selectedIdx >= len(pool) {
+		return nil, nil
+	}
+	channel := Channel{Id: pool[selectedIdx].ChannelId}
 	err = DB.First(&channel, "id = ?", channel.Id).Error
 	return &channel, err
 }

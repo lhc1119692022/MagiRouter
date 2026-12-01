@@ -138,6 +138,11 @@ export function BrandFooter() {
               <li>
                 <Link to='/privacy-policy'>隐私政策</Link>
               </li>
+              <li>
+                <a href='mailto:support@magirouter.com'>
+                  客服支持：support@magirouter.com
+                </a>
+              </li>
             </ul>
           </div>
         </div>

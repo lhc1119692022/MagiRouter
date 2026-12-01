@@ -47,6 +47,7 @@ interface PaymentConfirmDialogProps {
   processing: boolean
   discountRate?: number
   usdExchangeRate?: number
+  waffoPancakeCurrency?: string
 }
 
 export function PaymentConfirmDialog({
@@ -60,14 +61,20 @@ export function PaymentConfirmDialog({
   processing,
   discountRate = DEFAULT_DISCOUNT_RATE,
   usdExchangeRate = 1,
+  waffoPancakeCurrency = 'USD',
 }: PaymentConfirmDialogProps) {
   const { t } = useTranslation()
   const hasDiscount = discountRate > 0 && discountRate < 1 && paymentAmount > 0
   const originalAmount = hasDiscount ? paymentAmount / discountRate : 0
   const discountAmount = hasDiscount ? originalAmount - paymentAmount : 0
-  const formatCnyAmount = (amount: number) => {
+  const currencySymbol =
+    paymentMethod?.type === 'waffo_pancake' &&
+    waffoPancakeCurrency.trim().toUpperCase() === 'USD'
+      ? '$'
+      : '¥'
+  const formatPayAmount = (amount: number) => {
     const formatted = formatCurrency(amount)
-    return formatted === '-' ? '-' : `¥${formatted}`
+    return formatted === '-' ? '-' : `${currencySymbol}${formatted}`
   }
 
   return (
@@ -105,11 +112,11 @@ export function PaymentConfirmDialog({
             ) : (
               <div className='flex items-baseline gap-2'>
                 <span className='text-2xl font-semibold'>
-                  {formatCnyAmount(paymentAmount)}
+                  {formatPayAmount(paymentAmount)}
                 </span>
                 {hasDiscount && (
                   <span className='text-muted-foreground text-sm line-through'>
-                    {formatCnyAmount(originalAmount)}
+                    {formatPayAmount(originalAmount)}
                   </span>
                 )}
               </div>
@@ -121,7 +128,7 @@ export function PaymentConfirmDialog({
               <div className='flex items-center justify-between text-sm'>
                 <span className='text-muted-foreground'>{t('You save')}</span>
                 <span className='font-semibold text-green-600'>
-                  {formatCnyAmount(discountAmount)}
+                  {formatPayAmount(discountAmount)}
                 </span>
               </div>
             </div>

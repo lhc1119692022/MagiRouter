@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -184,6 +185,125 @@ func TestExecuteTaskSubmissionRefundsWhenInsertFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "insert", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+func TestExecuteTaskSubmission504SoftDemotesAndRoutesNextRequestToBackupTier(t *testing.T) {
+	channelrouting.ResetForTest()
+	service.ResetAllChannelFailureCountsForTest()
+	t.Cleanup(func() {
+		channelrouting.ResetForTest()
+		service.ResetAllChannelFailureCountsForTest()
+	})
+
+	previousDB := model.DB
+	previousMemoryCache := common.MemoryCacheEnabled
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	previousRetryTimes := common.RetryTimes
+	previousErrorLog := constant.ErrorLogEnabled
+	previousLogConsume := common.LogConsumeEnabled
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.MemoryCacheEnabled = previousMemoryCache
+		common.AutomaticDisableChannelEnabled = previousAutoDisable
+		common.RetryTimes = previousRetryTimes
+		constant.ErrorLogEnabled = previousErrorLog
+		common.LogConsumeEnabled = previousLogConsume
+		if previousMemoryCache && previousDB != nil {
+			model.InitChannelCache()
+		}
+	})
+
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	database, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.Task{}))
+	model.DB = database
+	common.MemoryCacheEnabled = true
+	common.AutomaticDisableChannelEnabled = false
+	common.RetryTimes = 2
+	constant.ErrorLogEnabled = false
+	common.LogConsumeEnabled = false
+
+	primaryPriority := int64(100)
+	backupPriority := int64(50)
+	weight := uint(100)
+	channels := []model.Channel{
+		{Id: 851, Name: "primary-504", Type: constant.ChannelTypeOpenAI, Key: "sk-1", Status: common.ChannelStatusEnabled, Models: "seedream-5-5", Group: "default", Priority: &primaryPriority, Weight: &weight},
+		{Id: 852, Name: "backup-healthy", Type: constant.ChannelTypeOpenAI, Key: "sk-2", Status: common.ChannelStatusEnabled, Models: "seedream-5-5", Group: "default", Priority: &backupPriority, Weight: &weight},
+	}
+	for i := range channels {
+		require.NoError(t, database.Create(&channels[i]).Error)
+		require.NoError(t, channels[i].AddAbilities(database))
+	}
+	model.InitChannelCache()
+
+	runAttempt := func() (int, *dto.TaskError) {
+		c := taskSubmissionTestContext()
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"seedream-5-5"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, "seedream-5-5")
+		selected, _, selectErr := service.SelectChannelForRequest(c, "seedream-5-5", &service.RetryParam{
+			Ctx:         c,
+			TokenGroup:  "default",
+			ModelName:   "seedream-5-5",
+			RequestPath: "/v1/images/generations",
+			Retry:       common.GetPointer(0),
+		})
+		require.Nil(t, selectErr)
+		require.NotNil(t, selected)
+		common.SetContextKey(c, constant.ContextKeyChannelId, selected.Id)
+		common.SetContextKey(c, constant.ContextKeyChannelName, selected.Name)
+		common.SetContextKey(c, constant.ContextKeyChannelType, selected.Type)
+		common.SetContextKey(c, constant.ContextKeyChannelKey, selected.Key)
+		common.SetContextKey(c, constant.ContextKeyChannelAutoBan, selected.GetAutoBan())
+
+		info := &relaycommon.RelayInfo{
+			OriginModelName: "seedream-5-5",
+			TokenGroup:      "default",
+			UsingGroup:      "default",
+			TaskRelayInfo: &relaycommon.TaskRelayInfo{
+				PublicTaskID: fmt.Sprintf("task_%d", time.Now().UnixNano()),
+			},
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelId:   selected.Id,
+				ChannelType: selected.Type,
+			},
+		}
+		var attemptedID int
+		_, taskErr := executeTaskSubmissionWith(c, info, func(_ *gin.Context, relayInfo *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+			attemptedID = relayInfo.ChannelId
+			if relayInfo.ChannelId == 851 {
+				return nil, &dto.TaskError{
+					StatusCode: http.StatusGatewayTimeout,
+					Code:       "gateway_timeout",
+					Message:    "upstream gateway timeout",
+				}
+			}
+			return &relay.TaskSubmitResult{
+				UpstreamTaskID: "upstream_ok",
+				Platform:       constant.TaskPlatform("plugin"),
+				Immediate:      &relaycommon.TaskInfo{Status: "SUCCESS"},
+			}, nil
+		})
+		return attemptedID, taskErr
+	}
+
+	firstID, firstErr := runAttempt()
+	assert.Equal(t, 851, firstID)
+	require.NotNil(t, firstErr)
+	assert.Equal(t, http.StatusGatewayTimeout, firstErr.StatusCode)
+	assert.False(t, channelrouting.IsSoftDemoted(851))
+
+	secondID, secondErr := runAttempt()
+	assert.Equal(t, 851, secondID)
+	require.NotNil(t, secondErr)
+	assert.True(t, channelrouting.IsSoftDemoted(851))
+
+	// Even with auto-disable off and 504 excluded from retry, the next request routes to backup tier #852.
+	thirdID, thirdErr := runAttempt()
+	assert.Equal(t, 852, thirdID)
+	assert.Nil(t, thirdErr)
 }
 
 func TestExecuteTaskSubmissionSettlementFailureStaysDurableAndWritesNothing(t *testing.T) {

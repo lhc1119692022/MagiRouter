@@ -77,6 +77,9 @@ function PaymentSettingsFixture(props: { values?: Partial<PaymentValues> }) {
           WaffoPancakeMerchantID: '',
           WaffoPancakePrivateKey: '',
           WaffoPancakeReturnURL: '',
+          WaffoPancakeCurrency: 'USD',
+          WaffoPancakeUnitPrice: 1,
+          WaffoPancakeMinTopUp: 1,
         }}
         complianceDefaults={{
           confirmed: true,

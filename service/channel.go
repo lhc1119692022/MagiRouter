@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -239,6 +240,7 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 func EnableChannel(channelId int, usingKey string, channelName string) {
 	ResetChannelFailureCount(channelId, usingKey)
 	ClearChannelPendingDisable(channelId)
+	channelrouting.ClearSoftDemotion(channelId)
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
 		monitorSetting := operation_setting.GetMonitorSetting()
@@ -287,6 +289,13 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	if !common.AutomaticDisableChannelEnabled {
 		return false
 	}
+	return matchesChannelDisableRule(err)
+}
+
+// matchesChannelDisableRule reports whether err matches a channel-level failure
+// status code or disable keyword regardless of whether automatic channel
+// disabling is currently enabled.
+func matchesChannelDisableRule(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
 	}

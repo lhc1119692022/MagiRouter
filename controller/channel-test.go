@@ -25,6 +25,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
@@ -1215,6 +1216,7 @@ func TestChannel(c *gin.Context) {
 		resetKey = common.GetContextKeyString(result.context, constant.ContextKeyChannelKey)
 	}
 	service.ResetChannelFailureCount(channel.Id, resetKey)
+	channelrouting.ClearSoftDemotion(channel.Id)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -1299,6 +1301,7 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 			resetKey = common.GetContextKeyString(result.context, constant.ContextKeyChannelKey)
 		}
 		service.ResetChannelFailureCount(channel.Id, resetKey)
+		channelrouting.ClearSoftDemotion(channel.Id)
 	} else {
 		summary.Failed++
 	}

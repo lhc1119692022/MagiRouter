@@ -177,4 +177,7 @@ test('the shared footer lists the four supported protocols without ranking them'
       'One gateway for OpenAI Responses, Chat Completions, Anthropic Messages and Gemini.'
     )
   ).toBeVisible()
+  expect(
+    footer.getByRole('link', { name: /support@magirouter\.com/ })
+  ).toHaveAttribute('href', 'mailto:support@magirouter.com')
 })

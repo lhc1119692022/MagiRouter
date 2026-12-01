@@ -1558,6 +1558,7 @@ func UpdateChannel(c *gin.Context) {
 	}
 	if keyChanged || !equalStringPtr(channel.BaseURL, originChannel.BaseURL) || proxyChanged {
 		service.ResetChannelFailureCount(channel.Id, "")
+		channelrouting.ClearSoftDemotion(channel.Id)
 		if originChannel.Status == common.ChannelStatusAutoDisabled {
 			if err := model.ClearChannelRecoveryBackoff(channel.Id); err != nil {
 				common.SysLog(common.LogText("failed to clear recovery backoff after channel update: channel_id=%d, error=%v", channel.Id, err))
@@ -1617,6 +1618,7 @@ func UpdateChannelStatus(c *gin.Context) {
 		service.ResetChannelFailureCount(id, "")
 		if req.Status == common.ChannelStatusEnabled {
 			service.ClearChannelNotifyCooldown(id)
+			channelrouting.ClearSoftDemotion(id)
 		}
 		model.InitChannelCache()
 		syncModelAvailabilityNotices(c, beforeModels)
@@ -1650,6 +1652,7 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 			service.ResetChannelFailureCount(id, "")
 			if req.Status == common.ChannelStatusEnabled {
 				service.ClearChannelNotifyCooldown(id)
+				channelrouting.ClearSoftDemotion(id)
 			}
 			changedCount++
 			if req.Status != common.ChannelStatusEnabled {

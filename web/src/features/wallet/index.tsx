@@ -459,6 +459,7 @@ export function Wallet(props: WalletProps) {
         processing={processing || waffoProcessing || pancakeProcessing}
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
+        waffoPancakeCurrency={topupInfo?.waffo_pancake_currency}
       />
 
       <TransferDialog

@@ -202,64 +202,30 @@ func GetRandomSatisfiedChannel(
 		}
 	}
 
-	uniquePriorities := make(map[int]bool)
-	for _, channelId := range pool {
-		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
-		} else {
+	poolChannels := make([]*Channel, len(pool))
+	candidates := make([]channelrouting.TieredCandidate, len(pool))
+	for i, channelId := range pool {
+		channel, ok := channelsIDM[channelId]
+		if !ok {
 			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channelId)
 		}
-	}
-	var sortedUniquePriorities []int
-	for priority := range uniquePriorities {
-		sortedUniquePriorities = append(sortedUniquePriorities, priority)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
-
-	tierIdx := 0
-	if !useUntriedHighestTier {
-		tierIdx = retry
-		if tierIdx >= len(sortedUniquePriorities) {
-			tierIdx = len(sortedUniquePriorities) - 1
-		}
-		if tierIdx < 0 {
-			tierIdx = 0
-		}
-	}
-	targetPriority := int64(sortedUniquePriorities[tierIdx])
-
-	// get the priority for the given retry number
-	var targetChannels []*Channel
-	for _, channelId := range pool {
-		if channel, ok := channelsIDM[channelId]; ok {
-			if channel.GetPriority() == targetPriority {
-				targetChannels = append(targetChannels, channel)
-			}
-		} else {
-			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channelId)
-		}
-	}
-
-	if len(targetChannels) == 0 {
-		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
-	}
-
-	if len(targetChannels) == 1 {
-		return targetChannels[0], nil
-	}
-
-	candidates := make([]channelrouting.Candidate, len(targetChannels))
-	for i, channel := range targetChannels {
-		candidates[i] = channelrouting.Candidate{
+		poolChannels[i] = channel
+		candidates[i] = channelrouting.TieredCandidate{
 			ChannelID: channel.Id,
+			Priority:  channel.GetPriority(),
 			Weight:    channel.GetWeight(),
 		}
 	}
 	lockHeld = false
 	channelSyncLock.RUnlock()
-	selectedIdx := channelrouting.SelectCandidate(candidates)
-	if selectedIdx >= 0 && selectedIdx < len(targetChannels) {
-		return targetChannels[selectedIdx], nil
+
+	startTierIdx := 0
+	if !useUntriedHighestTier {
+		startTierIdx = retry
+	}
+	selectedIdx := channelrouting.SelectTieredCandidate(candidates, startTierIdx)
+	if selectedIdx >= 0 && selectedIdx < len(poolChannels) {
+		return poolChannels[selectedIdx], nil
 	}
 	return nil, errors.New("channel not found")
 }

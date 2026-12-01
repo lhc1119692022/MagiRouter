@@ -89,6 +89,12 @@ test('promotes leading markdown H1 and metadata without duplicate H1 headings', 
   expect(userAgreementLink).toHaveAttribute('aria-current', 'page')
   expect(privacyPolicyLink).toHaveAttribute('href', '/privacy-policy')
   expect(privacyPolicyLink).not.toHaveAttribute('aria-current')
+  expect(screen.getByText(/仇恨、歧视或煽动敌意/)).toBeVisible()
+  expect(screen.getByText(/深度伪造（Deepfake）、AI 换脸/)).toBeVisible()
+  expect(screen.getByText(/不支持中国大陆地区/)).toBeVisible()
+  expect(screen.getAllByText(/support@magirouter\.com/).length).toBeGreaterThan(
+    0
+  )
 })
 
 test('marks privacy policy tab active and falls back to title when markdown lacks H1', async () => {

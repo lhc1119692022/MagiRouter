@@ -25,6 +25,14 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -42,6 +50,9 @@ export type WaffoPancakeSettingsValues = {
   WaffoPancakeMerchantID: string
   WaffoPancakePrivateKey: string
   WaffoPancakeReturnURL: string
+  WaffoPancakeCurrency: string
+  WaffoPancakeUnitPrice: number
+  WaffoPancakeMinTopUp: number
 }
 
 export interface WaffoPancakeBinding {
@@ -84,6 +95,7 @@ export function WaffoPancakeSettingsSection({
   const storeID = savedBinding.storeID
   const productID = savedBinding.productID
   const returnURL = values.WaffoPancakeReturnURL
+  const currency = (values.WaffoPancakeCurrency || 'USD').trim().toUpperCase()
 
   const initialRef = React.useRef(defaultValues)
   const defaultsSignature = React.useMemo(
@@ -294,6 +306,7 @@ export function WaffoPancakeSettingsSection({
         merchantID,
         privateKey,
         returnURL: trimmedReturn,
+        currency,
       })
       if (
         body?.message === 'success' &&
@@ -451,6 +464,61 @@ export function WaffoPancakeSettingsSection({
               'The environment (test vs production) is decided by the key you paste here — use the Test key while integrating, then swap to the Production key when going live.'
             )}
           </p>
+        </div>
+
+        <div className='grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-2'>
+          <div className='grid gap-1.5'>
+            <Label>{t('Currency')}</Label>
+            <Select
+              value={currency}
+              onValueChange={(value) => {
+                if (value) {
+                  onValueChange('WaffoPancakeCurrency', value)
+                }
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  <SelectItem value='CNY'>CNY</SelectItem>
+                  <SelectItem value='USD'>USD</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className='grid gap-1.5'>
+            <Label>{t('Unit price: {{field}}', { field: currency })}</Label>
+            <Input
+              type='number'
+              step={0.01}
+              min={0.01}
+              value={values.WaffoPancakeUnitPrice}
+              onChange={(event) =>
+                onValueChange(
+                  'WaffoPancakeUnitPrice',
+                  event.target.value === '' ? 0 : event.target.valueAsNumber
+                )
+              }
+            />
+          </div>
+
+          <div className='grid gap-1.5'>
+            <Label>{t('Minimum top-up quantity')}</Label>
+            <Input
+              type='number'
+              min={1}
+              value={values.WaffoPancakeMinTopUp}
+              onChange={(event) =>
+                onValueChange(
+                  'WaffoPancakeMinTopUp',
+                  event.target.value === '' ? 1 : event.target.valueAsNumber
+                )
+              }
+            />
+          </div>
         </div>
 
         {/*

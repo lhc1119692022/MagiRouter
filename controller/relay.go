@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -268,11 +269,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				}
 				peerMedianMs := channelrouting.PeerMedianTtftMs(model.GetChannelPeerIDs(relayInfo.UsingGroup, relayInfo.OriginModelName))
 				channelrouting.RecordAttempt(channel.Id, channelrouting.AttemptSample{
-					TtftMs:       ttftMs,
-					LatencyMs:    latencyMs,
-					Success:      okOutcome,
-					IsTimeout:    isTimeout,
-					PeerMedianMs: peerMedianMs,
+					TtftMs:              ttftMs,
+					LatencyMs:           latencyMs,
+					Success:             okOutcome,
+					IsTimeout:           isTimeout,
+					PeerMedianMs:        peerMedianMs,
+					SkipLatencyDemotion: relayFormat == types.RelayFormatOpenAIImage,
 				})
 			}
 		}
@@ -762,18 +764,47 @@ func executeTaskSubmissionWith(
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		stage = "submit"
-		result, taskErr = submit(c, relayInfo)
+		attemptStart := time.Now()
+		func() {
+			releaseInFlight := channelrouting.AcquireInFlight(channel.Id)
+			defer releaseInFlight()
+			result, taskErr = submit(c, relayInfo)
+		}()
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
+			if errors.Is(requestErr, context.DeadlineExceeded) {
+				channelrouting.RecordAttempt(channel.Id, channelrouting.AttemptSample{
+					LatencyMs:           max(int64(0), time.Since(attemptStart).Milliseconds()),
+					Success:             false,
+					IsTimeout:           true,
+					SkipLatencyDemotion: true,
+				})
+			}
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
 		}
 		if taskErr == nil {
+			channelrouting.RecordAttempt(channel.Id, channelrouting.AttemptSample{
+				LatencyMs:           max(int64(0), time.Since(attemptStart).Milliseconds()),
+				Success:             true,
+				SkipLatencyDemotion: true,
+			})
 			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
 			break
 		}
 
 		taskAPIError := taskSubmissionAPIError(taskErr)
+		if !taskErr.LocalError {
+			ignore, okOutcome, isTimeout := service.ClassifyChannelAttemptWithStream(c, taskAPIError, nil)
+			if !ignore {
+				channelrouting.RecordAttempt(channel.Id, channelrouting.AttemptSample{
+					LatencyMs:           max(int64(0), time.Since(attemptStart).Milliseconds()),
+					Success:             okOutcome,
+					IsTimeout:           isTimeout,
+					SkipLatencyDemotion: true,
+				})
+			}
+		}
 		relayInfo.LastError = taskAPIError
 		decision := decideTaskRetry(c, taskErr, common.RetryTimes-retryParam.GetRetry())
 		service.RecordPolicyFailure(c, channel.Id, taskAPIError, decision)
@@ -782,9 +813,13 @@ func executeTaskSubmissionWith(
 			channelErrSnapshot := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 				common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 			if willRetry {
+				service.ClearCurrentChannelAffinityCache(c)
 				service.HandleChannelError(c, channelErrSnapshot, taskAPIError)
 			} else {
-				processChannelError(c, channelErrSnapshot, taskAPIError, relayInfo)
+				disabled := processChannelErrorAndReportDisable(c, channelErrSnapshot, taskAPIError, relayInfo)
+				if service.ShouldEvictChannelAffinityOnFailure(c, taskAPIError, disabled) {
+					service.ClearCurrentChannelAffinityCache(c)
+				}
 			}
 		} else if requestplugin.Stopped(taskErr) {
 			// A request plugin stopped the attempt; its error log shows what

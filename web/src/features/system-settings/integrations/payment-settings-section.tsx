@@ -224,6 +224,9 @@ const paymentSchema = z.object({
   WaffoPancakeMerchantID: z.string(),
   WaffoPancakePrivateKey: z.string(),
   WaffoPancakeReturnURL: z.string(),
+  WaffoPancakeCurrency: z.string(),
+  WaffoPancakeUnitPrice: z.coerce.number().min(0.01),
+  WaffoPancakeMinTopUp: z.coerce.number().min(1),
 })
 
 type PaymentFormValues = z.infer<typeof paymentSchema>
@@ -516,6 +519,11 @@ export function PaymentSettingsSection({
       WaffoPancakeReturnURL: removeTrailingSlash(
         values.WaffoPancakeReturnURL.trim()
       ),
+      WaffoPancakeCurrency: (
+        values.WaffoPancakeCurrency.trim() || 'USD'
+      ).toUpperCase(),
+      WaffoPancakeUnitPrice: values.WaffoPancakeUnitPrice,
+      WaffoPancakeMinTopUp: values.WaffoPancakeMinTopUp,
     }
 
     const initial = {
@@ -575,6 +583,11 @@ export function PaymentSettingsSection({
       WaffoPancakeReturnURL: removeTrailingSlash(
         initialRef.current.WaffoPancakeReturnURL.trim()
       ),
+      WaffoPancakeCurrency: (
+        initialRef.current.WaffoPancakeCurrency.trim() || 'USD'
+      ).toUpperCase(),
+      WaffoPancakeUnitPrice: initialRef.current.WaffoPancakeUnitPrice,
+      WaffoPancakeMinTopUp: initialRef.current.WaffoPancakeMinTopUp,
     }
 
     const updates: Array<{ key: string; value: string | number | boolean }> = []
@@ -852,6 +865,27 @@ export function PaymentSettingsSection({
       updates.push({ key: 'WaffoPayMethods', value: sanitized.WaffoPayMethods })
     }
 
+    if (sanitized.WaffoPancakeCurrency !== initial.WaffoPancakeCurrency) {
+      updates.push({
+        key: 'WaffoPancakeCurrency',
+        value: sanitized.WaffoPancakeCurrency,
+      })
+    }
+
+    if (sanitized.WaffoPancakeUnitPrice !== initial.WaffoPancakeUnitPrice) {
+      updates.push({
+        key: 'WaffoPancakeUnitPrice',
+        value: sanitized.WaffoPancakeUnitPrice,
+      })
+    }
+
+    if (sanitized.WaffoPancakeMinTopUp !== initial.WaffoPancakeMinTopUp) {
+      updates.push({
+        key: 'WaffoPancakeMinTopUp',
+        value: sanitized.WaffoPancakeMinTopUp,
+      })
+    }
+
     const hasWaffoPancakeChanges =
       sanitized.WaffoPancakeMerchantID !== initial.WaffoPancakeMerchantID ||
       sanitized.WaffoPancakePrivateKey.length > 0 ||
@@ -889,6 +923,9 @@ export function PaymentSettingsSection({
         returnURL: sanitized.WaffoPancakeReturnURL,
         storeID: waffoPancakeSelection.storeID,
         productID: waffoPancakeSelection.productID,
+        currency: sanitized.WaffoPancakeCurrency,
+        unitPrice: sanitized.WaffoPancakeUnitPrice,
+        minTopUp: sanitized.WaffoPancakeMinTopUp,
       })
 
       if (
@@ -948,6 +985,9 @@ export function PaymentSettingsSection({
     WaffoPancakeMerchantID: currentFormValues.WaffoPancakeMerchantID,
     WaffoPancakePrivateKey: currentFormValues.WaffoPancakePrivateKey,
     WaffoPancakeReturnURL: currentFormValues.WaffoPancakeReturnURL,
+    WaffoPancakeCurrency: currentFormValues.WaffoPancakeCurrency,
+    WaffoPancakeUnitPrice: currentFormValues.WaffoPancakeUnitPrice,
+    WaffoPancakeMinTopUp: currentFormValues.WaffoPancakeMinTopUp,
   }
 
   return (

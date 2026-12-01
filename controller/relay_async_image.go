@@ -367,10 +367,11 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 			}
 			peerMedianMs := channelrouting.PeerMedianTtftMs(model.GetChannelPeerIDs(relayInfo.UsingGroup, relayInfo.OriginModelName))
 			channelrouting.RecordAttempt(channel.Id, channelrouting.AttemptSample{
-				LatencyMs:    latencyMs,
-				Success:      okOutcome,
-				IsTimeout:    isTimeout,
-				PeerMedianMs: peerMedianMs,
+				LatencyMs:           latencyMs,
+				Success:             okOutcome,
+				IsTimeout:           isTimeout,
+				PeerMedianMs:        peerMedianMs,
+				SkipLatencyDemotion: true,
 			})
 		}
 

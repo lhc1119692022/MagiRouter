@@ -107,17 +107,21 @@ func getWaffoPancakeBuyerEmail(user *model.User) string {
 // resolveWaffoPancakeAdminCreds). Only SaveWaffoPancake writes to OptionMap.
 
 type saveWaffoPancakeRequest struct {
-	MerchantID string `json:"merchant_id"`
-	PrivateKey string `json:"private_key"`
-	ReturnURL  string `json:"return_url"`
-	StoreID    string `json:"store_id"`
-	ProductID  string `json:"product_id"`
+	MerchantID string   `json:"merchant_id"`
+	PrivateKey string   `json:"private_key"`
+	ReturnURL  string   `json:"return_url"`
+	StoreID    string   `json:"store_id"`
+	ProductID  string   `json:"product_id"`
+	Currency   string   `json:"currency"`
+	UnitPrice  *float64 `json:"unit_price"`
+	MinTopUp   *int     `json:"min_topup"`
 }
 
 type createWaffoPancakePairRequest struct {
 	MerchantID string `json:"merchant_id"`
 	PrivateKey string `json:"private_key"`
 	ReturnURL  string `json:"return_url"`
+	Currency   string `json:"currency"`
 }
 
 // SaveWaffoPancake atomically persists all five operator-controlled fields.
@@ -135,6 +139,9 @@ func SaveWaffoPancake(c *gin.Context) {
 		req.ReturnURL,
 		req.StoreID,
 		req.ProductID,
+		req.Currency,
+		req.UnitPrice,
+		req.MinTopUp,
 	); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText(
 			"Waffo Pancake failed to save config store_id=%q product_id=%q error=%q",
@@ -182,7 +189,7 @@ func CreateWaffoPancakePair(c *gin.Context) {
 		return
 	}
 	result, err := service.CreateWaffoPancakePrimaryPair(
-		c.Request.Context(), merchantID, privateKey, req.ReturnURL,
+		c.Request.Context(), merchantID, privateKey, req.ReturnURL, req.Currency,
 	)
 	if err != nil {
 		orphan := result != nil && result.OrphanStore

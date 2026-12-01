@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -146,14 +147,15 @@ func ClassifyChannelAttemptWithStream(c *gin.Context, err *types.NewAPIError, st
 	}
 	if errors.Is(err, context.DeadlineExceeded) ||
 		err.StatusCode == http.StatusRequestTimeout ||
-		err.StatusCode == http.StatusGatewayTimeout {
+		err.StatusCode == http.StatusGatewayTimeout ||
+		err.StatusCode == 524 {
 		return false, false, true
 	}
 	lowerMsg := strings.ToLower(err.Error())
 	if strings.Contains(lowerMsg, "timeout") || strings.Contains(lowerMsg, "deadline exceeded") {
 		return false, false, true
 	}
-	if isConsecutiveDisableEligibleErrorForContext(c, err) || err.StatusCode == http.StatusTooManyRequests || types.IsChannelError(err) {
+	if isConsecutiveDisableEligibleErrorForContext(c, err) || err.StatusCode == http.StatusTooManyRequests || types.IsChannelError(err) || matchesChannelDisableRule(err) {
 		return false, false, false
 	}
 	if err.StatusCode >= http.StatusBadRequest && err.StatusCode < http.StatusInternalServerError {
@@ -190,7 +192,7 @@ func IsAffinityEvictableError(c *gin.Context, err *types.NewAPIError) bool {
 	if err == nil || isClientRequestCanceled(c, err) {
 		return false
 	}
-	return isConsecutiveDisableEligibleErrorForContext(c, err) || types.IsChannelError(err)
+	return isConsecutiveDisableEligibleErrorForContext(c, err) || types.IsChannelError(err) || matchesChannelDisableRule(err)
 }
 
 // MarkChannelPendingDisable records that a channel has just been queued for
@@ -202,11 +204,13 @@ func MarkChannelPendingDisable(channelID int) bool {
 	}
 	now := channelCircuitNow()
 	channelFailureMu.Lock()
-	defer channelFailureMu.Unlock()
 	if until, ok := channelPendingDisableEnd[channelID]; ok && now.Before(until) {
+		channelFailureMu.Unlock()
 		return false
 	}
 	channelPendingDisableEnd[channelID] = now.Add(channelPendingDisableTTL)
+	channelFailureMu.Unlock()
+	channelrouting.MarkPendingDisable(channelID, channelPendingDisableTTL)
 	return true
 }
 
@@ -215,8 +219,9 @@ func ClearChannelPendingDisable(channelID int) {
 		return
 	}
 	channelFailureMu.Lock()
-	defer channelFailureMu.Unlock()
 	delete(channelPendingDisableEnd, channelID)
+	channelFailureMu.Unlock()
+	channelrouting.ClearPendingDisable(channelID)
 }
 
 func IsChannelPendingDisable(channelID int) bool {
@@ -362,11 +367,18 @@ func GetChannelFailureCount(channelID int, isMultiKey bool, usingKey string) int
 
 func ResetAllChannelFailureCountsForTest() {
 	channelFailureMu.Lock()
-	defer channelFailureMu.Unlock()
+	pendingIDs := make([]int, 0, len(channelPendingDisableEnd))
+	for channelID := range channelPendingDisableEnd {
+		pendingIDs = append(pendingIDs, channelID)
+	}
 	clear(channelFailureStates)
 	clear(channelPendingDisableEnd)
 	channelFailureActiveIDs.Range(func(key, _ any) bool {
 		channelFailureActiveIDs.Delete(key)
 		return true
 	})
+	channelFailureMu.Unlock()
+	for _, channelID := range pendingIDs {
+		channelrouting.ClearPendingDisable(channelID)
+	}
 }

@@ -5,8 +5,6 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import {
-  CAC_AI_COMPLIANCE_LABEL,
-  CAC_AI_COMPLIANCE_URL,
   DEFAULT_PRIVACY_POLICY_MARKDOWN,
   DEFAULT_USER_AGREEMENT_MARKDOWN,
 } from '@/lib/platform-legal-templates'
@@ -165,48 +163,50 @@ test('does not display popups when suppressed', async () => {
   )
 })
 
-test('renders clickable CAC compliance link and full agreement links inside console disclaimer preset', async () => {
+test('renders full agreement links and mainland China restriction inside console disclaimer preset', async () => {
   renderHost('console', [SITE_POPUP_PRESETS.console_disclaimer])
 
   expect(await screen.findByText('控制台使用须知与免责声明')).toBeVisible()
-
-  const cacLink = screen.getByRole('link', { name: CAC_AI_COMPLIANCE_LABEL })
-  expect(cacLink).toHaveAttribute('href', CAC_AI_COMPLIANCE_URL)
-  expect(cacLink).toHaveAttribute('target', '_blank')
-  expect(cacLink).toHaveAttribute('rel', 'noopener noreferrer')
 
   const agreementLink = screen.getByRole('link', {
     name: '《平台技术服务协议与合规使用声明》',
   })
   expect(agreementLink).toHaveAttribute('href', '/user-agreement')
+  expect(document.body).toHaveTextContent('不支持中国大陆地区')
+  expect(document.body).toHaveTextContent('深度伪造')
 })
 
 test('provides comprehensive default user agreement and privacy policy templates', () => {
-  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(CAC_AI_COMPLIANCE_LABEL)
-  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(CAC_AI_COMPLIANCE_URL)
-  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(
-    '人工智能生成合成内容标识办法'
-  )
-  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('暂不支持开具')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('不支持中国大陆地区')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('仇恨、歧视或煽动敌意')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('深度伪造（Deepfake）')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('support@magirouter.com')
   expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('阶梯式违规处罚机制')
   expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(
     '未成年人禁入与误购核实处理'
   )
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('中华人民共和国')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('中央网信办')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('cac.gov.cn')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('人民法院')
 
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('对话内容默认零留存')
-  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('个人信息保护法')
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('不支持中国大陆地区')
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('跨境数据传输')
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('support@magirouter.com')
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain(
     '您的个人信息权利与行使方式'
   )
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('安全事件应急响应')
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).not.toContain('中华人民共和国')
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).not.toContain('个人信息保护法')
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).not.toContain('网络安全法')
 
   expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('服务适用区域与合规准入')
   expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('多区域分布式节点')
   expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(
     '价格调整不会影响已产生的历史消费记录'
   )
-  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('不对中国大陆地区')
 
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('多区域路由与跨境数据传输')
 })

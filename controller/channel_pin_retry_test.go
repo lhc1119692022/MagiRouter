@@ -467,3 +467,94 @@ func TestStickyChannelBypassWhenUnhealthyAndCrossGroupRetryNoReaffinity(t *testi
 		assert.Equal(t, 302, selected.Id)
 	})
 }
+
+func TestStickyChannelAutoGroupEvictsUnhealthySoleChannelToHealthyFallbackGroup(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	service.ResetAllChannelFailureCountsForTest()
+	channelrouting.ResetForTest()
+	t.Cleanup(func() {
+		service.ResetAllChannelFailureCountsForTest()
+		channelrouting.ResetForTest()
+	})
+
+	db := modelManagementDB(t, "sqlite", "")
+	previousMemoryCache := common.MemoryCacheEnabled
+	previousAutoGroups := setting.AutoGroups2JsonString()
+	previousUsableGroups := setting.UserUsableGroups2JSONString()
+	previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = previousMemoryCache
+		require.NoError(t, setting.UpdateAutoGroupsByJsonString(previousAutoGroups))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousUsableGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios))
+	})
+	common.MemoryCacheEnabled = true
+	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["vip","default"]`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":2}`))
+
+	channels := []model.Channel{
+		{Id: 311, Name: "vip-sole", Type: 1, Key: "sk-1", Status: common.ChannelStatusEnabled, Models: "auto-sticky-img", Group: "vip", Priority: common.GetPointer(int64(100))},
+		{Id: 312, Name: "default-backup", Type: 1, Key: "sk-2", Status: common.ChannelStatusEnabled, Models: "auto-sticky-img", Group: "default", Priority: common.GetPointer(int64(50))},
+	}
+	for i := range channels {
+		require.NoError(t, db.Create(&channels[i]).Error)
+		require.NoError(t, channels[i].AddAbilities(db))
+	}
+	model.InitChannelCache()
+
+	affinity := operation_setting.GetChannelAffinitySetting()
+	previousAffinity := *affinity
+	t.Cleanup(func() { *affinity = previousAffinity })
+	*affinity = operation_setting.ChannelAffinitySetting{
+		Enabled:         true,
+		SessionMode:     "prefer",
+		SwitchOnSuccess: true,
+		Rules: []operation_setting.ChannelAffinityRule{
+			{
+				Name:            "auto-sticky-rule",
+				ModelRegex:      []string{"^auto-sticky-img$"},
+				KeySources:      []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+				SessionMode:     "prefer",
+				IncludeRuleName: true,
+			},
+		},
+	}
+
+	seed := newPinRetryContext()
+	seed.Request.Header.Set("X-Session", "session-auto-sticky")
+	common.SetContextKey(seed, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(seed, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	_, _ = service.GetPreferredChannelByAffinity(seed, "auto-sticky-img", "auto")
+	seed.Set("channel_id", 311)
+	service.RecordChannelAffinity(seed, 311)
+	t.Cleanup(func() { service.ClearCurrentChannelAffinityCache(seed) })
+
+	// Soft-demote vip's sole channel with 2 consecutive 504 timeouts.
+	for range 2 {
+		channelrouting.RecordAttempt(311, channelrouting.AttemptSample{
+			LatencyMs:           60000,
+			Success:             false,
+			IsTimeout:           true,
+			SkipLatencyDemotion: true,
+		})
+	}
+
+	reqCtx := newPinRetryContext()
+	reqCtx.Request.Header.Set("X-Session", "session-auto-sticky")
+	common.SetContextKey(reqCtx, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(reqCtx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	selected, selectedGroup, apiErr := service.SelectChannelForRequest(reqCtx, "auto-sticky-img", &service.RetryParam{
+		Ctx:        reqCtx,
+		TokenGroup: "auto",
+		ModelName:  "auto-sticky-img",
+	})
+	require.Nil(t, apiErr)
+	require.NotNil(t, selected)
+	assert.Equal(t, 312, selected.Id)
+	assert.Equal(t, "default", selectedGroup)
+	assert.Equal(t, "vip", common.GetContextKeyString(reqCtx, constant.ContextKeyRouteFallbackFrom))
+
+	_, stillBound := service.GetPreferredChannelByAffinity(seed, "auto-sticky-img", "auto")
+	assert.False(t, stillBound, "failing over to a fallback auto group must evict stale affinity")
+}

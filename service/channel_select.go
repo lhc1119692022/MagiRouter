@@ -171,6 +171,18 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 		// A later group can still serve the model after an earlier lookup fails.
 		var lookupErr error
+		var selectedCandidate *model.Channel
+		var selectedGroup string
+		selectedIndex := -1
+		selectedGroupRetry := 0
+
+		var degradedCandidate *model.Channel
+		var degradedGroup string
+		degradedIndex := -1
+		degradedGroupRetry := 0
+		degradedPendingDisable := false
+		firstDegradedGroup := ""
+
 		for i := startGroupIndex; i < len(autoGroups); i++ {
 			autoGroup := autoGroups[i]
 			// Calculate priorityRetry for current group
@@ -196,46 +208,88 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
 				logger.LogDebug(param.Ctx, "No available channel in group %s for model %s at priorityRetry %d, trying next group", autoGroup, param.ModelName, priorityRetry)
-				// 重置状态以尝试下一个分组
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, 0)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
-				affinityRetryOffset = 0
-				param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+				if degradedCandidate == nil {
+					// 重置状态以尝试下一个分组
+					common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
+					common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, 0)
+					// Reset retry counter so outer loop can continue for next group
+					// 重置重试计数器，以便外层循环可以为下一个分组继续
+					param.SetRetry(0)
+					affinityRetryOffset = 0
+					param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+				}
 				continue
 			}
-			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, autoGroup)
-			if primaryGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyRoutePrimaryGroup); primaryGroup == "" {
-				common.SetContextKey(param.Ctx, constant.ContextKeyRoutePrimaryGroup, autoGroup)
-			} else if primaryGroup != autoGroup {
-				common.SetContextKey(param.Ctx, constant.ContextKeyRouteFallbackFrom, primaryGroup)
+			pendingDisable := IsChannelPendingDisable(candidate.Id) || channelrouting.IsPendingDisable(candidate.Id)
+			if pendingDisable || channelrouting.IsDegraded(candidate.Id) {
+				if firstDegradedGroup == "" {
+					firstDegradedGroup = autoGroup
+				}
+				if degradedCandidate == nil || (degradedPendingDisable && !pendingDisable) {
+					degradedCandidate = candidate
+					degradedGroup = autoGroup
+					degradedIndex = i
+					degradedGroupRetry = groupRetry
+					degradedPendingDisable = pendingDisable
+				}
+				logger.LogDebug(param.Ctx, "Channel #%d in group %s is degraded, trying next group", candidate.Id, autoGroup)
+				continue
 			}
-			logger.LogDebug(param.Ctx, "Auto selected group: %s", autoGroup)
-
-			// Prepare state for next retry
-			// 为下一次重试准备状态
-			if crossGroupRetry && groupRetry >= common.RetryTimes {
-				// Current group has exhausted all retries, prepare to switch to next group
-				// This request still uses current group, but next retry will use next group
-				// 当前分组已用完所有重试次数，准备切换到下一个分组
-				// 本次请求仍使用当前分组，但下次重试将使用下一个分组
-				logger.LogDebug(param.Ctx, "Current group %s retries exhausted (groupRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", autoGroup, groupRetry, common.RetryTimes)
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
-				param.ResetRetryNextTry()
-				param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
-			} else {
-				// Stay in current group, save current state
-				// 保持在当前分组，保存当前状态
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i)
-			}
-			return candidate, autoGroup, nil
+			selectedCandidate = candidate
+			selectedGroup = autoGroup
+			selectedIndex = i
+			selectedGroupRetry = groupRetry
+			break
 		}
-		return nil, param.TokenGroup, lookupErr
+		if selectedCandidate == nil && degradedCandidate != nil {
+			selectedCandidate = degradedCandidate
+			selectedGroup = degradedGroup
+			selectedIndex = degradedIndex
+			selectedGroupRetry = degradedGroupRetry
+		}
+		if selectedCandidate == nil {
+			return nil, param.TokenGroup, lookupErr
+		}
+
+		if selectedIndex > startGroupIndex {
+			param.SetRetry(0)
+			param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+		}
+		common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, selectedGroup)
+		primaryGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyRoutePrimaryGroup)
+		if primaryGroup == "" {
+			if firstDegradedGroup != "" {
+				primaryGroup = firstDegradedGroup
+			} else {
+				primaryGroup = selectedGroup
+			}
+			common.SetContextKey(param.Ctx, constant.ContextKeyRoutePrimaryGroup, primaryGroup)
+		}
+		if primaryGroup != selectedGroup {
+			common.SetContextKey(param.Ctx, constant.ContextKeyRouteFallbackFrom, primaryGroup)
+		}
+		logger.LogDebug(param.Ctx, "Auto selected group: %s", selectedGroup)
+
+		// Prepare state for next retry
+		// 为下一次重试准备状态
+		if crossGroupRetry && selectedGroupRetry >= common.RetryTimes {
+			// Current group has exhausted all retries, prepare to switch to next group
+			// This request still uses current group, but next retry will use next group
+			// 当前分组已用完所有重试次数，准备切换到下一个分组
+			// 本次请求仍使用当前分组，但下次重试将使用下一个分组
+			logger.LogDebug(param.Ctx, "Current group %s retries exhausted (groupRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", selectedGroup, selectedGroupRetry, common.RetryTimes)
+			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, selectedIndex+1)
+			// Reset retry counter so outer loop can continue for next group
+			// 重置重试计数器，以便外层循环可以为下一个分组继续
+			param.SetRetry(0)
+			param.ResetRetryNextTry()
+			param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+		} else {
+			// Stay in current group, save current state
+			// 保持在当前分组，保存当前状态
+			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, selectedIndex)
+		}
+		return selectedCandidate, selectedGroup, nil
 	}
 
 	channel, err := model.GetRandomSatisfiedChannel(
@@ -387,9 +441,10 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 			if affinitySatisfied {
 				targetGroup := ""
+				var autoGroups []string
 				if usingGroup == "auto" {
 					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-					autoGroups := GetRequestAutoGroupsForModel(c, userGroup, modelName)
+					autoGroups = GetRequestAutoGroupsForModel(c, userGroup, modelName)
 					primaryGroup := ""
 					if GetRequestRoutePolicy(c) != "" {
 						if len(autoGroups) > 0 {
@@ -417,12 +472,33 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 							Kind:              dto.FilterExcludeChannelIDs,
 							ExcludeChannelIDs: []int{preferred.Id},
 						})
-						if alt, altErr := model.GetRandomSatisfiedChannel(targetGroup, modelName, 0, excludeFilters); altErr == nil && alt != nil && alt.Id != preferred.Id {
+						alt, altErr := model.GetRandomSatisfiedChannel(targetGroup, modelName, 0, excludeFilters)
+						hasSameGroupAlt := altErr == nil && alt != nil && alt.Id != preferred.Id
+						if hasSameGroupAlt && (usingGroup != "auto" || !isStickyChannelUnhealthy(alt.Id)) {
 							ClearCurrentChannelAffinityCache(c)
 							affinityEvictedForHealth = true
 							channel = alt
 							selectGroup = targetGroup
 							if usingGroup == "auto" {
+								common.SetContextKey(c, constant.ContextKeyAutoGroup, targetGroup)
+								common.SetContextKey(c, constant.ContextKeyRoutePrimaryGroup, targetGroup)
+							}
+						} else if usingGroup == "auto" {
+							for _, candidateGroup := range autoGroups {
+								if candidateGroup == targetGroup {
+									continue
+								}
+								if fallbackCand, fallbackErr := model.GetRandomSatisfiedChannel(candidateGroup, modelName, 0, excludeFilters); fallbackErr == nil && fallbackCand != nil && fallbackCand.Id != preferred.Id && !isStickyChannelUnhealthy(fallbackCand.Id) {
+									ClearCurrentChannelAffinityCache(c)
+									affinityEvictedForHealth = true
+									break
+								}
+							}
+							if !affinityEvictedForHealth && hasSameGroupAlt {
+								ClearCurrentChannelAffinityCache(c)
+								affinityEvictedForHealth = true
+								channel = alt
+								selectGroup = targetGroup
 								common.SetContextKey(c, constant.ContextKeyAutoGroup, targetGroup)
 								common.SetContextKey(c, constant.ContextKeyRoutePrimaryGroup, targetGroup)
 							}
@@ -518,7 +594,7 @@ func isStickyChannelUnhealthy(channelID int) bool {
 	if IsChannelPendingDisable(channelID) || HasChannelFailureCount(channelID) {
 		return true
 	}
-	if snap, ok := channelrouting.GetSnapshot(channelID); ok && snap.SoftDemoted {
+	if channelrouting.IsDegraded(channelID) {
 		return true
 	}
 	return false
