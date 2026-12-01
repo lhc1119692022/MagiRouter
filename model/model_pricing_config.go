@@ -635,10 +635,15 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 				// A chat price is tested as one; the plugins it cannot price
 				// show as unconfigured and reject tasks until they get a price.
 				chatPrice := false
+				fixedTaskPrice := billingexpr.IsTaskFixedRequestExpr(expression)
 				for _, plugin := range plugins {
 					_, overridden := variants[plugin.Meta.Key]
 					_, wasOverridden := previousVariants[plugin.Meta.Key]
 					if overridden || (unchanged && !wasOverridden && len(plugins) == 1) {
+						continue
+					}
+					if fixedTaskPrice && !plugin.Meta.RelaysModel(name) {
+						chatPrice = true
 						continue
 					}
 					if !billing_setting.TaskPriceExpr(expression, false, plugin.Meta.RelaysModel(name)) {
@@ -658,6 +663,10 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 				switch {
 				case !ok:
 					err = billing_setting.SmokeTestExpr(expression)
+				case billingexpr.IsTaskFixedRequestExpr(expression) && !plugin.Meta.RelaysModel(name):
+					if !unchanged {
+						err = billing_setting.SmokeTestExpr(expression)
+					}
 				case !billing_setting.TaskPriceExpr(expression, false, plugin.Meta.RelaysModel(name)):
 					if !unchanged {
 						err = billing_setting.SmokeTestExpr(expression)

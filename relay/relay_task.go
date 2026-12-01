@@ -284,40 +284,94 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorWrapper(err, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 	}
 	if useTiered {
-		provider, supported := adaptor.(channel.TaskUsageFactsProvider)
-		if billingexpr.UsesFixedPricing(exprStr) {
-			return nil, service.TaskErrorWrapper(fmt.Errorf("fixed pricing is not supported for task usage expressions"), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
-		}
-		if !exists || !supported {
-			return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s has no usage expression or meter", modelName), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
-		}
-		sharedModel := pinnedPlugin.Generation.SharedModel(modelName) || pinnedPlugin.Generation.SharedModel(info.UpstreamModelName)
-		if sharedModel && pinnedPlugin.Plugin != nil {
-			schema, _ := pinnedPlugin.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName)
-			if !billing_setting.TaskExprCompatible(exprStr, schema) {
-				return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+		if exists && !overridden && !relaysModel && billingexpr.IsTaskFixedRequestExpr(exprStr) {
+			exprHash := billingexpr.ExprHashString(exprStr)
+			usedVars := billingexpr.UsedVarsByHash(exprStr, exprHash)
+			requestInput, reqErr := helper.ResolveIncomingBillingExprRequestInput(c, info, usedVars["param"])
+			if reqErr != nil {
+				return nil, service.TaskErrorWrapperLocal(reqErr, "model_price_error", http.StatusBadRequest)
 			}
-		}
-		var facts map[string]any
-		if validatedProvider, ok := adaptor.(channel.TaskValidatedUsageFactsProvider); ok {
-			facts, err = validatedProvider.ExtractUsageFactsValidated(c, info)
-			if err != nil {
-				return nil, service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
+			if usedVars["video_seconds"] {
+				requestInput, reqErr = helper.ResolveVideoBillingRequestInput(c, info, requestInput)
+				if reqErr != nil {
+					return nil, service.TaskErrorWrapperLocal(reqErr, "model_price_error", http.StatusBadRequest)
+				}
+			}
+			rawCost, trace, runErr := billingexpr.RunExprByHashWithRequest(exprStr, exprHash, billingexpr.TokenParams{}, requestInput)
+			if runErr != nil || rawCost < 0 {
+				if runErr == nil {
+					runErr = fmt.Errorf("negative task expression result")
+				}
+				return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+			}
+			quotaBeforeGroup := rawCost / 1_000_000 * common.QuotaPerUnit
+			quota, clamp := common.QuotaRoundChecked(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+			noteTaskQuotaClamp(info, clamp)
+			priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
+			var compactBody []byte
+			if usedVars["param"] {
+				compactBody = helper.CompactTaskBillingRequestBody(requestInput.Body)
+			}
+			var savedHeaders map[string]string
+			if usedVars["header"] && len(requestInput.Headers) > 0 {
+				savedHeaders = requestInput.Headers
+			}
+			info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+				EstimatedImageCount:       trace.ImageCount,
+				EstimatedVideoSeconds:     trace.VideoSeconds,
+				BillingMode:               billing_setting.BillingModeTieredExpr,
+				ModelName:                 modelName,
+				ExprString:                exprStr,
+				ExprHash:                  exprHash,
+				GroupRatio:                groupRatioInfo.GroupRatio,
+				EstimatedQuotaBeforeGroup: quotaBeforeGroup,
+				EstimatedQuotaAfterGroup:  quota,
+				EstimatedTier:             trace.MatchedTier,
+				EstimatedBillingUnit:      trace.BillingUnit,
+				EstimatedFixedPrice:       trace.FixedPrice,
+				EstimatedRequestRules:     trace.RequestRules,
+				QuotaPerUnit:              common.QuotaPerUnit,
+				ExprVersion:               billingexpr.ExprVersion(exprStr),
+				TaskUsageBilling:          false,
+				TaskRequestBody:           compactBody,
+				TaskRequestHeaders:        savedHeaders,
 			}
 		} else {
-			facts = provider.ExtractUsageFacts(c, info)
-		}
-		cost, trace, runErr := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
-		if runErr != nil || cost < 0 {
-			if runErr == nil {
-				runErr = fmt.Errorf("negative task expression result")
+			provider, supported := adaptor.(channel.TaskUsageFactsProvider)
+			if billingexpr.UsesFixedPricing(exprStr) {
+				return nil, service.TaskErrorWrapper(fmt.Errorf("fixed pricing is not supported for task usage expressions"), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 			}
-			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+			if !exists || !supported {
+				return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s has no usage expression or meter", modelName), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+			}
+			sharedModel := pinnedPlugin.Generation.SharedModel(modelName) || pinnedPlugin.Generation.SharedModel(info.UpstreamModelName)
+			if sharedModel && pinnedPlugin.Plugin != nil {
+				schema, _ := pinnedPlugin.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName)
+				if !billing_setting.TaskExprCompatible(exprStr, schema) {
+					return nil, service.TaskErrorWrapper(fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey), "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+				}
+			}
+			var facts map[string]any
+			if validatedProvider, ok := adaptor.(channel.TaskValidatedUsageFactsProvider); ok {
+				facts, err = validatedProvider.ExtractUsageFactsValidated(c, info)
+				if err != nil {
+					return nil, service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
+				}
+			} else {
+				facts = provider.ExtractUsageFacts(c, info)
+			}
+			cost, trace, runErr := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+			if runErr != nil || cost < 0 {
+				if runErr == nil {
+					runErr = fmt.Errorf("negative task expression result")
+				}
+				return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
+			}
+			quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+			noteTaskQuotaClamp(info, clamp)
+			priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
+			info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * common.QuotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: common.QuotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
 		}
-		quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
-		noteTaskQuotaClamp(info, clamp)
-		priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
-		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * common.QuotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: common.QuotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
 	} else {
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
 		if err == nil && relaysModel && !priceData.UsePrice {
@@ -417,6 +471,12 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 				finalQuota = settlement.ActualQuotaAfterGroup
 				snap.UsageFacts = facts
 				snap.EstimatedTier = settlement.MatchedTier
+				if settlement.VideoSeconds != nil {
+					snap.EstimatedVideoSeconds = settlement.VideoSeconds
+				}
+				if len(settlement.RequestRules) > 0 {
+					snap.EstimatedRequestRules = settlement.RequestRules
+				}
 				noteTaskQuotaClamp(info, settlement.Clamp)
 			}
 		}

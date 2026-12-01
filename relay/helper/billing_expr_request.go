@@ -97,7 +97,7 @@ func ResolveVideoBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 	if len(bodyBytes) > 0 {
-		for _, path := range []string{"seconds", "duration", "parameters.seconds", "parameters.duration"} {
+		for _, path := range []string{"seconds", "duration", "parameters.seconds", "parameters.duration", "metadata.seconds", "metadata.duration"} {
 			result := ojson.GetBytes(bodyBytes, path)
 			if !result.Exists() || result.Type == ojson.Null {
 				continue
@@ -119,6 +119,9 @@ func ResolveVideoBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 			default:
 				return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
 			}
+			if seconds == -1 {
+				return input, nil
+			}
 			if err := validateVideoSeconds(seconds); err != nil {
 				return input, err
 			}
@@ -127,25 +130,41 @@ func ResolveVideoBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 
-	if c != nil && c.Request != nil && c.Request.MultipartForm != nil {
-		for _, field := range []string{"seconds", "duration"} {
-			values := c.Request.MultipartForm.Value[field]
-			if len(values) == 0 {
-				continue
+	if c != nil && c.Request != nil {
+		form := c.Request.MultipartForm
+		var cleanup func()
+		if form == nil && isMultipartContentType(c.Request.Header.Get("Content-Type")) {
+			if parsedForm, err := common.ParseMultipartFormReusable(c); err == nil {
+				form = parsedForm
+				cleanup = func() { _ = parsedForm.RemoveAll() }
 			}
-			trimmed := strings.TrimSpace(values[0])
-			if trimmed == "" {
-				continue
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+		if form != nil {
+			for _, field := range []string{"seconds", "duration"} {
+				values := form.Value[field]
+				if len(values) == 0 {
+					continue
+				}
+				trimmed := strings.TrimSpace(values[0])
+				if trimmed == "" {
+					continue
+				}
+				seconds, err := strconv.ParseFloat(trimmed, 64)
+				if err != nil {
+					return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
+				}
+				if seconds == -1 {
+					return input, nil
+				}
+				if err := validateVideoSeconds(seconds); err != nil {
+					return input, err
+				}
+				input.VideoSeconds = &seconds
+				return input, nil
 			}
-			seconds, err := strconv.ParseFloat(trimmed, 64)
-			if err != nil {
-				return input, fmt.Errorf("video_seconds must be greater than 0 and at most %d", relaycommon.MaxTaskDurationSeconds)
-			}
-			if err := validateVideoSeconds(seconds); err != nil {
-				return input, err
-			}
-			input.VideoSeconds = &seconds
-			return input, nil
 		}
 	}
 
@@ -176,14 +195,91 @@ func BuildBillingExprRequestInputFromRequest(request dto.Request, headers map[st
 }
 
 func readIncomingBillingExprBody(c *gin.Context) ([]byte, error) {
-	if c == nil || c.Request == nil || !isJSONContentType(c.Request.Header.Get("Content-Type")) {
+	if c == nil || c.Request == nil {
 		return nil, nil
 	}
-	storage, err := common.GetBodyStorage(c)
-	if err != nil {
-		return nil, err
+	contentType := c.Request.Header.Get("Content-Type")
+	if isJSONContentType(contentType) {
+		storage, err := common.GetBodyStorage(c)
+		if err != nil {
+			return nil, err
+		}
+		return storage.Bytes()
 	}
-	return storage.Bytes()
+	if isMultipartContentType(contentType) {
+		form, err := common.ParseMultipartFormReusable(c)
+		if err != nil {
+			return nil, err
+		}
+		defer form.RemoveAll()
+		fields := make(map[string]any, len(form.Value))
+		for key, values := range form.Value {
+			if len(values) == 0 {
+				continue
+			}
+			raw := strings.TrimSpace(values[0])
+			if (key == "metadata" || key == "parameters") && strings.HasPrefix(raw, "{") {
+				var nested map[string]any
+				if common.Unmarshal([]byte(raw), &nested) == nil && nested != nil {
+					fields[key] = nested
+					continue
+				}
+			}
+			fields[key] = values[0]
+		}
+		if len(fields) == 0 {
+			return nil, nil
+		}
+		return common.Marshal(fields)
+	}
+	return nil, nil
+}
+
+// CompactTaskBillingRequestBody keeps only compact control fields from a
+// request body so task billing snapshots can re-evaluate param() rules on
+// completion without storing prompts or base64 media payloads.
+func CompactTaskBillingRequestBody(body []byte) []byte {
+	if len(body) == 0 {
+		return nil
+	}
+	var decoded map[string]any
+	if err := common.Unmarshal(body, &decoded); err != nil || len(decoded) == 0 {
+		return nil
+	}
+	compacted := compactBillingMap(decoded, 0)
+	if len(compacted) == 0 {
+		return nil
+	}
+	encoded, err := common.Marshal(compacted)
+	if err != nil || len(encoded) > 4096 {
+		return nil
+	}
+	return encoded
+}
+
+func compactBillingMap(src map[string]any, depth int) map[string]any {
+	if depth > 4 || len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for key, val := range src {
+		if key == "prompt" || key == "negative_prompt" || key == "input_reference" || key == "image" || key == "images" || key == "media" || key == "reference_images" || key == "references" || key == "content" {
+			continue
+		}
+		switch typed := val.(type) {
+		case string:
+			if len(typed) <= 256 && !strings.HasPrefix(typed, "data:") {
+				dst[key] = typed
+			}
+		case float64, bool, nil:
+			dst[key] = typed
+		case map[string]any:
+			if nested := compactBillingMap(typed, depth+1); len(nested) > 0 {
+				dst[key] = nested
+			}
+		}
+	}
+	return dst
 }
 
 func cloneRequestInput(src billingexpr.RequestInput) billingexpr.RequestInput {
@@ -209,6 +305,10 @@ func isJSONContentType(contentType string) bool {
 	return strings.HasPrefix(contentType, "application/json")
 }
 
+func isMultipartContentType(contentType string) bool {
+	contentType = strings.ToLower(strings.TrimSpace(contentType))
+	return strings.HasPrefix(contentType, "multipart/form-data")
+}
 func cloneStringMap(src map[string]string) map[string]string {
 	if len(src) == 0 {
 		return map[string]string{}

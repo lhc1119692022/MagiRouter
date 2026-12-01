@@ -170,6 +170,18 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 			other.SetPublic("billing_mode", "tiered_expr")
 			other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
 			other.SetPublic("matched_tier", snap.EstimatedTier)
+			if snap.EstimatedBillingUnit != "" {
+				other.SetPublic("billing_unit", string(snap.EstimatedBillingUnit))
+			}
+			if snap.EstimatedFixedPrice != nil {
+				other.SetPublic("fixed_price", *snap.EstimatedFixedPrice)
+			}
+			if snap.EstimatedVideoSeconds != nil {
+				other.SetPublic("video_seconds", *snap.EstimatedVideoSeconds)
+			}
+			if len(snap.EstimatedRequestRules) > 0 {
+				other.SetPublic("request_rules", snap.EstimatedRequestRules)
+			}
 			if len(snap.UsageFacts) > 0 {
 				other.SetPublic("usage_facts", snap.UsageFacts)
 			}
@@ -448,9 +460,51 @@ func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[st
 	usage := make(map[string]any, len(snap.UsageFacts)+len(facts))
 	maps.Copy(usage, snap.UsageFacts)
 	maps.Copy(usage, facts)
+	if !snap.TaskUsageBilling && billingexpr.UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
+		requestInput := billingexpr.RequestInput{
+			Headers:      snap.TaskRequestHeaders,
+			Body:         snap.TaskRequestBody,
+			ImageCount:   snap.EstimatedImageCount,
+			VideoSeconds: snap.EstimatedVideoSeconds,
+		}
+		if seconds, ok := extractTaskCompletionVideoSeconds(usage); ok {
+			requestInput.VideoSeconds = &seconds
+		}
+		result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, requestInput)
+		if err == nil && (result.ActualQuotaBeforeGroup < 0 || math.IsNaN(result.ActualQuotaBeforeGroup)) {
+			err = fmt.Errorf("task completion expression produced an invalid cost")
+		}
+		return result, usage, err
+	}
 	result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
 	if err == nil && (result.ActualQuotaBeforeGroup < 0 || math.IsNaN(result.ActualQuotaBeforeGroup)) {
 		err = fmt.Errorf("task completion expression produced an invalid cost")
 	}
 	return result, usage, err
+}
+
+func extractTaskCompletionVideoSeconds(facts map[string]any) (float64, bool) {
+	for _, key := range []string{"seconds", "duration", "video_seconds"} {
+		raw, ok := facts[key]
+		if !ok || raw == nil {
+			continue
+		}
+		var seconds float64
+		switch typed := raw.(type) {
+		case float64:
+			seconds = typed
+		case float32:
+			seconds = float64(typed)
+		case int:
+			seconds = float64(typed)
+		case int64:
+			seconds = float64(typed)
+		default:
+			continue
+		}
+		if !math.IsNaN(seconds) && !math.IsInf(seconds, 0) && seconds > 0 && seconds <= billingexpr.MaxVideoSeconds {
+			return seconds, true
+		}
+	}
+	return 0, false
 }

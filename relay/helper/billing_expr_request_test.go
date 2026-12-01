@@ -85,6 +85,9 @@ func TestResolveVideoBillingRequestInput(t *testing.T) {
 		{name: "string seconds", body: `{"model":"magi-2","seconds":"8"}`, want: lo.ToPtr(8.0)},
 		{name: "duration field", body: `{"model":"magi-2","duration":10}`, want: lo.ToPtr(10.0)},
 		{name: "nested parameters duration", body: `{"model":"magi-2","parameters":{"duration":4.5}}`, want: lo.ToPtr(4.5)},
+		{name: "nested metadata seconds", body: `{"model":"seedance-2.5","metadata":{"seconds":7}}`, want: lo.ToPtr(7.0)},
+		{name: "smart duration minus one defaults to nil", body: `{"model":"seedance-2.5","seconds":-1}`},
+		{name: "smart duration field minus one defaults to nil", body: `{"model":"wan-3.0","duration":-1}`},
 		{name: "omitted defaults to nil", body: `{"model":"magi-2"}`},
 		{name: "rejects zero", body: `{"seconds":0}`, wantErr: true},
 		{name: "rejects negative", body: `{"duration":-2}`, wantErr: true},
@@ -111,4 +114,15 @@ func TestResolveVideoBillingRequestInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompactTaskBillingRequestBodyStripsLargeFields(t *testing.T) {
+	raw := []byte(`{"model":"seedance-2.5","prompt":"very long prompt","resolution":"1080p","image":"data:image/png;base64,AAAA","metadata":{"resolution":"1080p","ratio":"16:9","generate_audio":true,"content":[{"type":"image_url"}]}}`)
+	compacted := CompactTaskBillingRequestBody(raw)
+	require.NotEmpty(t, compacted)
+	assert.Equal(t, "1080p", ojson.GetBytes(compacted, "resolution").String())
+	assert.Equal(t, "1080p", ojson.GetBytes(compacted, "metadata.resolution").String())
+	assert.False(t, ojson.GetBytes(compacted, "prompt").Exists())
+	assert.False(t, ojson.GetBytes(compacted, "image").Exists())
+	assert.False(t, ojson.GetBytes(compacted, "metadata.content").Exists())
 }

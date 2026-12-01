@@ -487,7 +487,7 @@ func updatePricing() {
 		// List the providers so those whose tasks it cannot price show as
 		// unconfigured.
 		tieredModel := pricing.BillingMode == billing_setting.BillingModeTieredExpr
-		if hasProviderOverride || relayed || tieredModel && (len(providers) >= 2 || billingexpr.UsesChatQuantities(pricing.BillingExpr)) {
+		if hasProviderOverride || relayed || tieredModel && (len(providers) >= 2 || (billingexpr.UsesChatQuantities(pricing.BillingExpr) && !billingexpr.IsTaskFixedRequestExpr(pricing.BillingExpr))) {
 			_, defaultPrice := ratio_setting.GetDefaultModelPriceMap()[model]
 			perCall := pricing.QuotaType == 1 || defaultPrice
 			for _, provider := range providers {
@@ -503,7 +503,8 @@ func updatePricing() {
 				if hasExpression || billing_setting.GetBillingMode(model) == billing_setting.BillingModeTieredExpr || relaysModel && !perCall {
 					mode = billing_setting.BillingModeTieredExpr
 				}
-				if mode == billing_setting.BillingModeTieredExpr && (!billing_setting.TaskExprCompatible(expression, schema) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
+				isFixedTaskExpr := !overridden && !relaysModel && billingexpr.IsTaskFixedRequestExpr(expression)
+				if mode == billing_setting.BillingModeTieredExpr && !isFixedTaskExpr && (!billing_setting.TaskExprCompatible(expression, schema) || !billing_setting.TaskPriceExpr(expression, overridden, relaysModel)) {
 					expression = ""
 				}
 				pricing.BillingPluginVariants = append(pricing.BillingPluginVariants, PricingPluginVariant{

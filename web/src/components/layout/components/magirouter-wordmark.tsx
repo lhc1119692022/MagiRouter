@@ -33,11 +33,25 @@ export function MagiRouterWordmark({
     return (
       <span
         className={className}
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+          minWidth: 0,
+          maxWidth: '100%',
+        }}
       >
         {customLogo}
         <span
-          style={{ fontWeight: 600, fontSize: 16, letterSpacing: '-0.02em' }}
+          style={{
+            fontWeight: 600,
+            fontSize: 16,
+            letterSpacing: '-0.02em',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
         >
           {siteName}
         </span>
@@ -49,7 +63,13 @@ export function MagiRouterWordmark({
     return (
       <span
         className={className}
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+          minWidth: 0,
+          maxWidth: '100%',
+        }}
       >
         {isCustomExternalLogo ? (
           <img
@@ -60,13 +80,14 @@ export function MagiRouterWordmark({
               width: height,
               borderRadius: 6,
               objectFit: 'contain',
+              flexShrink: 0,
             }}
           />
         ) : (
           <svg
             xmlns='http://www.w3.org/2000/svg'
             viewBox='0 0 512 512'
-            style={{ height, width: height }}
+            style={{ height, width: height, flexShrink: 0 }}
             aria-hidden='true'
           >
             <path
@@ -82,6 +103,10 @@ export function MagiRouterWordmark({
             fontSize: Math.round(height * 0.78),
             letterSpacing: '-0.02em',
             color: 'var(--ink-strong)',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
           }}
         >
           {siteName}
@@ -97,7 +122,7 @@ export function MagiRouterWordmark({
       role='img'
       aria-label='MagiRouter'
       className={className}
-      style={{ height, width: 'auto', display: 'block' }}
+      style={{ height, width: 'auto', maxWidth: '100%', display: 'block' }}
     >
       <path
         fill='#FA4028'

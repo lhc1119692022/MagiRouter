@@ -2,6 +2,7 @@ package relay
 
 import (
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -885,4 +886,102 @@ export function extractUsage() { return {seconds:2}; }
 			assert.Equal(t, tc.expressions["retry-b::declared-model"], info.TieredBillingSnapshot.ExprString)
 		})
 	}
+}
+
+func TestRelayTaskSubmitFixedVideoSecondsAndResolutionRules(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name           string
+		model          string
+		expr           string
+		body           string
+		wantPreQuota   int
+		completeFacts  map[string]any
+		wantFinalQuota int
+	}{
+		{
+			name:           "per video fixed price",
+			model:          "magi-2-1080p-按条",
+			expr:           `tier("video", fixed(4))`,
+			body:           `{"model":"magi-2-1080p-按条","prompt":"a sunset"}`,
+			wantPreQuota:   int(4 * common.QuotaPerUnit),
+			wantFinalQuota: int(4 * common.QuotaPerUnit),
+		},
+		{
+			name:           "per second fixed price with resolution multiplier and actual completion seconds",
+			model:          "seedance-2.5-按秒",
+			expr:           `tier("video", fixed(0.5)) * video_seconds * (param("resolution") == "1080p" || param("metadata.resolution") == "1080p" ? 1.5 : 1)`,
+			body:           `{"model":"seedance-2.5-按秒","prompt":"cyberpunk","seconds":5,"metadata":{"resolution":"1080p"}}`,
+			wantPreQuota:   int(0.5 * 5 * 1.5 * common.QuotaPerUnit),
+			completeFacts:  map[string]any{"seconds": float64(8)},
+			wantFinalQuota: int(0.5 * 8 * 1.5 * common.QuotaPerUnit),
+		},
+		{
+			name:           "smart duration minus one reserves base second and settles actual duration",
+			model:          "wan-3.0-按秒",
+			expr:           `tier("video", fixed(0.4)) * video_seconds`,
+			body:           `{"model":"wan-3.0-按秒","prompt":"ocean waves","duration":-1}`,
+			wantPreQuota:   int(0.4 * 1 * common.QuotaPerUnit),
+			completeFacts:  map[string]any{"seconds": float64(10)},
+			wantFinalQuota: int(0.4 * 10 * common.QuotaPerUnit),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saveBillingConfig(t)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"billing_setting.billing_mode": `{"` + tc.model + `":"tiered_expr"}`,
+				"billing_setting.billing_expr": `{"` + tc.model + `":` + mustJSON(t, tc.expr) + `}`,
+			}))
+
+			var receivedBody map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "/v1/videos", r.URL.Path)
+				rawBody, readErr := io.ReadAll(r.Body)
+				require.NoError(t, readErr)
+				require.NoError(t, common.Unmarshal(rawBody, &receivedBody))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"up_vid_1","status":"queued"}`))
+			}))
+			defer server.Close()
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			c.Set("group", "default")
+			c.Set("channel_type", constant.ChannelTypeNewAPI)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+			common.SetContextKey(c, constant.ContextKeyChannelKey, "sk-upstream")
+			c.Set("model_mapping", mustJSON(t, map[string]string{tc.model: "upstream-" + tc.model}))
+
+			info := &relaycommon.RelayInfo{
+				UserGroup:       "default",
+				UsingGroup:      "default",
+				OriginModelName: tc.model,
+				Billing:         &imageReservation{limit: 100_000_000},
+				TaskRelayInfo:   &relaycommon.TaskRelayInfo{},
+			}
+			result, taskErr := RelayTaskSubmit(c, info)
+			require.Nil(t, taskErr, "submission error: %+v", taskErr)
+			require.NotNil(t, result)
+			assert.Equal(t, "up_vid_1", result.UpstreamTaskID)
+			assert.Equal(t, tc.wantPreQuota, result.Quota)
+			assert.Equal(t, "upstream-"+tc.model, receivedBody["model"])
+			require.NotNil(t, info.TieredBillingSnapshot)
+			assert.False(t, info.TieredBillingSnapshot.TaskUsageBilling)
+
+			if len(tc.completeFacts) > 0 {
+				settled, _, err := service.EvaluateTaskCompletionUsage(info.TieredBillingSnapshot, tc.completeFacts)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantFinalQuota, settled.ActualQuotaAfterGroup)
+			}
+		})
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := common.Marshal(v)
+	require.NoError(t, err)
+	return string(b)
 }

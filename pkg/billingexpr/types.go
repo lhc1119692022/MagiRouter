@@ -2,6 +2,7 @@ package billingexpr
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
@@ -84,10 +85,13 @@ type BillingSnapshot struct {
 	EstimatedTier             string         `json:"estimated_tier"`
 	EstimatedBillingUnit      BillingUnit    `json:"estimated_billing_unit,omitempty"`
 	EstimatedFixedPrice       *float64       `json:"estimated_fixed_price,omitempty"`
+	EstimatedRequestRules     []RequestRuleTrace `json:"estimated_request_rules,omitempty"`
 	QuotaPerUnit              float64        `json:"quota_per_unit"`
 	ExprVersion               int            `json:"expr_version"`
 	TaskUsageBilling          bool           `json:"task_usage_billing,omitempty"`
 	UsageFacts                map[string]any `json:"usage_facts,omitempty"`
+	TaskRequestBody           json.RawMessage   `json:"task_request_body,omitempty"`
+	TaskRequestHeaders        map[string]string `json:"task_request_headers,omitempty"`
 }
 
 // TieredResult holds everything needed after running tiered settlement.

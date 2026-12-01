@@ -158,7 +158,11 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 	if request, exists := c.Get("task_request"); !exists || refreshed && isBasicTaskRequest(request) {
-		if taskErr := relaycommon.ValidateBasicTaskRequest(c, info, "image_to_video"); taskErr != nil {
+		if a.plugin != nil && a.plugin.Meta.Key == "openai-video" {
+			if taskErr := a.decodeUnpinnedOpenAIVideoRequest(c, info); taskErr != nil {
+				return taskErr
+			}
+		} else if taskErr := relaycommon.ValidateBasicTaskRequest(c, info, "image_to_video"); taskErr != nil {
 			return taskErr
 		}
 	}
@@ -177,6 +181,105 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 func isBasicTaskRequest(request any) bool {
 	_, basic := request.(relaycommon.TaskSubmitReq)
 	return basic
+}
+
+func (a *TaskAdaptor) decodeUnpinnedOpenAIVideoRequest(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
+	if c == nil || c.Request == nil {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("request is missing"), "invalid_request", http.StatusBadRequest)
+	}
+	protocolContext := pluginruntime.ProtocolRequestContext{
+		RouteRequestContext: pluginruntime.RouteRequestContext{
+			Path:    c.Request.URL.Path,
+			Method:  c.Request.Method,
+			Query:   make(map[string][]string),
+			Headers: ClientRequestHeaders(c.Request.Header),
+			Body:    map[string]any{"kind": string(pluginruntime.BodyNone)},
+		},
+		Protocol:  "openai_video",
+		Operation: "create",
+		Model:     info.OriginModelName,
+	}
+	for key, values := range c.Request.URL.Query() {
+		protocolContext.Query[key] = append([]string(nil), values...)
+	}
+	contentType := strings.TrimSpace(c.GetHeader("Content-Type"))
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	switch {
+	case mediaType == "multipart/form-data":
+		form, err := common.ParseMultipartFormReusable(c)
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_multipart_form", http.StatusBadRequest)
+		}
+		defer form.RemoveAll()
+		fields := make(map[string][]string, len(form.Value))
+		for key, values := range form.Value {
+			fields[key] = append([]string(nil), values...)
+		}
+		files := make([]map[string]any, 0)
+		for field, headers := range form.File {
+			for index, header := range headers {
+				files = append(files, map[string]any{
+					"ref":      pluginruntime.FileReference(field, index),
+					"field":    field,
+					"filename": header.Filename,
+					"mimeType": header.Header.Get("Content-Type"),
+					"size":     header.Size,
+				})
+			}
+		}
+		protocolContext.Body = map[string]any{
+			"kind":   string(pluginruntime.BodyMultipart),
+			"fields": fields,
+			"files":  files,
+		}
+	default:
+		storage, err := common.GetBodyStorage(c)
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
+		raw, err := storage.Bytes()
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			protocolContext.Body = map[string]any{"kind": string(pluginruntime.BodyJSON), "value": map[string]any{}}
+		} else {
+			if !utf8.Valid(raw) {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("JSON body must be valid UTF-8"), "invalid_request", http.StatusBadRequest)
+			}
+			var value any
+			if err = common.UnmarshalNoCopy(raw, &value); err != nil {
+				return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+			}
+			protocolContext.Body = map[string]any{"kind": string(pluginruntime.BodyJSON), "value": value}
+			protocolContext.BodyText = raw
+		}
+	}
+
+	decoded, callErr := a.plugin.CallProtocolDecode(context.WithoutCancel(c.Request.Context()), 0, "openai_video", protocolContext)
+	if callErr != nil || decoded.Result == nil {
+		err := callErr
+		if err == nil {
+			err = fmt.Errorf("invalid openai video request")
+		}
+		return service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
+	}
+	if body, present := decoded.Result["requestBody"]; present {
+		c.Set("task_request", body)
+	}
+	if decoded.RequestBodyText != nil {
+		c.Set(pluginruntime.ContextKeyRequestBodyText, decoded.RequestBodyText)
+	}
+	if resolvedModel, ok := decoded.Result["model"].(string); ok && strings.TrimSpace(resolvedModel) != "" && info.OriginModelName == "" {
+		info.OriginModelName = strings.TrimSpace(resolvedModel)
+	}
+	if info.Action != constant.TaskActionRemix {
+		if action, ok := decoded.Result["action"].(string); ok && strings.TrimSpace(action) != "" {
+			c.Set("task_action", action)
+			info.Action = action
+		}
+	}
+	return nil
 }
 
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
@@ -1381,7 +1484,7 @@ func (a *TaskAdaptor) channelSetting() kitdto.ChannelSettings {
 // every auth type instead of running the plugin's vendor auth scheme.
 func (a *TaskAdaptor) applyUpstreamCredentials(ctx map[string]any, channelType int, key, proxy string) error {
 	a.applyChannelContext(ctx, channelType)
-	if channelType == constant.ChannelTypeNewAPI {
+	if channelType == constant.ChannelTypeNewAPI || channelType == constant.ChannelTypeSub2API {
 		ctx["upstream"] = map[string]any{"kind": pluginruntime.UpstreamKindNewAPI}
 		ctx["auth"] = map[string]any{"authHeader": "Bearer " + key}
 		ctx["authHeader"] = "Bearer " + key
@@ -1423,7 +1526,7 @@ func (a *TaskAdaptor) applyUpstreamCredentials(ctx map[string]any, channelType i
 // serves (meta.channelTypes) the channel's raw other setting as channelOther.
 func (a *TaskAdaptor) applyChannelContext(ctx map[string]any, channelType int) {
 	ctx["config"] = map[string]any{}
-	if a.info == nil || !a.info.HasChannelMeta() || a.info.ChannelId == 0 || channelType == constant.ChannelTypeNewAPI {
+	if a.info == nil || !a.info.HasChannelMeta() || a.info.ChannelId == 0 || channelType == constant.ChannelTypeNewAPI || channelType == constant.ChannelTypeSub2API {
 		return
 	}
 	channel, err := model.CacheGetChannel(a.info.ChannelId)

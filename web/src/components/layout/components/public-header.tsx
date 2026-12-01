@@ -709,7 +709,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                     customSiteName={customSiteName}
                   />
                 }
-                displaySiteName={customSiteName || systemName}
+                brandAriaLabel={`${customSiteName || systemName || 'MagiRouter'} ${t('Home')}`}
                 loading={loading}
                 logoLoaded
                 mobileLinksList={links}

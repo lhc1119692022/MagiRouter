@@ -1810,3 +1810,29 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateTaskCompletionUsage_FixedVideoSecondsAndParamRules(t *testing.T) {
+	expr := `tier("video", fixed(0.5)) * video_seconds * (param("resolution") == "1080p" || param("metadata.resolution") == "1080p" ? 1.5 : 1)`
+	initialSeconds := 1.0
+	snap := &billingexpr.BillingSnapshot{
+		BillingMode:           "tiered_expr",
+		ModelName:             "seedance-2.5-按秒",
+		ExprString:            expr,
+		ExprHash:              billingexpr.ExprHashString(expr),
+		GroupRatio:            1,
+		EstimatedVideoSeconds: &initialSeconds,
+		EstimatedTier:         "video",
+		QuotaPerUnit:          500000,
+		ExprVersion:           1,
+		TaskUsageBilling:      false,
+		TaskRequestBody:       []byte(`{"metadata":{"resolution":"1080p"}}`),
+	}
+
+	result, _, err := EvaluateTaskCompletionUsage(snap, map[string]any{"seconds": float64(8)})
+	require.NoError(t, err)
+	require.NotNil(t, result.VideoSeconds)
+	assert.InDelta(t, 8.0, *result.VideoSeconds, 1e-9)
+	// 0.5 * 8 * 1.5 = 6 USD -> 3,000,000 quota
+	assert.Equal(t, 3_000_000, result.ActualQuotaAfterGroup)
+	assert.Equal(t, "video", result.MatchedTier)
+}

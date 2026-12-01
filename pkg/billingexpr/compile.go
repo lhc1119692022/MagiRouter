@@ -331,11 +331,32 @@ func UsedVarsByHash(exprStr, hash string) map[string]bool {
 // them, so there the token counts would read 0 and image_count 1.
 var chatQuantityVars = []string{"p", "c", "len", "cr", "cc", "cc1h", "cc12h", "img", "img_cr", "img_o", "ai", "ao", "image_count", "video_seconds"}
 
+var chatTokenQuantityVars = []string{"p", "c", "len", "cr", "cc", "cc1h", "cc12h", "img", "img_cr", "img_o", "ai", "ao"}
+
 // UsesChatQuantities reports whether an expression reads a chat request
 // quantity, including in branches the current request would not evaluate.
 func UsesChatQuantities(exprStr string) bool {
 	usedVars := UsedVars(exprStr)
 	return slices.ContainsFunc(chatQuantityVars, func(name string) bool { return usedVars[name] })
+}
+
+// UsesChatTokenQuantities reports whether an expression reads token-based chat
+// quantities (excluding fixed-request multipliers such as image_count and
+// video_seconds).
+func UsesChatTokenQuantities(exprStr string) bool {
+	usedVars := UsedVars(exprStr)
+	return slices.ContainsFunc(chatTokenQuantityVars, func(name string) bool { return usedVars[name] })
+}
+
+// IsTaskFixedRequestExpr reports whether expression uses request-based fixed
+// pricing (tier(..., fixed(...)), optionally multiplied by video_seconds or
+// image_count and/or request rules) without u() or chat token variables.
+func IsTaskFixedRequestExpr(exprStr string) bool {
+	if !UsesFixedPricing(exprStr) {
+		return false
+	}
+	usedVars := UsedVars(exprStr)
+	return !usedVars["u"] && !UsesChatTokenQuantities(exprStr)
 }
 
 // UsedUsageKeys returns literal keys referenced by u("...") calls. Calls with

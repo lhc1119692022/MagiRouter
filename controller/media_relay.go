@@ -96,13 +96,17 @@ type mediaAccountSubscriptionItem struct {
 }
 
 func buildMediaBillingDisplay() gin.H {
+	general := operation_setting.GetGeneralSetting()
 	return gin.H{
-		"quota_per_unit":       common.QuotaPerUnit,
-		"display_in_currency":  operation_setting.IsCurrencyDisplay(),
-		"quota_display_type":   operation_setting.GetQuotaDisplayType(),
-		"currency_symbol":      operation_setting.GetCurrencySymbol(),
-		"usd_exchange_rate":    operation_setting.USDExchangeRate,
-		"usd_to_currency_rate": operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate),
+		"quota_per_unit":                common.QuotaPerUnit,
+		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
+		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
+		"currency_symbol":               operation_setting.GetCurrencySymbol(),
+		"custom_currency_symbol":        general.CustomCurrencySymbol,
+		"custom_currency_exchange_rate": general.CustomCurrencyExchangeRate,
+		"usd_exchange_rate":             operation_setting.USDExchangeRate,
+		"price":                         operation_setting.Price,
+		"usd_to_currency_rate":          operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate),
 	}
 }
 

@@ -787,6 +787,12 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		}
 		bc.TieredSnapshot.UsageFacts = usageFacts
 		bc.TieredSnapshot.EstimatedTier = result.MatchedTier
+		if result.VideoSeconds != nil {
+			bc.TieredSnapshot.EstimatedVideoSeconds = result.VideoSeconds
+		}
+		if len(result.RequestRules) > 0 {
+			bc.TieredSnapshot.EstimatedRequestRules = result.RequestRules
+		}
 		RecalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), result.Clamp)
 		return true
 	}

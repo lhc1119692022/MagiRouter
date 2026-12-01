@@ -282,6 +282,9 @@ func TaskExprCompatible(expression string, schema map[string]jsplugin.UsageField
 // always is one; a model-level expression without u() is the chat price of a
 // model the plugin also relays, so that plugin's tasks need their own price.
 func TaskPriceExpr(expression string, overridden, relaysModel bool) bool {
+	if !overridden && !relaysModel && billingexpr.IsTaskFixedRequestExpr(expression) {
+		return true
+	}
 	if billingexpr.UsesChatQuantities(expression) {
 		return false
 	}

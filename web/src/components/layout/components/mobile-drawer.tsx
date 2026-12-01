@@ -41,7 +41,8 @@ import { HeaderNavLink } from './header-nav-link'
 interface BrandLogoProps {
   homeUrl: string
   displayLogo: React.ReactNode
-  displaySiteName: string
+  displaySiteName?: string
+  brandAriaLabel?: string
   loading: boolean
   logoLoaded: boolean
   onClick?: () => void
@@ -51,23 +52,48 @@ function BrandLogo({
   homeUrl,
   displayLogo,
   displaySiteName,
+  brandAriaLabel,
   loading,
   logoLoaded,
   onClick,
 }: BrandLogoProps) {
+  const siteName = displaySiteName?.trim()
+
+  if (!siteName) {
+    return (
+      <Link
+        to={homeUrl}
+        className='text-foreground inline-flex max-w-full min-w-0 items-center rounded-md py-1 transition-opacity hover:opacity-85'
+        aria-label={brandAriaLabel}
+        onClick={onClick}
+      >
+        {loading || !logoLoaded ? (
+          <Skeleton className='h-5 w-28' />
+        ) : (
+          displayLogo
+        )}
+      </Link>
+    )
+  }
+
   return (
     <Link
       to={homeUrl}
-      className='flex items-center gap-2 text-xl font-bold'
+      className='flex min-w-0 items-center gap-2 text-xl font-bold'
+      aria-label={brandAriaLabel}
       onClick={onClick}
     >
-      <div className='relative h-6 w-6'>
+      <div className='relative h-6 w-6 shrink-0'>
         {loading || !logoLoaded ? (
           <Skeleton className='absolute inset-0 rounded-full' />
         ) : null}
         {displayLogo}
       </div>
-      {loading ? <Skeleton className='h-5 w-20' /> : displaySiteName}
+      {loading ? (
+        <Skeleton className='h-5 w-20' />
+      ) : (
+        <span className='truncate'>{siteName}</span>
+      )}
     </Link>
   )
 }
@@ -200,7 +226,8 @@ export interface MobileDrawerProps {
   onClose: () => void
   homeUrl: string
   displayLogo: React.ReactNode
-  displaySiteName: string
+  displaySiteName?: string
+  brandAriaLabel?: string
   loading: boolean
   logoLoaded: boolean
   mobileLinksList: TopNavLink[]
@@ -221,6 +248,7 @@ export function MobileDrawer({
   homeUrl,
   displayLogo,
   displaySiteName,
+  brandAriaLabel,
   loading,
   logoLoaded,
   mobileLinksList,
@@ -249,11 +277,12 @@ export function MobileDrawer({
         <SheetTitle className='sr-only'>{t('Navigation')}</SheetTitle>
         <div className='flex flex-col gap-4'>
           {/* Header with logo and close button */}
-          <div className='flex items-center justify-between'>
+          <div className='flex items-center justify-between gap-2'>
             <BrandLogo
               homeUrl={homeUrl}
               displayLogo={displayLogo}
               displaySiteName={displaySiteName}
+              brandAriaLabel={brandAriaLabel}
               loading={loading}
               logoLoaded={logoLoaded}
               onClick={onClose}
@@ -262,7 +291,7 @@ export function MobileDrawer({
               variant='ghost'
               size='icon-sm'
               onClick={onClose}
-              className='hover:text-primary cursor-pointer'
+              className='hover:text-primary shrink-0 cursor-pointer'
               aria-label={t('Close menu')}
               ref={closeRef}
             >
