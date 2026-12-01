@@ -869,3 +869,110 @@ body[data-current-page='console'] .site-header {
   font-size: 12.5px;
   line-height: 1.6;
 }
+
+/* Legal document reading typography with generous vertical breathing room. */
+.legal-document-prose.prose {
+  font-size: 15px;
+  line-height: 1.9;
+  color: var(--ink-body, var(--muted-foreground));
+}
+
+.legal-document-prose.prose h2 {
+  margin-top: 3rem;
+  margin-bottom: 1.125rem;
+  padding-top: 2.25rem;
+  border-top: 1px solid var(--divider-color, var(--border));
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  color: var(--ink-strong, var(--foreground));
+}
+
+.legal-document-prose.prose > h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.legal-document-prose.prose h3 {
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-strong, var(--foreground));
+}
+
+.legal-document-prose.prose p {
+  margin-block: 1rem;
+  line-height: 1.9;
+}
+
+.legal-document-prose.prose ul,
+.legal-document-prose.prose ol {
+  margin-block: 1rem 1.375rem;
+  padding-left: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.legal-document-prose.prose li {
+  margin: 0;
+  padding-left: 0.25rem;
+  line-height: 1.85;
+}
+
+.legal-document-prose.prose li > ul,
+.legal-document-prose.prose li > ol {
+  margin-top: 0.625rem;
+  margin-bottom: 0.25rem;
+  gap: 0.5rem;
+}
+
+.legal-document-prose.prose strong {
+  font-weight: 600;
+  color: var(--ink-strong, var(--foreground));
+}
+
+.legal-document-prose.prose blockquote {
+  margin-block: 1.75rem;
+  padding: 1.125rem 1.375rem;
+  border: 1px solid var(--divider-color, var(--border));
+  border-left: 3px solid var(--ink-strong, var(--foreground));
+  border-radius: 0.75rem;
+  background: var(--bg-subtle, var(--muted));
+  color: var(--ink-body, var(--foreground));
+}
+
+.legal-document-prose.prose blockquote p {
+  margin-block: 0.375rem;
+  line-height: 1.8;
+}
+
+.legal-document-prose.prose blockquote p:first-child {
+  margin-top: 0;
+}
+
+.legal-document-prose.prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.legal-document-prose.prose hr {
+  margin-block: 2.5rem;
+  border-color: var(--divider-color, var(--border));
+}
+
+@media (max-width: 639px) {
+  .legal-document-prose.prose {
+    font-size: 14.5px;
+    line-height: 1.85;
+  }
+
+  .legal-document-prose.prose h2 {
+    margin-top: 2.25rem;
+    padding-top: 1.75rem;
+    font-size: 1.1rem;
+  }
+}

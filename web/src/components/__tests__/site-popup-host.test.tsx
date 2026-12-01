@@ -200,4 +200,13 @@ test('provides comprehensive default user agreement and privacy policy templates
     '您的个人信息权利与行使方式'
   )
   expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('安全事件应急响应')
+
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('服务适用区域与合规准入')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain('多区域分布式节点')
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).toContain(
+    '价格调整不会影响已产生的历史消费记录'
+  )
+  expect(DEFAULT_USER_AGREEMENT_MARKDOWN).not.toContain('不对中国大陆地区')
+
+  expect(DEFAULT_PRIVACY_POLICY_MARKDOWN).toContain('多区域路由与跨境数据传输')
 })
