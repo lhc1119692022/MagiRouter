@@ -123,12 +123,12 @@ import {
 import { handleServerError } from '@/lib/handle-server-error'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { ROLE } from '@/lib/roles'
-import { invalidatePublishedStatusQueries } from '@/lib/status-query'
 import {
   requireServerSuccess,
   createServerError,
   getServerErrorMessage,
 } from '@/lib/server-error-message'
+import { invalidatePublishedStatusQueries } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -795,6 +795,13 @@ export function ChannelMutateDrawer({
     () => allModelsData?.data?.map((model) => model.id).filter(Boolean) || [],
     [allModelsData]
   )
+  const configuredModelsList = useMemo(
+    () =>
+      (allModelsData?.configured_models ?? [])
+        .map((model) => model.trim())
+        .filter(Boolean),
+    [allModelsData]
+  )
 
   // Get basic models for the current channel type
   const basicModels = useMemo(() => {
@@ -1096,6 +1103,7 @@ export function ChannelMutateDrawer({
       modelMappingGuardrail.entries.map((entry) => [entry.source, entry.target])
     )
     const allModels = new Set([
+      ...configuredModelsList,
       ...allModelsList,
       ...currentModelsArray,
       ...pluginExtensions.flatMap((plugin) => plugin.models),
@@ -1111,6 +1119,7 @@ export function ChannelMutateDrawer({
       }
     })
   }, [
+    configuredModelsList,
     allModelsList,
     currentModelsArray,
     pluginExtensions,
@@ -1388,6 +1397,34 @@ export function ChannelMutateDrawer({
   })
   const upstreamModelList =
     discovery.status === 'success' ? discovery.models : NO_UPSTREAM_MODELS
+  const mappingSourceModelOptions = useMemo(() => {
+    const upstreamSet = new Set(upstreamModelList)
+    const manualChannelModels = currentModelsArray.filter(
+      (model) => !upstreamSet.has(model)
+    )
+    return [
+      ...new Set([
+        ...configuredModelsList,
+        ...redirectModelKeyList,
+        ...manualChannelModels,
+        ...pluginExtensions.flatMap((plugin) => plugin.models),
+        ...allModelsList,
+      ]),
+    ]
+  }, [
+    configuredModelsList,
+    redirectModelKeyList,
+    currentModelsArray,
+    upstreamModelList,
+    pluginExtensions,
+    allModelsList,
+  ])
+  const mappingTargetModelOptions = useMemo(() => {
+    if (upstreamModelList.length > 0) {
+      return [...new Set(upstreamModelList)]
+    }
+    return [...new Set([...currentModelsArray, ...redirectModelList])]
+  }, [upstreamModelList, currentModelsArray, redirectModelList])
   const batchMappingSource: ModelMappingBatchSource =
     upstreamModelList.length > 0 ? 'upstream' : 'channel'
   const canBatchMap =
@@ -2706,8 +2743,8 @@ export function ChannelMutateDrawer({
                 value={field.value || ''}
                 onChange={field.onChange}
                 disabled={isSubmitting}
-                sourceModelOptions={currentModelsArray}
-                targetModelOptions={modelOptions.map((option) => option.value)}
+                sourceModelOptions={mappingSourceModelOptions}
+                targetModelOptions={mappingTargetModelOptions}
                 onBatchAdd={
                   canBatchMap
                     ? () =>
@@ -5625,13 +5662,8 @@ export function ChannelMutateDrawer({
               }
               syncModels={redirectSyncModels}
               onSyncModelsChange={setRedirectSyncModels}
-              sourceModelOptions={modelOptions.map((option) => option.value)}
-              targetModelOptions={[
-                ...new Set([
-                  ...upstreamModelList,
-                  ...modelOptions.map((option) => option.value),
-                ]),
-              ]}
+              sourceModelOptions={mappingSourceModelOptions}
+              targetModelOptions={mappingTargetModelOptions}
               draftRequest={mappingDraftRequest}
               onDraftRequestHandled={() => setMappingDraftRequest(null)}
               disabled={isSubmitting}

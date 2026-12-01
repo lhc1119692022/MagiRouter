@@ -21,9 +21,9 @@ const (
 
 var (
 	clientErrorURLPattern = regexp.MustCompile(`(?:https?|wss?)://[^\s"<>{}]+`)
-	// Strips upstream relay/provider trace tails such as "(request id: ...)" or "[trace_id=...]".
-	clientErrorWrappedTraceIDPattern = regexp.MustCompile(`(?i)\s*[\(\[（【]\s*(?:request|trace|req|log|upstream(?:[_\s-]request)?)\s*[_\s-]*id\s*[:=]\s*[^)\]）】]+[\)\]）】]`)
-	clientErrorInlineTraceIDPattern  = regexp.MustCompile(`(?i)\b(?:request_id|trace_id|req_id|log_id|x-request-id|x-oneapi-request-id)\s*[:=]\s*[A-Za-z0-9._-]+`)
+	// Strips upstream relay/provider trace tails such as "(request id: ...)" or "[trace_ref=...]".
+	clientErrorWrappedTraceIDPattern = regexp.MustCompile(`(?i)\s*[\(\[（【]\s*(?:(?:request|trace|req|log|upstream(?:[_\s-]request)?)\s*[_\s-]*id|trace\s*[_\s-]*ref)\s*[:=]\s*[^)\]）】]+[\)\]）】]`)
+	clientErrorInlineTraceIDPattern  = regexp.MustCompile(`(?i)\b(?:request_id|trace[_\s-]*(?:id|ref)|req_id|log_id|x-request-id|x-oneapi-request-id)\s*[:=]\s*[A-Za-z0-9._-]+`)
 	clientErrorChannelTagPattern     = regexp.MustCompile(`(?i)\s*[\(\[]?\s*channel\s*#?\d+\s*[\)\]]?`)
 	clientErrorMultiSpacePattern     = regexp.MustCompile(`[ \t]{2,}`)
 )

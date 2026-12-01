@@ -210,6 +210,30 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
 }
 
 /**
+ * Build a default model name for a duplicated model
+ */
+export function buildDuplicateModelName(modelName: string): string {
+  const trimmed = modelName.trim()
+  return trimmed ? `${trimmed}-copy` : ''
+}
+
+/**
+ * Transform a source model into form defaults for creating a new copy
+ */
+export function transformModelToDuplicateDefaults(
+  model: Model
+): ModelFormValues {
+  const defaults = transformModelToFormDefaults(model)
+  return {
+    ...defaults,
+    id: undefined,
+    model_name: buildDuplicateModelName(model.model_name),
+    enable_groups: [],
+    quota_types: [],
+  }
+}
+
+/**
  * Transform form data to model create/update payload
  */
 export function transformFormDataToModelPayload(

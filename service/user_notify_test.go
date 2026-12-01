@@ -304,36 +304,58 @@ func TestChannelNotifyFiltersTransientWithBackupVsLastChannel(t *testing.T) {
 	clearPayloads()
 }
 
-func TestChannelNotifyCriticalReasonsAlwaysNotifyWithBackup(t *testing.T) {
+func TestChannelNotifyWithBackupDefersDisableAndEnableToDaily1400Summary(t *testing.T) {
 	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
 	operation_setting.AutomaticDisableKeywords = []string{"custom fatal vendor outage"}
+	monitorSetting := operation_setting.GetMonitorSetting()
+	monitorSetting.ChannelNotifyOnEnable = true
+
+	currentTime := time.Date(2026, 12, 1, 10, 0, 0, 0, beijingLocation)
+	channelNotifyNow = func() time.Time { return currentTime }
 
 	backup := &model.Channel{Name: "backup", Key: "backup-key", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
 	require.NoError(t, backup.Insert())
 
-	reasons := []string{
-		"upstream returned status code: 401",
-		"Insufficient balance for request",
-		"plugin_needs_login",
-		"upstream error: custom fatal vendor outage",
+	primary := &model.Channel{
+		Name:   "backed-up-primary",
+		Key:    "primary-key",
+		Type:   1,
+		Status: common.ChannelStatusEnabled,
+		Group:  "default",
+		Models: "gpt-4o",
 	}
-	for index, reason := range reasons {
-		clearPayloads()
-		channel := &model.Channel{
-			Name:   fmt.Sprintf("critical-%d", index),
-			Key:    fmt.Sprintf("k-%d", index),
-			Type:   1,
-			Status: common.ChannelStatusEnabled,
-			Group:  "default",
-			Models: "gpt-4o",
-		}
-		require.NoError(t, channel.Insert())
+	require.NoError(t, primary.Insert())
 
-		DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, reason)
-		notices := readPayloads()
-		require.Len(t, notices, 1, "expected critical alert for reason %q", reason)
-		assert.Equal(t, formatNotifyType(channel.Id, common.ChannelStatusAutoDisabled), notices[0].Type)
-	}
+	// Auto-disable and auto-enable with backup coverage must NOT send immediate emails.
+	DisableChannel(types.ChannelError{ChannelId: primary.Id, ChannelName: primary.Name, AutoBan: true}, "upstream returned status code: 401")
+	assert.Empty(t, readPayloads())
+
+	currentTime = currentTime.Add(30 * time.Minute)
+	EnableChannel(primary.Id, "", primary.Name)
+	assert.Empty(t, readPayloads())
+
+	// Before 14:00 Asia/Shanghai: daily summary does not fire yet.
+	res, err := RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.DailySummaryNotified)
+	assert.Empty(t, readPayloads())
+
+	// At 14:00 Asia/Shanghai: sends ONE consolidated summary email for both disable & enable.
+	currentTime = time.Date(2026, 12, 1, 14, 0, 0, 0, beijingLocation)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.DailySummaryNotified)
+	notices := readPayloads()
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0].Content, "backed-up-primary")
+
+	// Subsequent checks on the same day do not repeat the summary.
+	clearPayloads()
+	currentTime = time.Date(2026, 12, 1, 14, 15, 0, 0, beijingLocation)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.DailySummaryNotified)
+	assert.Empty(t, readPayloads())
 }
 
 func TestChannelNotifyMultiKeySingleKeyDisableSuppressed(t *testing.T) {
@@ -421,6 +443,39 @@ func TestChannelNotifyCooldownSuppressesRepeatedAlerts(t *testing.T) {
 	require.Len(t, readPayloads(), 1)
 }
 
+func TestZeroChannelNotifyCooldownSendsOncePerOutage(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	monitorSetting := operation_setting.GetMonitorSetting()
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
+	monitorSetting.ChannelNotifyGraceMinutes = 0
+
+	currentTime := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	channelNotifyNow = func() time.Time { return currentTime }
+	channel := &model.Channel{Name: "zero-cooldown-immediate", Key: "k1", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, channel.Insert())
+
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	require.Len(t, readPayloads(), 1)
+
+	EnableChannel(channel.Id, "", channel.Name)
+	clearPayloads()
+	currentTime = currentTime.Add(time.Minute)
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	assert.Len(t, readPayloads(), 1)
+
+	// Manual re-enable clears both persisted alert marker and in-memory cooldown.
+	require.True(t, model.UpdateChannelStatus(channel.Id, "", common.ChannelStatusEnabled, "manual operation"))
+	ClearChannelNotifyCooldown(channel.Id)
+	var manuallyRecovered model.Channel
+	require.NoError(t, model.DB.First(&manuallyRecovered, channel.Id).Error)
+	assert.NotContains(t, manuallyRecovered.GetOtherInfo(), model.ChannelOtherInfoAlertNotifiedAt)
+
+	clearPayloads()
+	currentTime = currentTime.Add(time.Minute)
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	assert.Len(t, readPayloads(), 1)
+}
+
 func TestChannelAlertDigestFiltersTransientFlapsAndBatchesPersistentOutages(t *testing.T) {
 	database, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
 	monitorSetting := operation_setting.GetMonitorSetting()
@@ -494,6 +549,55 @@ func TestChannelAlertDigestFiltersTransientFlapsAndBatchesPersistentOutages(t *t
 	assert.Equal(t, 2, res.Notified)
 	require.Len(t, readPayloads(), 1)
 	_ = database
+}
+
+func TestChannelAlertDigestZeroCooldownNotifiesOncePerOutage(t *testing.T) {
+	_, readPayloads, clearPayloads := setupChannelNotifyFilterTest(t)
+	monitorSetting := operation_setting.GetMonitorSetting()
+	monitorSetting.ChannelNotifyGraceMinutes = 20
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
+
+	currentTime := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	channelNotifyNow = func() time.Time { return currentTime }
+	channel := &model.Channel{Name: "zero-cooldown", Key: "k1", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o"}
+	require.NoError(t, channel.Insert())
+	setDisabledAt := func(disabledAt int64) {
+		_, err := model.UpdateChannelOtherInfo(channel.Id, func(ch *model.Channel) (map[string]any, error) {
+			info := ch.GetOtherInfo()
+			info["status_time"] = disabledAt
+			ch.SetOtherInfo(info)
+			return map[string]any{}, nil
+		})
+		require.NoError(t, err)
+	}
+
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	setDisabledAt(currentTime.Unix())
+	currentTime = currentTime.Add(21 * time.Minute)
+	res, err := RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Notified)
+	require.Len(t, readPayloads(), 1)
+
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Notified)
+	assert.Len(t, readPayloads(), 1)
+
+	EnableChannel(channel.Id, "", channel.Name)
+	var recovered model.Channel
+	require.NoError(t, model.DB.First(&recovered, channel.Id).Error)
+	assert.NotContains(t, recovered.GetOtherInfo(), channelOtherInfoAlertNotifiedAt)
+	clearPayloads()
+
+	currentTime = currentTime.Add(time.Minute)
+	DisableChannel(types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, "status code: 401")
+	setDisabledAt(currentTime.Unix())
+	currentTime = currentTime.Add(21 * time.Minute)
+	res, err = RunChannelAlertDigest(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Notified)
+	require.Len(t, readPayloads(), 1)
 }
 
 func TestSummarizeChannelErrorAndAdminEmailTemplate(t *testing.T) {

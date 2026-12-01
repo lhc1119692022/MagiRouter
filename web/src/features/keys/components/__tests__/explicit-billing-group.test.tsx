@@ -87,6 +87,7 @@ async function renderDrawerWithGroups(options: {
   activeQueryClient = queryClient
 
   const createdPayloads: Array<Record<string, unknown>> = []
+  const updatedPayloads: Array<Record<string, unknown>> = []
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/status') {
       return {
@@ -136,6 +137,12 @@ async function renderDrawerWithGroups(options: {
       }
       return { data: { success: true, data: {} } }
     })
+  vi.spyOn(api, 'put').mockImplementation(async (url, data) => {
+    if (url === '/api/token/' && data && typeof data === 'object') {
+      updatedPayloads.push(data as Record<string, unknown>)
+    }
+    return { data: { success: true, data: {} } }
+  })
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -156,7 +163,7 @@ async function renderDrawerWithGroups(options: {
     expect(saveButton).toBeEnabled()
   })
 
-  return { createdPayloads, postSpy, saveButton }
+  return { createdPayloads, updatedPayloads, postSpy, saveButton }
 }
 
 function CellHarness(props: {
@@ -358,7 +365,50 @@ describe('ApiKeysMutateDrawer explicit billing group flow', () => {
     expect(screen.queryByText('Auto route')).not.toBeInTheDocument()
   })
 
-  test('preserves an existing key group on edit even when it temporarily has no models while hiding other empty groups', async () => {
+  test('hides disconnected groups from new keys and Auto group order', async () => {
+    const user = userEvent.setup()
+    await renderDrawerWithGroups({
+      defaultUseAutoGroup: true,
+      groupsFixture: {
+        data: {
+          'Active Group': {
+            desc: 'Available',
+            ratio: 0.8,
+            has_models: true,
+            has_active_channels: true,
+          },
+          'Disconnected Group': {
+            desc: 'Temporarily unavailable',
+            ratio: 0.5,
+            has_models: true,
+            has_active_channels: false,
+          },
+          auto: {
+            desc: 'Auto route',
+            ratio: 'auto',
+            has_models: true,
+            has_active_channels: true,
+          },
+        },
+        user_group: 'default',
+        require_explicit_group: true,
+      },
+    })
+
+    const groupComboboxes = screen.getAllByRole('combobox')
+    expect(groupComboboxes).toHaveLength(2)
+
+    await user.click(groupComboboxes[1])
+    expect(await screen.findByText('Active Group')).toBeVisible()
+    expect(screen.queryByText('Disconnected Group')).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    await user.click(groupComboboxes[0])
+    expect(await screen.findByText('Active Group')).toBeVisible()
+    expect(screen.queryByText('Disconnected Group')).not.toBeInTheDocument()
+  })
+
+  test('preserves an unavailable existing key group while hiding it from choices', async () => {
     const user = userEvent.setup()
     const existingKey: ApiKey = {
       id: 9,
@@ -380,7 +430,7 @@ describe('ApiKeysMutateDrawer explicit billing group flow', () => {
       allow_user_quota_query: true,
     }
 
-    await renderDrawerWithGroups({
+    const { updatedPayloads, saveButton } = await renderDrawerWithGroups({
       currentRow: existingKey,
       groupsFixture: {
         data: {
@@ -388,6 +438,7 @@ describe('ApiKeysMutateDrawer explicit billing group flow', () => {
             desc: 'Temporarily paused',
             ratio: 0.5,
             has_models: false,
+            has_active_channels: false,
           },
           'Other Empty Group': {
             desc: 'No models',
@@ -410,10 +461,26 @@ describe('ApiKeysMutateDrawer explicit billing group flow', () => {
 
     await user.click(groupCombobox)
     expect(await screen.findByText('Active Group')).toBeVisible()
+    expect(
+      screen.queryByRole('option', { name: /Paused Group/ })
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('Other Empty Group')).not.toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Edited Key' },
+    })
+    await user.click(saveButton)
+
+    await waitFor(() => expect(updatedPayloads).toHaveLength(1))
+    expect(updatedPayloads[0]).toMatchObject({
+      id: existingKey.id,
+      group: 'Paused Group',
+      name: 'Edited Key',
+    })
   })
 
-  test('allows selecting a smart routing policy and shows disconnected backup groups', async () => {
+  test('allows selecting a smart routing policy while hiding disconnected groups', async () => {
     const user = userEvent.setup()
     const { createdPayloads, saveButton } = await renderDrawerWithGroups({
       groupsFixture: {
@@ -468,11 +535,11 @@ describe('ApiKeysMutateDrawer explicit billing group flow', () => {
       },
     })
 
-    // Disconnected backup group remains visible and labeled in the combobox
+    // Disconnected backup groups are not selectable in the combobox.
     const groupCombobox = screen.getByRole('combobox')
     await user.click(groupCombobox)
-    expect(await screen.findByText('GLM Special')).toBeVisible()
-    expect(screen.getByText('Temporarily disconnected')).toBeVisible()
+    expect(await screen.findByText('Economy Line')).toBeVisible()
+    expect(screen.queryByText('GLM Special')).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
 
     // Select Cost first smart routing policy

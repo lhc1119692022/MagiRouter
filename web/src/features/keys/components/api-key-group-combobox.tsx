@@ -49,6 +49,7 @@ export type ApiKeyGroupOption = {
   desc?: string
   ratio?: number | string
   hasActiveChannels?: boolean
+  selectable?: boolean
 }
 
 type ApiKeyGroupComboboxProps = {
@@ -74,10 +75,13 @@ export function ApiKeyGroupCombobox({
   const isAutoSelected = selectedOption?.value === 'auto'
 
   const filteredOptions = useMemo(() => {
+    const selectableOptions = options.filter(
+      (option) => option.selectable !== false
+    )
     const search = searchValue.trim().toLowerCase()
-    if (!search) return options
+    if (!search) return selectableOptions
 
-    return options.filter((option) => {
+    return selectableOptions.filter((option) => {
       const ratioText = String(option.ratio ?? '').toLowerCase()
       return (
         option.value.toLowerCase().includes(search) ||

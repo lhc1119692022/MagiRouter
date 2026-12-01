@@ -118,6 +118,34 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_grace_minutes": "-1"}))
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.channel_notify_grace_minutes": "241"}))
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.prompt_injection_exclude_groups": strings.Repeat("a", 4001)}))
+			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{
+				"monitor_setting.llm_probe_enabled":                             "false",
+				"monitor_setting.llm_probe_interval_minutes":                    "180",
+				"monitor_setting.llm_quality_enabled":                           "true",
+				"monitor_setting.llm_quality_frequency":                        "every_3_days",
+				"monitor_setting.llm_quality_sample_percent":                    "15",
+				"monitor_setting.llm_probe_alert_mail_enabled":                  "false",
+				"monitor_setting.llm_probe_alert_failure_threshold":             "3",
+				"monitor_setting.llm_probe_alert_consecutive_failures":          "4",
+				"monitor_setting.llm_probe_alert_failure_cooldown_minutes":      "720",
+				"monitor_setting.llm_quality_report_email_enabled":              "true",
+				"monitor_setting.llm_quality_suites":                            "short,long,agent,group_routing,config_health",
+			}))
+			assert.False(t, operation_setting.GetMonitorSetting().LLMProbeEnabled)
+			assert.Equal(t, 180, operation_setting.GetMonitorSetting().LLMProbeIntervalMinutes)
+			assert.True(t, operation_setting.GetMonitorSetting().LLMQualityEnabled)
+			assert.Equal(t, "every_3_days", operation_setting.GetMonitorSetting().LLMQualityFrequency)
+			assert.Equal(t, 15, operation_setting.GetMonitorSetting().LLMQualitySamplePercent)
+			assert.False(t, operation_setting.GetMonitorSetting().LLMProbeAlertMailEnabled)
+			assert.Equal(t, 3, operation_setting.GetMonitorSetting().LLMProbeAlertFailureThreshold)
+			assert.Equal(t, 4, operation_setting.GetMonitorSetting().LLMProbeAlertConsecutiveFailures)
+			assert.Equal(t, 720, operation_setting.GetMonitorSetting().LLMProbeAlertFailureCooldownMinutes)
+			assert.True(t, operation_setting.GetMonitorSetting().LLMQualityReportEmailEnabled)
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.llm_quality_frequency": "hourly"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.llm_quality_sample_percent": "101"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.llm_probe_interval_minutes": "59"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.llm_probe_alert_consecutive_failures": "0"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"monitor_setting.llm_quality_suites": "unknown_suite"}))
 			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"request_policy_setting.mode": "off"}), "the removed mode switch is not a policy option")
 			assert.False(t, CurrentRequestPolicy().Affinity.Rules[0].SkipRetryOnFailure)
 			assert.Equal(t, rules, CurrentRequestPolicy().Options["channel_affinity_setting.rules"])

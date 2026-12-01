@@ -54,7 +54,8 @@ export type PricingValues = Partial<
   Record<
     Exclude<
       PricingKey,
-      'billing_setting.plugin_billing_expr' | 'billing_setting.group_billing_expr'
+      | 'billing_setting.plugin_billing_expr'
+      | 'billing_setting.group_billing_expr'
     >,
     number | string
   >
@@ -459,4 +460,91 @@ export function applyPriceSyncSelections(
     result = applyPricingValues(result, validated, [name])
   }
   return result
+}
+
+/**
+ * Extracts a copyable pricing draft from an existing model pricing entry.
+ * Preserves explicit overrides and fills in effective built-in pricing so
+ * custom model copies retain the source model's actual billing behavior.
+ * Plugin-scoped overrides are omitted because plugins validate declared names.
+ */
+export function extractCopyableModelPricing(
+  entry: ModelPricingEntry
+): PricingValues | null {
+  const result: PricingValues = {}
+
+  for (const key of PRICING_KEYS) {
+    if (key === 'billing_setting.plugin_billing_expr') continue
+    const value = entry.configured[key]
+    if (value === undefined) continue
+    if (key === 'billing_setting.group_billing_expr') {
+      const groupExprs = value as Record<string, string>
+      if (Object.keys(groupExprs).length > 0) {
+        result[key] = { ...groupExprs }
+      }
+      continue
+    }
+    Object.assign(result, { [key]: value })
+  }
+
+  const effective = entry.effective
+  const effectiveMode = effective['billing_setting.billing_mode']
+  const effectiveExpr = effective['billing_setting.billing_expr']
+
+  if (
+    effectiveMode === 'tiered_expr' &&
+    typeof effectiveExpr === 'string' &&
+    effectiveExpr.trim() !== ''
+  ) {
+    result['billing_setting.billing_mode'] = 'tiered_expr'
+    result['billing_setting.billing_expr'] = effectiveExpr
+    return result
+  }
+
+  if (effective.ModelPrice !== undefined) {
+    result.ModelPrice = effective.ModelPrice
+    return result
+  }
+
+  if (effective.ModelRatio !== undefined) {
+    result.ModelRatio = effective.ModelRatio
+    if (effective.CompletionRatio !== undefined) {
+      result.CompletionRatio = effective.CompletionRatio
+    }
+    if (
+      result.CacheRatio === undefined &&
+      effective.CacheRatio !== undefined &&
+      Number(effective.CacheRatio) !== 1
+    ) {
+      result.CacheRatio = effective.CacheRatio
+    }
+    if (
+      result.CreateCacheRatio === undefined &&
+      effective.CreateCacheRatio !== undefined &&
+      (entry.cache_write_mode === 'standard' ||
+        entry.cache_write_mode === 'claude_ttl' ||
+        entry.cache_write_mode === 'openai_ttl')
+    ) {
+      result.CreateCacheRatio = effective.CreateCacheRatio
+    }
+    if (
+      result.ImageRatio === undefined &&
+      effective.ImageRatio !== undefined &&
+      Number(effective.ImageRatio) !== 1
+    ) {
+      result.ImageRatio = effective.ImageRatio
+    }
+    if (result.AudioRatio === undefined && effective.AudioRatio !== undefined) {
+      result.AudioRatio = effective.AudioRatio
+    }
+    if (
+      result.AudioCompletionRatio === undefined &&
+      effective.AudioCompletionRatio !== undefined
+    ) {
+      result.AudioCompletionRatio = effective.AudioCompletionRatio
+    }
+    return result
+  }
+
+  return Object.keys(result).length > 0 ? result : null
 }

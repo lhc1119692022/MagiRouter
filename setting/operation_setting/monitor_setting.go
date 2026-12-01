@@ -26,6 +26,17 @@ type MonitorSetting struct {
 	ChannelNotifyCooldownMinutes       int     `json:"channel_notify_cooldown_minutes"`
 	ChannelNotifyGraceMinutes          int     `json:"channel_notify_grace_minutes"`
 	PromptInjectionExcludeGroups       string  `json:"prompt_injection_exclude_groups"`
+	LLMProbeEnabled                     bool    `json:"llm_probe_enabled"`
+	LLMProbeIntervalMinutes             int     `json:"llm_probe_interval_minutes"`
+	LLMQualityEnabled                   bool    `json:"llm_quality_enabled"`
+	LLMQualityFrequency                string  `json:"llm_quality_frequency"`
+	LLMQualitySamplePercent            int     `json:"llm_quality_sample_percent"`
+	LLMProbeAlertMailEnabled            bool    `json:"llm_probe_alert_mail_enabled"`
+	LLMProbeAlertFailureThreshold       int     `json:"llm_probe_alert_failure_threshold"`
+	LLMProbeAlertConsecutiveFailures    int     `json:"llm_probe_alert_consecutive_failures"`
+	LLMProbeAlertFailureCooldownMinutes int     `json:"llm_probe_alert_failure_cooldown_minutes"`
+	LLMQualityReportEmailEnabled        bool    `json:"llm_quality_report_email_enabled"`
+	LLMQualitySuites                    string  `json:"llm_quality_suites"`
 }
 
 const (
@@ -60,7 +71,7 @@ const (
 	MinRecoveryBackoffMaxMinutes     = 0
 	MaxRecoveryBackoffMaxMinutes     = 1440
 
-	DefaultChannelNotifyCooldownMinutes = 240
+	DefaultChannelNotifyCooldownMinutes = 1440
 	MinChannelNotifyCooldownMinutes     = 0
 	MaxChannelNotifyCooldownMinutes     = 1440
 
@@ -69,6 +80,23 @@ const (
 	MaxChannelNotifyGraceMinutes     = 240
 
 	MaxPromptInjectionExcludeGroupsLen = 4000
+
+	DefaultLLMProbeIntervalMinutes             = 60
+	MinLLMProbeIntervalMinutes                 = 60
+	MaxLLMProbeIntervalMinutes                 = 10080
+	DefaultLLMQualityFrequency                 = "every_3_days"
+	DefaultLLMQualitySamplePercent             = 10
+	MinLLMQualitySamplePercent                 = 1
+	MaxLLMQualitySamplePercent                 = 100
+	MinLLMProbeAlertFailureThreshold           = 1
+	MaxLLMProbeAlertFailureThreshold           = 100
+	DefaultLLMProbeAlertConsecutiveFailures    = 2
+	MinLLMProbeAlertConsecutiveFailures        = 1
+	MaxLLMProbeAlertConsecutiveFailures        = 20
+	DefaultLLMProbeAlertFailureCooldownMinutes = 240
+	MaxLLMProbeAlertFailureCooldownMinutes    = 10080
+	DefaultLLMQualitySuites                    = "short,long,agent,group_routing,config_health"
+	MaxLLMQualitySuitesLen                     = 128
 )
 
 // 默认配置
@@ -89,6 +117,17 @@ var monitorSetting = MonitorSetting{
 	ChannelNotifyCooldownMinutes:       DefaultChannelNotifyCooldownMinutes,
 	ChannelNotifyGraceMinutes:          DefaultChannelNotifyGraceMinutes,
 	PromptInjectionExcludeGroups:       "",
+	LLMProbeEnabled:                     true,
+	LLMProbeIntervalMinutes:             DefaultLLMProbeIntervalMinutes,
+	LLMQualityEnabled:                   false,
+	LLMQualityFrequency:                 DefaultLLMQualityFrequency,
+	LLMQualitySamplePercent:             DefaultLLMQualitySamplePercent,
+	LLMProbeAlertMailEnabled:            true,
+	LLMProbeAlertFailureThreshold:       MinLLMProbeAlertFailureThreshold,
+	LLMProbeAlertConsecutiveFailures:    DefaultLLMProbeAlertConsecutiveFailures,
+	LLMProbeAlertFailureCooldownMinutes: DefaultLLMProbeAlertFailureCooldownMinutes,
+	LLMQualityReportEmailEnabled:        false,
+	LLMQualitySuites:                    DefaultLLMQualitySuites,
 }
 
 func init() {
@@ -126,7 +165,137 @@ func GetMonitorSetting() *MonitorSetting {
 	monitorSetting.ChannelNotifyCooldownMinutes = NormalizeChannelNotifyCooldownMinutes(monitorSetting.ChannelNotifyCooldownMinutes)
 	monitorSetting.ChannelNotifyGraceMinutes = NormalizeChannelNotifyGraceMinutes(monitorSetting.ChannelNotifyGraceMinutes)
 	monitorSetting.PromptInjectionExcludeGroups = NormalizePromptInjectionExcludeGroups(monitorSetting.PromptInjectionExcludeGroups)
+	monitorSetting.LLMProbeIntervalMinutes = NormalizeLLMProbeIntervalMinutes(monitorSetting.LLMProbeIntervalMinutes)
+	monitorSetting.LLMQualityFrequency = NormalizeLLMQualityFrequency(monitorSetting.LLMQualityFrequency)
+	monitorSetting.LLMQualitySamplePercent = NormalizeLLMQualitySamplePercent(monitorSetting.LLMQualitySamplePercent)
+	monitorSetting.LLMProbeAlertFailureThreshold = NormalizeLLMProbeAlertFailureThreshold(monitorSetting.LLMProbeAlertFailureThreshold)
+	monitorSetting.LLMProbeAlertConsecutiveFailures = NormalizeLLMProbeAlertConsecutiveFailures(monitorSetting.LLMProbeAlertConsecutiveFailures)
+	monitorSetting.LLMProbeAlertFailureCooldownMinutes = NormalizeLLMProbeAlertFailureCooldownMinutes(monitorSetting.LLMProbeAlertFailureCooldownMinutes)
+	monitorSetting.LLMQualitySuites = NormalizeLLMQualitySuites(monitorSetting.LLMQualitySuites)
 	return &monitorSetting
+}
+
+func NormalizeLLMProbeIntervalMinutes(minutes int) int {
+	if minutes < MinLLMProbeIntervalMinutes {
+		return DefaultLLMProbeIntervalMinutes
+	}
+	return min(minutes, MaxLLMProbeIntervalMinutes)
+}
+
+func ValidateLLMProbeIntervalMinutes(value string) error {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || minutes < MinLLMProbeIntervalMinutes || minutes > MaxLLMProbeIntervalMinutes {
+		return fmt.Errorf("LLM availability interval must be between %d and %d minutes", MinLLMProbeIntervalMinutes, MaxLLMProbeIntervalMinutes)
+	}
+	return nil
+}
+
+func NormalizeLLMQualityFrequency(value string) string {
+	_ = value
+	return DefaultLLMQualityFrequency
+}
+
+func ValidateLLMQualityFrequency(value string) error {
+	switch strings.TrimSpace(value) {
+	case DefaultLLMQualityFrequency, "daily", "weekly":
+		return nil
+	default:
+		return fmt.Errorf("LLM quality report frequency must be %s", DefaultLLMQualityFrequency)
+	}
+}
+
+func NormalizeLLMQualitySamplePercent(percent int) int {
+	if percent < MinLLMQualitySamplePercent {
+		return DefaultLLMQualitySamplePercent
+	}
+	return min(percent, MaxLLMQualitySamplePercent)
+}
+
+func ValidateLLMQualitySamplePercent(value string) error {
+	percent, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || percent < MinLLMQualitySamplePercent || percent > MaxLLMQualitySamplePercent {
+		return fmt.Errorf("LLM quality sample rate must be between %d and %d", MinLLMQualitySamplePercent, MaxLLMQualitySamplePercent)
+	}
+	return nil
+}
+
+func NormalizeLLMProbeAlertFailureThreshold(threshold int) int {
+	if threshold < MinLLMProbeAlertFailureThreshold {
+		return MinLLMProbeAlertFailureThreshold
+	}
+	return min(threshold, MaxLLMProbeAlertFailureThreshold)
+}
+
+func ValidateLLMProbeAlertFailureThreshold(value string) error {
+	threshold, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || threshold < MinLLMProbeAlertFailureThreshold || threshold > MaxLLMProbeAlertFailureThreshold {
+		return fmt.Errorf("LLM failure alert threshold must be between %d and %d", MinLLMProbeAlertFailureThreshold, MaxLLMProbeAlertFailureThreshold)
+	}
+	return nil
+}
+
+func NormalizeLLMProbeAlertConsecutiveFailures(count int) int {
+	if count < MinLLMProbeAlertConsecutiveFailures {
+		return DefaultLLMProbeAlertConsecutiveFailures
+	}
+	return min(count, MaxLLMProbeAlertConsecutiveFailures)
+}
+
+func ValidateLLMProbeAlertConsecutiveFailures(value string) error {
+	count, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || count < MinLLMProbeAlertConsecutiveFailures || count > MaxLLMProbeAlertConsecutiveFailures {
+		return fmt.Errorf("LLM consecutive failure threshold must be between %d and %d", MinLLMProbeAlertConsecutiveFailures, MaxLLMProbeAlertConsecutiveFailures)
+	}
+	return nil
+}
+
+func NormalizeLLMProbeAlertFailureCooldownMinutes(minutes int) int {
+	if minutes < 0 {
+		return 0
+	}
+	return min(minutes, MaxLLMProbeAlertFailureCooldownMinutes)
+}
+
+func ValidateLLMProbeAlertFailureCooldownMinutes(value string) error {
+	minutes, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || minutes < 0 || minutes > MaxLLMProbeAlertFailureCooldownMinutes {
+		return fmt.Errorf("LLM failure alert cooldown must be between 0 and %d minutes", MaxLLMProbeAlertFailureCooldownMinutes)
+	}
+	return nil
+}
+
+func NormalizeLLMQualitySuites(raw string) string {
+	allowed := map[string]struct{}{
+		"short": {},
+		"long": {},
+		"agent": {},
+		"group_routing": {},
+		"config_health": {},
+	}
+	seen := make(map[string]struct{})
+	items := make([]string, 0, len(allowed))
+	for _, item := range strings.Split(raw, ",") {
+		value := strings.TrimSpace(item)
+		if _, ok := allowed[value]; !ok {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		items = append(items, value)
+	}
+	return strings.Join(items, ",")
+}
+
+func ValidateLLMQualitySuites(value string) error {
+	if len(value) > MaxLLMQualitySuitesLen {
+		return fmt.Errorf("LLM quality suites cannot exceed %d characters", MaxLLMQualitySuitesLen)
+	}
+	if NormalizeLLMQualitySuites(value) != strings.Join(strings.Split(value, ","), ",") || strings.TrimSpace(value) == "" {
+		return fmt.Errorf("invalid LLM quality suite")
+	}
+	return nil
 }
 
 func NormalizeChannelTestConcurrency(concurrency int) int {

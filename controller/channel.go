@@ -1182,6 +1182,7 @@ func EnableTagChannels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.ClearAllChannelNotifyCooldown()
 	model.InitChannelCache()
 	syncModelAvailabilityNotices(c, beforeModels)
 	recordManageAudit(c, "channel.tag_enable", map[string]any{
@@ -1543,6 +1544,10 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if originChannel.Status != common.ChannelStatusEnabled && channel.Status == common.ChannelStatusEnabled {
+		_ = model.ClearChannelAlertNotifiedAt(channel.Id)
+		service.ClearChannelNotifyCooldown(channel.Id)
+	}
 	model.InitChannelCache()
 	syncModelAvailabilityNotices(c, beforeModels)
 	if proxyChanged {
@@ -1610,6 +1615,9 @@ func UpdateChannelStatus(c *gin.Context) {
 	changed := model.UpdateChannelStatus(id, "", req.Status, "manual operation")
 	if changed {
 		service.ResetChannelFailureCount(id, "")
+		if req.Status == common.ChannelStatusEnabled {
+			service.ClearChannelNotifyCooldown(id)
+		}
 		model.InitChannelCache()
 		syncModelAvailabilityNotices(c, beforeModels)
 		if req.Status != common.ChannelStatusEnabled {
@@ -1640,6 +1648,9 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 	for _, id := range req.Ids {
 		if model.UpdateChannelStatus(id, "", req.Status, "manual batch operation") {
 			service.ResetChannelFailureCount(id, "")
+			if req.Status == common.ChannelStatusEnabled {
+				service.ClearChannelNotifyCooldown(id)
+			}
 			changedCount++
 			if req.Status != common.ChannelStatusEnabled {
 				disabledIDs = append(disabledIDs, id)

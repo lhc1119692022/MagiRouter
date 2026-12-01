@@ -78,6 +78,7 @@ const (
 	ChannelStatusReasonAllKeysDisabled = "All keys are disabled"
 	ChannelOtherInfoRecoveryFailCount  = "recovery_fail_count"
 	ChannelOtherInfoRecoveryNextTestAt = "recovery_next_test_at"
+	ChannelOtherInfoAlertNotifiedAt    = "alert_notified_at"
 )
 
 func ClearChannelRecoveryBackoffInfo(info map[string]any) {
@@ -86,6 +87,26 @@ func ClearChannelRecoveryBackoffInfo(info map[string]any) {
 	}
 	delete(info, ChannelOtherInfoRecoveryFailCount)
 	delete(info, ChannelOtherInfoRecoveryNextTestAt)
+}
+
+func ClearChannelAlertNotifiedInfo(info map[string]any) {
+	if info == nil {
+		return
+	}
+	delete(info, ChannelOtherInfoAlertNotifiedAt)
+}
+
+func ClearChannelAlertNotifiedAt(channelID int) error {
+	_, err := UpdateChannelOtherInfo(channelID, func(channel *Channel) (map[string]any, error) {
+		info := channel.GetOtherInfo()
+		if _, ok := info[ChannelOtherInfoAlertNotifiedAt]; !ok {
+			return nil, nil
+		}
+		ClearChannelAlertNotifiedInfo(info)
+		channel.SetOtherInfo(info)
+		return map[string]any{}, nil
+	})
+	return err
 }
 
 func RecordChannelRecoveryProbeFailure(channelID int, failCount int, nextTestAt int64) error {
@@ -1141,6 +1162,7 @@ func handlerMultiKeyUpdate(channel *Channel, usingKey string, status int, reason
 			channel.Status = common.ChannelStatusEnabled
 			info := channel.GetOtherInfo()
 			ClearChannelRecoveryBackoffInfo(info)
+			ClearChannelAlertNotifiedInfo(info)
 			channel.SetOtherInfo(info)
 		}
 	}
@@ -1250,6 +1272,9 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 			if shouldUpdateAbilities {
 				info := channel.GetOtherInfo()
 				ClearChannelRecoveryBackoffInfo(info)
+				if channel.Status == common.ChannelStatusEnabled {
+					ClearChannelAlertNotifiedInfo(info)
+				}
 				channel.SetOtherInfo(info)
 			}
 		} else {
@@ -1257,6 +1282,9 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 			info["status_reason"] = reason
 			info["status_time"] = common.GetTimestamp()
 			ClearChannelRecoveryBackoffInfo(info)
+			if status == common.ChannelStatusEnabled {
+				ClearChannelAlertNotifiedInfo(info)
+			}
 			channel.SetOtherInfo(info)
 			channel.Status = status
 			shouldUpdateAbilities = true
@@ -1287,9 +1315,16 @@ func channelPluginHasHook(ch *Channel, hook string) bool {
 }
 
 func EnableChannelByTag(tag string) error {
+	var channels []Channel
+	if err := DB.Select("id").Where("tag = ?", tag).Find(&channels).Error; err != nil {
+		return err
+	}
 	err := DB.Model(&Channel{}).Where("tag = ?", tag).Update("status", common.ChannelStatusEnabled).Error
 	if err != nil {
 		return err
+	}
+	for _, channel := range channels {
+		_ = ClearChannelAlertNotifiedAt(channel.Id)
 	}
 	defer BumpSyncTopic(SyncTopicChannels)
 	err = UpdateAbilityStatusByTag(tag, true)

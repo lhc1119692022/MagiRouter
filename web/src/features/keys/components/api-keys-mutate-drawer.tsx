@@ -190,7 +190,8 @@ export function ApiKeysMutateDrawer({
       Object.entries(groupsData?.data || {})
         .filter(
           ([key, info]) =>
-            info.has_models !== false || (isUpdate && key === currentKeyGroup)
+            (info.has_models !== false && info.has_active_channels !== false) ||
+            (isUpdate && key === currentKeyGroup)
         )
         .map(([key, info]) => ({
           value: key,
@@ -198,10 +199,16 @@ export function ApiKeysMutateDrawer({
           desc: info.desc ? translateServerText(t, info.desc) : key,
           ratio: info.ratio,
           hasActiveChannels: info.has_active_channels,
+          selectable:
+            info.has_models !== false && info.has_active_channels !== false,
         })),
     [groupsData, isUpdate, currentKeyGroup, t]
   )
-  const backendHasAuto = groups.some((g) => g.value === 'auto')
+  const availableGroups = useMemo(
+    () => groups.filter((group) => group.selectable !== false),
+    [groups]
+  )
+  const backendHasAuto = availableGroups.some((group) => group.value === 'auto')
   const smartRouting = autoGroupsData?.data?.smart_routing
   const smartRoutingEnabled =
     smartRouting?.enabled === true &&
@@ -214,8 +221,11 @@ export function ApiKeysMutateDrawer({
     (policy) => policy.available
   )
   const availableAutoGroupNames = useMemo(
-    () => groups.filter((group) => group.value !== 'auto').map((g) => g.value),
-    [groups]
+    () =>
+      availableGroups
+        .filter((group) => group.value !== 'auto')
+        .map((group) => group.value),
+    [availableGroups]
   )
   const globalAutoGroups = useMemo(() => {
     const available = new Set(availableAutoGroupNames)
@@ -332,15 +342,15 @@ export function ApiKeysMutateDrawer({
   // Correct group after groups load: if the form value is not in available groups, fall back
   useEffect(() => {
     if (!groupsFetched || groupsFetching) return
-    if (groups.length === 0 && !requireExplicitGroup) return
+    if (availableGroups.length === 0 && !requireExplicitGroup) return
     if (isSmartPolicySelected && (smartRoutingEnabled || isUpdate)) return
     const currentGroup = selectedGroup
     if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
       let fallback = ''
       if (!requireExplicitGroup) {
         fallback =
-          groups.find((g) => g.value === 'default')?.value ??
-          groups[0]?.value ??
+          availableGroups.find((group) => group.value === 'default')?.value ??
+          availableGroups[0]?.value ??
           ''
       }
       form.setValue('group', fallback)
@@ -353,6 +363,7 @@ export function ApiKeysMutateDrawer({
     }
   }, [
     groups,
+    availableGroups,
     groupsFetched,
     groupsFetching,
     form,
@@ -455,7 +466,9 @@ export function ApiKeysMutateDrawer({
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
   const noBillingGroupsAvailable =
-    requireExplicitGroup && groups.length === 0 && !hasAvailableSmartPolicies
+    requireExplicitGroup &&
+    availableGroups.length === 0 &&
+    !hasAvailableSmartPolicies
   const groupPlaceholder = requireExplicitGroup
     ? t('Select a billing group (required)')
     : t('Select a group')
@@ -800,7 +813,7 @@ export function ApiKeysMutateDrawer({
                         <AutoGroupOrderEditor
                           value={field.value}
                           mode={autoGroupsMode}
-                          options={groups}
+                          options={availableGroups}
                           globalOptions={globalAutoGroupOptions}
                           maxCount={maxAutoGroups}
                           onChange={(value) => {

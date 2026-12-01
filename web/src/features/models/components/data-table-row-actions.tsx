@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
-import { Eye, EyeOff, Trash2 } from 'lucide-react'
+import { Copy, Eye, EyeOff, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -52,6 +52,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleEdit = () => {
     setCurrentRow(model)
     setOpen('update-model')
+  }
+
+  const handleDuplicate = () => {
+    setCurrentRow(model)
+    setOpen('duplicate-model')
   }
 
   const handleToggleStatus = () => {
@@ -89,6 +94,12 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       )}
 
       <DataTableRowActionMenu ariaLabel={t('Open menu')}>
+        <DropdownMenuItem onClick={handleDuplicate}>
+          {t('Create Copy')}
+          <DropdownMenuShortcut>
+            <Copy size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
         {model.id > 0 && (
           <DropdownMenuItem onClick={handleToggleStatus}>
             {toggleLabel}

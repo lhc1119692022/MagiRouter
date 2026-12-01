@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -63,7 +63,15 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  getModelPricing,
+  invalidateModelPricing,
+  saveModelPricing,
+  useCanEditModelPricing,
+  useModelPricing,
+} from '@/features/model-pricing/api'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { extractCopyableModelPricing } from '@/features/model-pricing/pricing'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveModelProvider } from '@/lib/model-provider'
 import {
@@ -83,8 +91,10 @@ import {
 import { getNameRuleOptions } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
+  buildDuplicateModelName,
   modelFormSchema,
   MODEL_FORM_DEFAULT_VALUES,
+  transformModelToDuplicateDefaults,
   transformModelToFormDefaults,
   transformFormDataToModelPayload,
   type ModelFormValues,
@@ -102,19 +112,34 @@ export function ModelMutateDrawer(props: {
   onOpenChange: (open: boolean) => void
   currentRow?: Model | null
   initialSection?: 'metadata' | 'pricing'
+  mode?: 'default' | 'duplicate'
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const canEditPricing = useCanEditModelPricing()
   const [createdModel, setCreatedModel] = useState<{
     source: Model | null | undefined
     model: Model
   } | null>(null)
-  const currentRow =
+  const createdModelForSource =
     createdModel && createdModel.source === props.currentRow
       ? createdModel.model
-      : props.currentRow
+      : null
+  const isDuplicating =
+    props.mode === 'duplicate' &&
+    Boolean(props.currentRow) &&
+    !createdModelForSource
+  const sourceRow = isDuplicating ? props.currentRow : null
+  let currentRow: Model | null | undefined = props.currentRow
+  if (createdModelForSource) {
+    currentRow = createdModelForSource
+  } else if (isDuplicating) {
+    currentRow = null
+  }
   const isEditing = Boolean(currentRow?.id)
   const hasModelName = Boolean(currentRow?.model_name)
+  const detailId = currentRow?.id ?? sourceRow?.id ?? 0
+  const isLoadingDetail = isEditing || (isDuplicating && Boolean(sourceRow?.id))
   const [section, setSection] = useState<string>(
     props.initialSection ?? 'metadata'
   )
@@ -126,6 +151,7 @@ export function ModelMutateDrawer(props: {
   const [pendingPricingName, setPendingPricingName] = useState<string | null>(
     null
   )
+  const [copyPricing, setCopyPricing] = useState(true)
   const [closeConfirm, setCloseConfirm] = useState(false)
   const [vendorDialogOpen, setVendorDialogOpen] = useState(false)
   const loadedKey = useRef('')
@@ -144,6 +170,7 @@ export function ModelMutateDrawer(props: {
     (vendor) => vendor.id === form.watch('vendor_id')
   )
   const watchedModelName = form.watch('model_name')
+  const watchedNameRule = form.watch('name_rule')
   const suggestedProvider = watchedModelName
     ? resolveModelProvider(watchedModelName)
     : null
@@ -175,30 +202,57 @@ export function ModelMutateDrawer(props: {
     },
   })
   const modelQuery = useQuery({
-    queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
+    queryKey: modelsQueryKeys.detail(detailId),
     queryFn: async () => {
-      if (!currentRow?.id) throw new Error(t('Model ID is required'))
-      const response = await getModel(currentRow.id)
+      if (!detailId) throw new Error(t('Model ID is required'))
+      const response = await getModel(detailId)
       if (!response.success || !response.data) {
         throw createServerError(response, t('Failed to load model'))
       }
       return response.data
     },
-    enabled: props.open && isEditing,
+    enabled: props.open && isLoadingDetail,
   })
-  const savedModel = modelQuery.data ?? currentRow
+  const savedModel = isDuplicating ? null : (modelQuery.data ?? currentRow)
+  const sourceDetail =
+    isDuplicating && sourceRow?.id ? modelQuery.data : sourceRow
+  const canCopySourcePricing =
+    isDuplicating &&
+    canEditPricing &&
+    Boolean(sourceRow?.model_name) &&
+    (sourceDetail?.name_rule ?? sourceRow?.name_rule ?? 0) === 0
+  const sourcePricingQuery = useModelPricing(
+    sourceRow?.model_name ? [sourceRow.model_name] : [],
+    props.open && canCopySourcePricing
+  )
+  const sourcePricingEntry = sourcePricingQuery.data?.entries.find(
+    (item) => item.model_name === sourceRow?.model_name
+  )
+  const copyablePricing = useMemo(
+    () =>
+      sourcePricingEntry
+        ? extractCopyableModelPricing(sourcePricingEntry)
+        : null,
+    [sourcePricingEntry]
+  )
 
   useEffect(() => {
     if (!props.open) return
-    setSection(props.initialSection ?? 'metadata')
-    setPricingVisited(props.initialSection === 'pricing')
+    const nextSection =
+      props.mode === 'duplicate'
+        ? 'metadata'
+        : (props.initialSection ?? 'metadata')
+    setSection(nextSection)
+    setPricingVisited(nextSection === 'pricing')
     setPricingName('')
     setPricingDirty(false)
     setPendingPricingName(null)
+    setCopyPricing(true)
     setCloseConfirm(false)
     setVendorDialogOpen(false)
   }, [
     props.open,
+    props.mode,
     props.initialSection,
     props.currentRow?.id,
     props.currentRow?.model_name,
@@ -211,47 +265,122 @@ export function ModelMutateDrawer(props: {
       loadedKey.current = ''
       return
     }
-    const key = currentRow?.id
-      ? `metadata:${currentRow.id}`
-      : `channel:${currentRow?.model_name ?? ''}`
-    if (loadedKey.current === key || (isEditing && !modelQuery.data)) return
-    form.reset(
-      isEditing && modelQuery.data
-        ? transformModelToFormDefaults(modelQuery.data)
-        : {
-            ...MODEL_FORM_DEFAULT_VALUES,
-            model_name: currentRow?.model_name ?? '',
-          }
-    )
+    let key = `channel:${currentRow?.model_name ?? ''}`
+    if (isDuplicating) {
+      key = `duplicate:${sourceRow?.id ?? 0}:${sourceRow?.model_name ?? ''}`
+    } else if (currentRow?.id) {
+      key = `metadata:${currentRow.id}`
+    }
+    if (loadedKey.current === key || (isLoadingDetail && !modelQuery.data)) {
+      return
+    }
+    if (isDuplicating) {
+      form.reset(
+        sourceRow?.id && modelQuery.data
+          ? transformModelToDuplicateDefaults(modelQuery.data)
+          : {
+              ...MODEL_FORM_DEFAULT_VALUES,
+              model_name: buildDuplicateModelName(sourceRow?.model_name ?? ''),
+            }
+      )
+    } else {
+      form.reset(
+        isEditing && modelQuery.data
+          ? transformModelToFormDefaults(modelQuery.data)
+          : {
+              ...MODEL_FORM_DEFAULT_VALUES,
+              model_name: currentRow?.model_name ?? '',
+            }
+      )
+    }
     loadedKey.current = key
-  }, [props.open, currentRow, isEditing, modelQuery.data, form])
+  }, [
+    props.open,
+    isDuplicating,
+    sourceRow,
+    currentRow,
+    isEditing,
+    isLoadingDetail,
+    modelQuery.data,
+    form,
+  ])
 
   const save = useMutation({
     meta: { errorToast: false },
     onMutate: () => form.clearErrors('root.server'),
-    mutationFn: async (values: ModelFormValues) => {
+    mutationFn: async ({
+      values,
+      openPricingAfter = false,
+    }: {
+      values: ModelFormValues
+      openPricingAfter?: boolean
+    }) => {
       if (pricingDirty && values.model_name !== currentRow?.model_name) {
         throw new Error(
           t('Save or discard pricing changes before renaming metadata.')
         )
       }
       const payload = transformFormDataToModelPayload(values)
-      const response = currentRow?.id
-        ? await updateModel({ ...payload, id: currentRow.id })
-        : await createModel(payload)
+      const response =
+        isDuplicating || !currentRow?.id
+          ? await createModel({ ...payload, id: undefined })
+          : await updateModel({ ...payload, id: currentRow.id })
       if (!response.success) {
         throw createServerError(response, t('Operation failed'))
       }
-      return response
+      const createdModelName =
+        response.data?.model_name || payload.model_name || ''
+      const shouldCopyPricing =
+        isDuplicating &&
+        canCopySourcePricing &&
+        copyPricing &&
+        values.name_rule === 0 &&
+        copyablePricing !== null &&
+        Boolean(createdModelName)
+      let pricingCopied = false
+      let pricingError: unknown = null
+      if (shouldCopyPricing && copyablePricing) {
+        try {
+          const targetSnapshot = await getModelPricing([createdModelName])
+          const targetEntry = targetSnapshot.entries.find(
+            (item) => item.model_name === createdModelName
+          )
+          await saveModelPricing([
+            {
+              model_name: createdModelName,
+              expected_version:
+                targetEntry?.version ?? targetSnapshot.empty_version,
+              pricing: copyablePricing,
+            },
+          ])
+          pricingCopied = true
+        } catch (error) {
+          pricingError = error
+        }
+      }
+      return {
+        response,
+        wasDuplicate: isDuplicating,
+        openPricingAfter,
+        pricingCopied,
+        pricingError,
+      }
     },
-    onSuccess: async (response) => {
+    onSuccess: async ({
+      response,
+      wasDuplicate,
+      openPricingAfter,
+      pricingCopied,
+      pricingError,
+    }) => {
       form.reset(
         response.data
           ? transformModelToFormDefaults(response.data)
           : form.getValues()
       )
       if (response.data?.id) {
-        if (!currentRow?.id) {
+        loadedKey.current = `metadata:${response.data.id}`
+        if (wasDuplicate || !currentRow?.id) {
           setCreatedModel({ source: props.currentRow, model: response.data })
         }
         queryClient.setQueryData(
@@ -259,12 +388,51 @@ export function ModelMutateDrawer(props: {
           response.data
         )
       }
-      await Promise.all([
+      const invalidations: Promise<unknown>[] = [
         queryClient.invalidateQueries({ queryKey: modelsQueryKeys.all }),
         queryClient.invalidateQueries({ queryKey: ['pricing'] }),
         queryClient.invalidateQueries({ queryKey: vendorsQueryKeys.all }),
-      ])
+        queryClient.invalidateQueries({ queryKey: ['channel_models'] }),
+      ]
+      if (pricingCopied) {
+        invalidations.push(invalidateModelPricing(queryClient))
+      }
+      await Promise.all(invalidations)
       invalidatePublishedStatusQueries(queryClient)
+      if (wasDuplicate) {
+        if (pricingError) {
+          toast.error(
+            t(
+              'Model metadata was created, but copying pricing failed: {{error}}',
+              {
+                error: getServerErrorMessage(
+                  pricingError,
+                  t('Operation failed')
+                ),
+              }
+            )
+          )
+          if (response.data?.id) {
+            setSection('pricing')
+            setPricingVisited(true)
+            return
+          }
+          props.onOpenChange(false)
+          return
+        }
+        toast.success(
+          pricingCopied
+            ? t('Model copy created with pricing')
+            : t('Model copy created')
+        )
+        if (openPricingAfter && response.data?.id) {
+          setSection('pricing')
+          setPricingVisited(true)
+          return
+        }
+        props.onOpenChange(false)
+        return
+      }
       toast.success(t('Model metadata saved'))
       if (!pricingDirty) props.onOpenChange(false)
     },
@@ -275,7 +443,95 @@ export function ModelMutateDrawer(props: {
     },
   })
   const isSubmitting = save.isPending
+  const waitingForSourcePricing =
+    isDuplicating &&
+    canCopySourcePricing &&
+    copyPricing &&
+    watchedNameRule === 0 &&
+    sourcePricingQuery.isPending
+  const canSubmit =
+    !isSubmitting &&
+    !modelQuery.isError &&
+    !(isLoadingDetail && modelQuery.isPending) &&
+    !waitingForSourcePricing
+  const submitForm = (openPricingAfter: boolean) =>
+    form.handleSubmit((values) => save.mutate({ values, openPricingAfter }))
   const metadataDirty = form.formState.isDirty
+  let drawerTitle = t('Create Model')
+  if (isDuplicating) {
+    drawerTitle = t('Create Model Copy')
+  } else if (hasModelName && currentRow?.model_name) {
+    drawerTitle = currentRow.model_name
+  }
+  let submitButtonLabel = t('Save metadata')
+  if (isSubmitting) {
+    submitButtonLabel = t('Saving...')
+  } else if (isDuplicating) {
+    submitButtonLabel = t('Create Copy')
+  }
+  let pricingCopyContent = (
+    <p className='text-muted-foreground text-sm'>
+      {t('Source model has no configured or built-in pricing to copy.')}
+    </p>
+  )
+  if (sourcePricingQuery.isPending) {
+    pricingCopyContent = (
+      <p className='text-muted-foreground text-sm'>
+        {t('Loading source pricing...')}
+      </p>
+    )
+  } else if (sourcePricingQuery.isError) {
+    pricingCopyContent = (
+      <Alert variant='destructive'>
+        <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+          <span>
+            {t('Failed to load source pricing')}:{' '}
+            {getServerErrorMessage(
+              sourcePricingQuery.error,
+              t('Failed to load model pricing')
+            )}
+          </span>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => void sourcePricingQuery.refetch()}
+          >
+            {t('Retry')}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    )
+  } else if (copyablePricing) {
+    pricingCopyContent = (
+      <div className={sideDrawerSwitchItemClassName()}>
+        <div className='flex flex-col gap-0.5'>
+          <Label
+            htmlFor='copy-pricing-switch'
+            className='text-base font-medium'
+          >
+            {t('Copy pricing configuration')}
+          </Label>
+          <p className='text-muted-foreground text-sm'>
+            {watchedNameRule !== 0
+              ? t(
+                  'Only exact model names support pricing. Matching rules will copy metadata only.'
+                )
+              : t(
+                  'Copy pricing from {{model}} to the new model after saving metadata.',
+                  { model: sourceRow?.model_name ?? '' }
+                )}
+          </p>
+        </div>
+        <Switch
+          id='copy-pricing-switch'
+          checked={copyPricing && watchedNameRule === 0}
+          disabled={watchedNameRule !== 0}
+          onCheckedChange={setCopyPricing}
+        />
+      </div>
+    )
+  }
   const close = (open: boolean) => {
     if (!open && isSubmitting) return
     if (!open && (metadataDirty || pricingDirty)) {
@@ -292,13 +548,16 @@ export function ModelMutateDrawer(props: {
           className={sideDrawerContentClassName('sm:max-w-[1280px]')}
         >
           <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle className='pr-6 break-all'>
-              {hasModelName ? currentRow?.model_name : t('Create Model')}
-            </SheetTitle>
+            <SheetTitle className='pr-6 break-all'>{drawerTitle}</SheetTitle>
             <SheetDescription>
-              {t(
-                'Manage metadata, pricing, and channel connections. Each section saves separately.'
-              )}
+              {isDuplicating
+                ? t(
+                    'Create a new model based on {{model}}. Adjust the model name and details before saving.',
+                    { model: sourceRow?.model_name ?? '' }
+                  )
+                : t(
+                    'Manage metadata, pricing, and channel connections. Each section saves separately.'
+                  )}
             </SheetDescription>
           </SheetHeader>
           <Tabs
@@ -340,380 +599,397 @@ export function ModelMutateDrawer(props: {
                   onRetry={() => void modelQuery.refetch()}
                 />
               ) : null}
-              {isEditing && modelQuery.isPending && <LoadingState />}
-              {!modelQuery.isError && !(isEditing && modelQuery.isPending) && (
-                <Form {...form}>
-                  <form
-                    id='model-form'
-                    onSubmit={form.handleSubmit((values) =>
-                      save.mutate(values)
-                    )}
-                    className={sideDrawerFormClassName()}
-                  >
-                    {/* Basic Information */}
-                    <SideDrawerSection>
-                      <h3 className='text-sm font-semibold'>
-                        {t('Basic Information')}
-                      </h3>
+              {isLoadingDetail && modelQuery.isPending && <LoadingState />}
+              {!modelQuery.isError &&
+                !(isLoadingDetail && modelQuery.isPending) && (
+                  <Form {...form}>
+                    <form
+                      id='model-form'
+                      onSubmit={submitForm(false)}
+                      className={sideDrawerFormClassName()}
+                    >
+                      {canCopySourcePricing && (
+                        <SideDrawerSection>
+                          <h3 className='text-sm font-semibold'>
+                            {t('Pricing Copy')}
+                          </h3>
+                          {pricingCopyContent}
+                        </SideDrawerSection>
+                      )}
 
-                      <FormField
-                        control={form.control}
-                        name='model_name'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel required>{t('Model Name')}</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder={t('gpt-4, claude-3-opus, etc.')}
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('The unique identifier for this model')}
-                              {isEditing &&
-                                form.watch('model_name') !==
-                                  currentRow?.model_name && (
-                                  <span className='text-warning mt-1 block'>
-                                    {t(
-                                      'Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.'
-                                    )}
-                                  </span>
-                                )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                      {/* Basic Information */}
+                      <SideDrawerSection>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Basic Information')}
+                        </h3>
 
-                      <FormField
-                        control={form.control}
-                        name='capability_categories'
-                        render={({ field }) => (
-                          <ModelTaskCapabilityField
-                            value={field.value}
-                            onChange={(categories) =>
-                              form.setValue(
-                                'capability_categories',
-                                categories,
-                                { shouldDirty: true }
-                              )
-                            }
-                          />
-                        )}
-                      />
+                        <FormField
+                          control={form.control}
+                          name='model_name'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel required>{t('Model Name')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t('gpt-4, claude-3-opus, etc.')}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('The unique identifier for this model')}
+                                {isEditing &&
+                                  form.watch('model_name') !==
+                                    currentRow?.model_name && (
+                                    <span className='text-warning mt-1 block'>
+                                      {t(
+                                        'Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.'
+                                      )}
+                                    </span>
+                                  )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                      <FormField
-                        control={form.control}
-                        name='video_constraints'
-                        render={({ field }) => (
-                          <FormItem>
-                            <ModelVideoConstraintsField
+                        <FormField
+                          control={form.control}
+                          name='capability_categories'
+                          render={({ field }) => (
+                            <ModelTaskCapabilityField
                               value={field.value}
-                              onChange={(constraints) =>
+                              onChange={(categories) =>
                                 form.setValue(
-                                  'video_constraints',
-                                  constraints,
-                                  {
-                                    shouldDirty: true,
-                                    shouldValidate: form.formState.isSubmitted,
-                                  }
+                                  'capability_categories',
+                                  categories,
+                                  { shouldDirty: true }
                                 )
                               }
                             />
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
+                          )}
+                        />
 
-                      <FormField
-                        control={form.control}
-                        name='description'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Description')}</FormLabel>
-                            <FormControl>
-                              <Textarea
-                                placeholder={t('Describe this model...')}
-                                rows={3}
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={form.control}
-                        name='icon'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Icon')}</FormLabel>
-                            <FormControl>
-                              <LobeIconField
-                                key={`${currentRow?.id ?? 'new'}-${props.open}`}
-                                value={field.value ?? ''}
-                                onChange={field.onChange}
-                                allowInheritance
-                                inheritedIcon={selectedVendor?.icon}
-                                inheritedName={selectedVendor?.name}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={form.control}
-                        name='vendor_id'
-                        render={({ field }) => (
-                          <FormItem>
-                            <div className='flex items-center justify-between gap-2'>
-                              <FormLabel>{t('Vendor')}</FormLabel>
-                              <Button
-                                type='button'
-                                variant='ghost'
-                                size='sm'
-                                className='h-7 px-2 text-xs'
-                                onClick={() => setVendorDialogOpen(true)}
-                              >
-                                <Plus className='mr-1 size-3.5' />
-                                {t('Add Vendor')}
-                              </Button>
-                            </div>
-                            <FormControl>
-                              <Combobox
-                                options={vendors.map((vendor) => ({
-                                  value: String(vendor.id),
-                                  label: vendor.name,
-                                  icon: vendor.icon
-                                    ? getLobeIcon(vendor.icon, 16)
-                                    : undefined,
-                                }))}
-                                onValueChange={(value) =>
-                                  field.onChange(
-                                    value ? Number.parseInt(value) : 0
+                        <FormField
+                          control={form.control}
+                          name='video_constraints'
+                          render={({ field }) => (
+                            <FormItem>
+                              <ModelVideoConstraintsField
+                                value={field.value}
+                                onChange={(constraints) =>
+                                  form.setValue(
+                                    'video_constraints',
+                                    constraints,
+                                    {
+                                      shouldDirty: true,
+                                      shouldValidate:
+                                        form.formState.isSubmitted,
+                                    }
                                   )
                                 }
-                                value={field.value ? String(field.value) : null}
-                                showSelectedIcon
-                                className='w-full'
-                                placeholder={t('Select vendor')}
                               />
-                            </FormControl>
-                            {!field.value && suggestedProvider && (
-                              <div className='flex flex-wrap items-center gap-2 pt-1 text-xs'>
-                                <span className='text-muted-foreground inline-flex items-center gap-1.5'>
-                                  {getLobeIcon(suggestedProvider.icon, 14)}
-                                  {t('Detected vendor: {{vendor}}', {
-                                    vendor: suggestedProvider.name,
-                                  })}
-                                </span>
-                                {matchingSavedVendor ? (
-                                  <Button
-                                    type='button'
-                                    variant='outline'
-                                    size='sm'
-                                    className='h-6 px-2 text-xs'
-                                    onClick={() =>
-                                      form.setValue(
-                                        'vendor_id',
-                                        matchingSavedVendor.id,
-                                        { shouldDirty: true }
-                                      )
-                                    }
-                                  >
-                                    {t('Use {{vendor}}', {
-                                      vendor: matchingSavedVendor.name,
-                                    })}
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    type='button'
-                                    variant='outline'
-                                    size='sm'
-                                    className='h-6 px-2 text-xs'
-                                    disabled={quickCreateVendor.isPending}
-                                    onClick={() =>
-                                      quickCreateVendor.mutate({
-                                        name: suggestedProvider.name,
-                                        icon: suggestedProvider.icon,
-                                      })
-                                    }
-                                  >
-                                    {t('Create & select {{vendor}}', {
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='description'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Description')}</FormLabel>
+                              <FormControl>
+                                <Textarea
+                                  placeholder={t('Describe this model...')}
+                                  rows={3}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='icon'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Icon')}</FormLabel>
+                              <FormControl>
+                                <LobeIconField
+                                  key={`${isDuplicating ? `dup-${sourceRow?.id ?? sourceRow?.model_name ?? ''}` : (currentRow?.id ?? 'new')}-${props.open}`}
+                                  value={field.value ?? ''}
+                                  onChange={field.onChange}
+                                  allowInheritance
+                                  inheritedIcon={selectedVendor?.icon}
+                                  inheritedName={selectedVendor?.name}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='vendor_id'
+                          render={({ field }) => (
+                            <FormItem>
+                              <div className='flex items-center justify-between gap-2'>
+                                <FormLabel>{t('Vendor')}</FormLabel>
+                                <Button
+                                  type='button'
+                                  variant='ghost'
+                                  size='sm'
+                                  className='h-7 px-2 text-xs'
+                                  onClick={() => setVendorDialogOpen(true)}
+                                >
+                                  <Plus className='mr-1 size-3.5' />
+                                  {t('Add Vendor')}
+                                </Button>
+                              </div>
+                              <FormControl>
+                                <Combobox
+                                  options={vendors.map((vendor) => ({
+                                    value: String(vendor.id),
+                                    label: vendor.name,
+                                    icon: vendor.icon
+                                      ? getLobeIcon(vendor.icon, 16)
+                                      : undefined,
+                                  }))}
+                                  onValueChange={(value) =>
+                                    field.onChange(
+                                      value ? Number.parseInt(value) : 0
+                                    )
+                                  }
+                                  value={
+                                    field.value ? String(field.value) : null
+                                  }
+                                  showSelectedIcon
+                                  className='w-full'
+                                  placeholder={t('Select vendor')}
+                                />
+                              </FormControl>
+                              {!field.value && suggestedProvider && (
+                                <div className='flex flex-wrap items-center gap-2 pt-1 text-xs'>
+                                  <span className='text-muted-foreground inline-flex items-center gap-1.5'>
+                                    {getLobeIcon(suggestedProvider.icon, 14)}
+                                    {t('Detected vendor: {{vendor}}', {
                                       vendor: suggestedProvider.name,
                                     })}
-                                  </Button>
-                                )}
-                              </div>
-                            )}
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={form.control}
-                        name='tags'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Tags')}</FormLabel>
-                            <FormControl>
-                              <TagInput
-                                value={field.value || []}
-                                onChange={field.onChange}
-                                placeholder={t('Add tags...')}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t('Press Enter or comma to add tags')}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </SideDrawerSection>
-
-                    {/* Matching Configuration */}
-                    <SideDrawerSection>
-                      <h3 className='text-sm font-semibold'>
-                        {t('Matching Rules')}
-                      </h3>
-
-                      <FormField
-                        control={form.control}
-                        name='name_rule'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Name Rule')}</FormLabel>
-                            <FormControl>
-                              <RadioGroup
-                                onValueChange={(value) =>
-                                  field.onChange(Number.parseInt(value))
-                                }
-                                value={String(field.value)}
-                                className='grid grid-cols-2 gap-4'
-                              >
-                                {getNameRuleOptions(t).map((option) => (
-                                  <div
-                                    key={option.value}
-                                    className='flex items-center space-x-2'
-                                  >
-                                    <RadioGroupItem
-                                      value={String(option.value)}
-                                      id={`rule-${option.value}`}
-                                    />
-                                    <Label
-                                      htmlFor={`rule-${option.value}`}
-                                      className='cursor-pointer font-normal'
+                                  </span>
+                                  {matchingSavedVendor ? (
+                                    <Button
+                                      type='button'
+                                      variant='outline'
+                                      size='sm'
+                                      className='h-6 px-2 text-xs'
+                                      onClick={() =>
+                                        form.setValue(
+                                          'vendor_id',
+                                          matchingSavedVendor.id,
+                                          { shouldDirty: true }
+                                        )
+                                      }
                                     >
-                                      {option.label}
-                                    </Label>
-                                  </div>
-                                ))}
-                              </RadioGroup>
-                            </FormControl>
-                            <FormDescription>
-                              {t(
-                                'Matching rules apply to metadata. Pricing is configured for each concrete model.'
+                                      {t('Use {{vendor}}', {
+                                        vendor: matchingSavedVendor.name,
+                                      })}
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      type='button'
+                                      variant='outline'
+                                      size='sm'
+                                      className='h-6 px-2 text-xs'
+                                      disabled={quickCreateVendor.isPending}
+                                      onClick={() =>
+                                        quickCreateVendor.mutate({
+                                          name: suggestedProvider.name,
+                                          icon: suggestedProvider.icon,
+                                        })
+                                      }
+                                    >
+                                      {t('Create & select {{vendor}}', {
+                                        vendor: suggestedProvider.name,
+                                      })}
+                                    </Button>
+                                  )}
+                                </div>
                               )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </SideDrawerSection>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                    {/* Endpoints Configuration */}
-                    <SideDrawerSection>
-                      <h3 className='text-sm font-semibold'>
-                        {t('Endpoints')}
-                      </h3>
+                        <FormField
+                          control={form.control}
+                          name='tags'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Tags')}</FormLabel>
+                              <FormControl>
+                                <TagInput
+                                  value={field.value || []}
+                                  onChange={field.onChange}
+                                  placeholder={t('Add tags...')}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Press Enter or comma to add tags')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </SideDrawerSection>
 
-                      <FormField
-                        control={form.control}
-                        name='endpoints'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Endpoint Configuration')}</FormLabel>
-                            <FormControl>
-                              <ModelEndpointsEditor
-                                value={field.value || ''}
-                                onChange={field.onChange}
-                              />
-                            </FormControl>
-                            <FormDescription>
-                              {t(
-                                'Define API endpoints for this model (JSON format)'
-                              )}
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </SideDrawerSection>
+                      {/* Matching Configuration */}
+                      <SideDrawerSection>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Matching Rules')}
+                        </h3>
 
-                    {/* Status & Sync */}
-                    <SideDrawerSection>
-                      <h3 className='text-sm font-semibold'>
-                        {t('Status & Sync')}
-                      </h3>
-
-                      <FormField
-                        control={form.control}
-                        name='status'
-                        render={({ field }) => (
-                          <FormItem className={sideDrawerSwitchItemClassName()}>
-                            <div className='flex flex-col gap-0.5'>
-                              <FormLabel className='text-base'>
-                                {t('Model square visibility')}
-                              </FormLabel>
+                        <FormField
+                          control={form.control}
+                          name='name_rule'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Name Rule')}</FormLabel>
+                              <FormControl>
+                                <RadioGroup
+                                  onValueChange={(value) =>
+                                    field.onChange(Number.parseInt(value))
+                                  }
+                                  value={String(field.value)}
+                                  className='grid grid-cols-2 gap-4'
+                                >
+                                  {getNameRuleOptions(t).map((option) => (
+                                    <div
+                                      key={option.value}
+                                      className='flex items-center space-x-2'
+                                    >
+                                      <RadioGroupItem
+                                        value={String(option.value)}
+                                        id={`rule-${option.value}`}
+                                      />
+                                      <Label
+                                        htmlFor={`rule-${option.value}`}
+                                        className='cursor-pointer font-normal'
+                                      >
+                                        {option.label}
+                                      </Label>
+                                    </div>
+                                  ))}
+                                </RadioGroup>
+                              </FormControl>
                               <FormDescription>
                                 {t(
-                                  'Allow listing when a channel is available and the user has group access. This does not change API access.'
+                                  'Matching rules apply to metadata. Pricing is configured for each concrete model.'
                                 )}
                               </FormDescription>
-                            </div>
-                            <FormControl>
-                              <Switch
-                                checked={field.value}
-                                onCheckedChange={field.onChange}
-                              />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </SideDrawerSection>
 
-                      <FormField
-                        control={form.control}
-                        name='sync_official'
-                        render={({ field }) => (
-                          <FormItem className={sideDrawerSwitchItemClassName()}>
-                            <div className='flex flex-col gap-0.5'>
-                              <FormLabel className='text-base'>
-                                {t('Allow metadata sync')}
+                      {/* Endpoints Configuration */}
+                      <SideDrawerSection>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Endpoints')}
+                        </h3>
+
+                        <FormField
+                          control={form.control}
+                          name='endpoints'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Endpoint Configuration')}
                               </FormLabel>
+                              <FormControl>
+                                <ModelEndpointsEditor
+                                  value={field.value || ''}
+                                  onChange={field.onChange}
+                                />
+                              </FormControl>
                               <FormDescription>
                                 {t(
-                                  'Allows selected fields to be overwritten after a sync preview. No automatic synchronization.'
+                                  'Define API endpoints for this model (JSON format)'
                                 )}
                               </FormDescription>
-                            </div>
-                            <FormControl>
-                              <Switch
-                                checked={field.value}
-                                onCheckedChange={field.onChange}
-                              />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                    </SideDrawerSection>
-                  </form>
-                </Form>
-              )}
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </SideDrawerSection>
+
+                      {/* Status & Sync */}
+                      <SideDrawerSection>
+                        <h3 className='text-sm font-semibold'>
+                          {t('Status & Sync')}
+                        </h3>
+
+                        <FormField
+                          control={form.control}
+                          name='status'
+                          render={({ field }) => (
+                            <FormItem
+                              className={sideDrawerSwitchItemClassName()}
+                            >
+                              <div className='flex flex-col gap-0.5'>
+                                <FormLabel className='text-base'>
+                                  {t('Model square visibility')}
+                                </FormLabel>
+                                <FormDescription>
+                                  {t(
+                                    'Allow listing when a channel is available and the user has group access. This does not change API access.'
+                                  )}
+                                </FormDescription>
+                              </div>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value}
+                                  onCheckedChange={field.onChange}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='sync_official'
+                          render={({ field }) => (
+                            <FormItem
+                              className={sideDrawerSwitchItemClassName()}
+                            >
+                              <div className='flex flex-col gap-0.5'>
+                                <FormLabel className='text-base'>
+                                  {t('Allow metadata sync')}
+                                </FormLabel>
+                                <FormDescription>
+                                  {t(
+                                    'Allows selected fields to be overwritten after a sync preview. No automatic synchronization.'
+                                  )}
+                                </FormDescription>
+                              </div>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value}
+                                  onCheckedChange={field.onChange}
+                                />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                      </SideDrawerSection>
+                    </form>
+                  </Form>
+                )}
               <SheetFooter className={sideDrawerFooterClassName('flex-wrap')}>
                 {form.formState.errors.root?.server?.message && (
                   <Alert
@@ -732,16 +1008,27 @@ export function ModelMutateDrawer(props: {
                 >
                   {t('Close')}
                 </Button>
+                {isDuplicating && canEditPricing && watchedNameRule === 0 && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    onClick={submitForm(true)}
+                    disabled={!canSubmit}
+                  >
+                    {t('Create & Edit Pricing')}
+                  </Button>
+                )}
                 <Button
                   form='model-form'
                   type='submit'
-                  disabled={
-                    isSubmitting ||
-                    modelQuery.isError ||
-                    (isEditing && modelQuery.isPending)
+                  className={
+                    isDuplicating && canEditPricing && watchedNameRule === 0
+                      ? 'col-span-2 sm:col-span-1'
+                      : undefined
                   }
+                  disabled={!canSubmit}
                 >
-                  {isSubmitting ? t('Saving...') : t('Save metadata')}
+                  {submitButtonLabel}
                 </Button>
               </SheetFooter>
             </>

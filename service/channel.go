@@ -64,7 +64,7 @@ func ResetChannelNotifyCooldownForTest() {
 }
 
 func consumeChannelNotifyCooldown(channelId int, cooldownMinutes int) bool {
-	if channelId <= 0 || cooldownMinutes <= 0 {
+	if channelId <= 0 {
 		return true
 	}
 	now := channelNotifyNow()
@@ -75,6 +75,9 @@ func consumeChannelNotifyCooldown(channelId int, cooldownMinutes int) bool {
 	defer channelNotifyCooldownMu.Unlock()
 
 	if lastSent, ok := channelNotifyLastSent[key]; ok {
+		if cooldownMinutes <= 0 {
+			return false
+		}
 		elapsed := now.Sub(lastSent)
 		if elapsed >= 0 && elapsed < window {
 			return false
@@ -82,6 +85,35 @@ func consumeChannelNotifyCooldown(channelId int, cooldownMinutes int) bool {
 	}
 	channelNotifyLastSent[key] = now
 	return true
+}
+
+func ClearChannelNotifyCooldown(channelId int) {
+	channelNotifyCooldownMu.Lock()
+	delete(channelNotifyLastSent, channelNotifyCooldownKey{db: model.DB, channelId: channelId})
+	channelNotifyCooldownMu.Unlock()
+}
+
+func ClearAllChannelNotifyCooldown() {
+	channelNotifyCooldownMu.Lock()
+	for key := range channelNotifyLastSent {
+		if key.db == model.DB {
+			delete(channelNotifyLastSent, key)
+		}
+	}
+	channelNotifyCooldownMu.Unlock()
+}
+
+func isChannelOutageAlreadyNotified(channel *model.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	info := channel.GetOtherInfo()
+	lastNotified := extractOtherInfoUnix(info, channelOtherInfoAlertNotifiedAt)
+	if lastNotified <= 0 {
+		return false
+	}
+	disabledAt := extractOtherInfoUnix(info, "status_time")
+	return disabledAt <= 0 || lastNotified >= disabledAt
 }
 
 func isCriticalChannelDisableReason(reason string) bool {
@@ -157,26 +189,46 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 		}
 		if channelError.IsMultiKey && channel != nil && channel.Status == common.ChannelStatusEnabled && reason != model.ChannelStatusReasonPluginNeedsLogin {
 			common.SysLog(common.LogText("channel %q (#%d) single key disabled while channel remains enabled, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
+		} else if channelHasBackupCoverage(channel) {
+			var groups []string
+			if channel != nil {
+				groups = channel.GetGroups()
+			}
+			RecordBackedUpChannelEvent(ChannelDailySummaryEvent{
+				ChannelID:   channelError.ChannelId,
+				ChannelName: channelError.ChannelName,
+				Groups:      groups,
+				Action:      "auto_disabled",
+				Reason:      reason,
+				OccurredAt:  channelNotifyNow().Unix(),
+			})
+			common.SysLog(common.LogText("channel %q (#%d) disabled with active backup channels, queued for daily 14:00 summary", channelError.ChannelName, channelError.ChannelId))
 		} else if !shouldNotifyChannelDisabled(channel, reason) {
 			common.SysLog(common.LogText("channel %q (#%d) disabled transiently with active backup channels, skipping disabled notification", channelError.ChannelName, channelError.ChannelId))
 		} else if monitorSetting := operation_setting.GetMonitorSetting(); monitorSetting.ChannelNotifyGraceMinutes > 0 {
 			common.SysLog(common.LogText("channel %q (#%d) disabled notification deferred to digest (%d min grace)", channelError.ChannelName, channelError.ChannelId, monitorSetting.ChannelNotifyGraceMinutes))
+		} else if monitorSetting.ChannelNotifyCooldownMinutes <= 0 && isChannelOutageAlreadyNotified(channel) {
+			common.SysLog(common.LogText("channel %q (#%d) disabled notification already sent for current outage", channelError.ChannelName, channelError.ChannelId))
 		} else if !consumeChannelNotifyCooldown(channelError.ChannelId, operation_setting.GetMonitorSetting().ChannelNotifyCooldownMinutes) {
 			common.SysLog(common.LogText("channel %q (#%d) disabled notification suppressed by cooldown", channelError.ChannelName, channelError.ChannelId))
 		} else {
+			now := channelNotifyNow()
 			item := ChannelAlertDigestItem{
 				ChannelID:   channelError.ChannelId,
 				ChannelName: channelError.ChannelName,
 				Reason:      reason,
-				DisabledAt:  channelNotifyNow().Unix(),
+				DisabledAt:  now.Unix(),
 			}
 			if channel != nil {
 				item.Groups = channel.GetGroups()
 				item.UncoveredModels = model.FindGroupModelsWithoutEnabledChannel(channel.GetGroups(), channel.GetModels(), channel.Id, 4)
 			}
-			NotifyChannelWatchersRich(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string, string) {
-				return RenderChannelDisabledEmail(lang, item, channelNotifyNow())
+			sentAdmins := NotifyChannelWatchersRich(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), func(lang string) (string, string, string) {
+				return RenderChannelDisabledEmail(lang, item, now)
 			})
+			if sentAdmins > 0 {
+				markChannelsDigestNotified([]int{channelError.ChannelId}, now)
+			}
 		}
 		if common.IsMasterNode && channel != nil {
 			scheduledPlugins.disabled(channel, channelError.UsingKey, time.Now())
@@ -190,6 +242,30 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
 		monitorSetting := operation_setting.GetMonitorSetting()
+		channelRecovered := false
+		var recoveredChannel *model.Channel
+		if channel, err := model.GetChannelById(channelId, true); err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled {
+			channelRecovered = true
+			recoveredChannel = channel
+		}
+		if monitorSetting.ChannelNotifyCooldownMinutes <= 0 && channelRecovered {
+			ClearChannelNotifyCooldown(channelId)
+		}
+		if channelHasBackupCoverage(recoveredChannel) {
+			var groups []string
+			if recoveredChannel != nil {
+				groups = recoveredChannel.GetGroups()
+			}
+			RecordBackedUpChannelEvent(ChannelDailySummaryEvent{
+				ChannelID:   channelId,
+				ChannelName: channelName,
+				Groups:      groups,
+				Action:      "auto_enabled",
+				OccurredAt:  channelNotifyNow().Unix(),
+			})
+			common.SysLog(common.LogText("channel %q (#%d) re-enabled with active backup channels, queued for daily 14:00 summary", channelName, channelId))
+			return
+		}
 		if !monitorSetting.ChannelNotifyOnEnable {
 			common.SysLog(common.LogText("channel %q (#%d) re-enabled, skipping recovery notification", channelName, channelId))
 			return
@@ -201,6 +277,9 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 		NotifyChannelWatchersRich(formatNotifyType(channelId, common.ChannelStatusEnabled), func(lang string) (string, string, string) {
 			return RenderChannelEnabledEmail(lang, channelName, channelId, channelNotifyNow())
 		})
+		if monitorSetting.ChannelNotifyCooldownMinutes <= 0 && channelRecovered {
+			ClearChannelNotifyCooldown(channelId)
+		}
 	}
 }
 

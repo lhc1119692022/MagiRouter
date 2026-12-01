@@ -6,7 +6,7 @@ type IconSandaiProps = SVGProps<SVGSVGElement> & {
 
 // Official Sand.ai mark from https://sand.ai/migrated/assets/svg/favicon.svg
 export function IconSandai(props: IconSandaiProps) {
-  const { size = 20, ...svgProps } = props
+  const { size = 20, style, ...svgProps } = props
 
   return (
     <svg
@@ -15,6 +15,7 @@ export function IconSandai(props: IconSandaiProps) {
       width={size}
       height={size}
       fill='none'
+      style={{ flex: 'none', lineHeight: 1, ...style }}
       {...svgProps}
     >
       <path

@@ -401,4 +401,80 @@ describe('request policy settings', () => {
       )
     )
   })
+
+  it('keeps availability checks separate from sampled 3-day quality reports', async () => {
+    await renderPolicies('/system-settings/request-policies/health')
+
+    const availabilitySwitch = await screen.findByRole('switch', {
+      name: 'Enable availability checks',
+    })
+    const qualitySwitch = screen.getByRole('switch', {
+      name: 'Enable sampled quality reports',
+    })
+    expect(availabilitySwitch).toBeChecked()
+    expect(qualitySwitch).not.toBeChecked()
+    expect(
+      screen.queryByRole('combobox', { name: 'Quality report frequency' })
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(qualitySwitch)
+    fireEvent.change(screen.getByLabelText('Quality sample rate (%)'), {
+      target: { value: '20' },
+    })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Long-context and cache behavior' })
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            'monitor_setting.llm_quality_enabled': 'true',
+            'monitor_setting.llm_quality_sample_percent': '20',
+            'monitor_setting.llm_quality_suites':
+              'short,agent,group_routing,config_health',
+          },
+        }
+      )
+    )
+  })
+
+  it('lets administrators tune and suppress availability alert emails', async () => {
+    await renderPolicies('/system-settings/request-policies/health')
+
+    await userEvent.click(
+      await screen.findByRole('switch', {
+        name: 'Email persistent availability failures',
+      })
+    )
+    fireEvent.change(
+      screen.getByLabelText('Unavailable model email threshold'),
+      { target: { value: '3' } }
+    )
+    fireEvent.change(
+      screen.getByLabelText('Consecutive failed checks before email'),
+      { target: { value: '4' } }
+    )
+    fireEvent.change(
+      screen.getByLabelText('Availability email cooldown (minutes)'),
+      { target: { value: '720' } }
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            'monitor_setting.llm_probe_alert_mail_enabled': 'false',
+            'monitor_setting.llm_probe_alert_failure_threshold': '3',
+            'monitor_setting.llm_probe_alert_consecutive_failures': '4',
+            'monitor_setting.llm_probe_alert_failure_cooldown_minutes': '720',
+          },
+        }
+      )
+    )
+  })
 })

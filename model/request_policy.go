@@ -63,7 +63,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_model_strategy", "monitor_setting.channel_test_sample_percent", "monitor_setting.channel_test_exclude_models", "monitor_setting.channel_test_idle_minutes", "monitor_setting.channel_test_passive_fallback_minutes", "monitor_setting.consecutive_failure_disable_threshold", "monitor_setting.recovery_backoff_max_minutes", "monitor_setting.channel_notify_only_critical", "monitor_setting.channel_notify_on_enable", "monitor_setting.channel_notify_cooldown_minutes", "monitor_setting.channel_notify_grace_minutes", "monitor_setting.prompt_injection_exclude_groups", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_model_strategy", "monitor_setting.channel_test_sample_percent", "monitor_setting.channel_test_exclude_models", "monitor_setting.channel_test_idle_minutes", "monitor_setting.channel_test_passive_fallback_minutes", "monitor_setting.consecutive_failure_disable_threshold", "monitor_setting.recovery_backoff_max_minutes", "monitor_setting.channel_notify_only_critical", "monitor_setting.channel_notify_on_enable", "monitor_setting.channel_notify_cooldown_minutes", "monitor_setting.channel_notify_grace_minutes", "monitor_setting.prompt_injection_exclude_groups", "monitor_setting.llm_probe_enabled", "monitor_setting.llm_probe_interval_minutes", "monitor_setting.llm_quality_enabled", "monitor_setting.llm_quality_frequency", "monitor_setting.llm_quality_sample_percent", "monitor_setting.llm_probe_alert_mail_enabled", "monitor_setting.llm_probe_alert_failure_threshold", "monitor_setting.llm_probe_alert_consecutive_failures", "monitor_setting.llm_probe_alert_failure_cooldown_minutes", "monitor_setting.llm_quality_report_email_enabled", "monitor_setting.llm_quality_suites", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -137,7 +137,7 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		return nil, err
 	}
 	snapshot.DisableKeywords = strings.Split(raw["AutomaticDisableKeywords"], "\n")
-	for _, key := range []string{"AutomaticEnableChannelEnabled", "monitor_setting.auto_test_channel_enabled", "monitor_setting.channel_notify_only_critical", "monitor_setting.channel_notify_on_enable"} {
+	for _, key := range []string{"AutomaticEnableChannelEnabled", "monitor_setting.auto_test_channel_enabled", "monitor_setting.channel_notify_only_critical", "monitor_setting.channel_notify_on_enable", "monitor_setting.llm_probe_enabled", "monitor_setting.llm_quality_enabled", "monitor_setting.llm_probe_alert_mail_enabled", "monitor_setting.llm_quality_report_email_enabled"} {
 		if _, err := strconv.ParseBool(raw[key]); err != nil {
 			return nil, fmt.Errorf("invalid boolean: %s", key)
 		}
@@ -170,6 +170,27 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		return nil, err
 	}
 	if err := operation_setting.ValidatePromptInjectionExcludeGroups(raw["monitor_setting.prompt_injection_exclude_groups"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMProbeIntervalMinutes(raw["monitor_setting.llm_probe_interval_minutes"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMQualityFrequency(raw["monitor_setting.llm_quality_frequency"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMQualitySamplePercent(raw["monitor_setting.llm_quality_sample_percent"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMProbeAlertFailureThreshold(raw["monitor_setting.llm_probe_alert_failure_threshold"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMProbeAlertConsecutiveFailures(raw["monitor_setting.llm_probe_alert_consecutive_failures"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMProbeAlertFailureCooldownMinutes(raw["monitor_setting.llm_probe_alert_failure_cooldown_minutes"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateLLMQualitySuites(raw["monitor_setting.llm_quality_suites"]); err != nil {
 		return nil, err
 	}
 	if len(raw["monitor_setting.channel_test_exclude_models"]) > 2000 {

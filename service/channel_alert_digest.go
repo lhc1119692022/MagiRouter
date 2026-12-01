@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,16 +16,32 @@ import (
 )
 
 const (
-	channelAlertDigestLastSentOptionKey = "channel_alert_digest.last_sent_at"
-	channelOtherInfoAlertNotifiedAt     = "alert_notified_at"
+	channelAlertDigestLastSentOptionKey      = "channel_alert_digest.last_sent_at"
+	channelDailySummaryEventsOptionKey       = "channel_daily_summary.events"
+	channelDailySummaryLastSentDateOptionKey = "channel_daily_summary.last_sent_date"
+	channelDailySummarySendHour              = 14
+	channelDailySummaryMaxEvents             = 500
+	channelOtherInfoAlertNotifiedAt          = model.ChannelOtherInfoAlertNotifiedAt
 )
 
+var beijingLocation = time.FixedZone("Asia/Shanghai", 8*3600)
+
+type ChannelDailySummaryEvent struct {
+	ChannelID   int      `json:"channel_id"`
+	ChannelName string   `json:"channel_name"`
+	Groups      []string `json:"groups,omitempty"`
+	Action      string   `json:"action"`
+	Reason      string   `json:"reason,omitempty"`
+	OccurredAt  int64    `json:"occurred_at"`
+}
+
 type ChannelAlertDigestSummary struct {
-	CheckedDisabled int `json:"checked_disabled"`
-	PendingGrace    int `json:"pending_grace"`
-	Eligible        int `json:"eligible"`
-	Notified        int `json:"notified"`
-	Suppressed      int `json:"suppressed"`
+	CheckedDisabled      int `json:"checked_disabled"`
+	PendingGrace         int `json:"pending_grace"`
+	Eligible             int `json:"eligible"`
+	Notified             int `json:"notified"`
+	Suppressed           int `json:"suppressed"`
+	DailySummaryNotified int `json:"daily_summary_notified"`
 }
 
 var (
@@ -110,9 +127,130 @@ func markChannelsDigestNotified(channelIDs []int, now time.Time) {
 	}
 }
 
-// RunChannelAlertDigest inspects currently auto-disabled channels and sends at
-// most one consolidated visual summary email per cooldown window for channels
-// that remained unhealthy past the flapping grace period.
+func channelHasBackupCoverage(channel *model.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	uncovered := model.FindGroupModelsWithoutEnabledChannel(channel.GetGroups(), channel.GetModels(), channel.Id, 1)
+	return len(uncovered) == 0
+}
+
+func readBackedUpChannelEventsLocked() []ChannelDailySummaryEvent {
+	if model.DB == nil {
+		return nil
+	}
+	var opt model.Option
+	if err := model.DB.Where("key = ?", channelDailySummaryEventsOptionKey).First(&opt).Error; err != nil {
+		return nil
+	}
+	raw := strings.TrimSpace(opt.Value)
+	if raw == "" {
+		return nil
+	}
+	var events []ChannelDailySummaryEvent
+	if err := json.Unmarshal([]byte(raw), &events); err != nil {
+		return nil
+	}
+	return events
+}
+
+func saveBackedUpChannelEventsLocked(events []ChannelDailySummaryEvent) {
+	if model.DB == nil {
+		return
+	}
+	if len(events) > channelDailySummaryMaxEvents {
+		events = events[len(events)-channelDailySummaryMaxEvents:]
+	}
+	encoded, err := json.Marshal(events)
+	if err != nil {
+		return
+	}
+	opt := model.Option{Key: channelDailySummaryEventsOptionKey, Value: string(encoded)}
+	_ = model.DB.Save(&opt).Error
+}
+
+func RecordBackedUpChannelEvent(event ChannelDailySummaryEvent) {
+	if model.DB == nil || event.ChannelID <= 0 {
+		return
+	}
+	channelAlertDigestMu.Lock()
+	defer channelAlertDigestMu.Unlock()
+	events := readBackedUpChannelEventsLocked()
+	events = append(events, event)
+	saveBackedUpChannelEventsLocked(events)
+}
+
+func readBackedUpDailySummaryLastSentDateLocked() string {
+	if model.DB == nil {
+		return ""
+	}
+	var opt model.Option
+	if err := model.DB.Where("key = ?", channelDailySummaryLastSentDateOptionKey).First(&opt).Error; err != nil {
+		return ""
+	}
+	return strings.TrimSpace(opt.Value)
+}
+
+func recordBackedUpDailySummaryLastSentDateLocked(dateKey string) {
+	if model.DB == nil {
+		return
+	}
+	opt := model.Option{Key: channelDailySummaryLastSentDateOptionKey, Value: dateKey}
+	_ = model.DB.Save(&opt).Error
+}
+
+func runBackedUpChannelDailySummary(now time.Time, backedUpDisabled []ChannelAlertDigestItem) int {
+	localNow := now.In(beijingLocation)
+	if localNow.Hour() < channelDailySummarySendHour {
+		return 0
+	}
+	todayKey := localNow.Format("2006-01-02")
+
+	channelAlertDigestMu.Lock()
+	lastDate := readBackedUpDailySummaryLastSentDateLocked()
+	if lastDate == todayKey {
+		channelAlertDigestMu.Unlock()
+		return 0
+	}
+	events := readBackedUpChannelEventsLocked()
+	if len(events) == 0 && len(backedUpDisabled) == 0 {
+		recordBackedUpDailySummaryLastSentDateLocked(todayKey)
+		channelAlertDigestMu.Unlock()
+		return 0
+	}
+	channelAlertDigestMu.Unlock()
+
+	sentAdmins := NotifyChannelWatchersRich(dto.NotifyTypeChannelDigest, func(lang string) (string, string, string) {
+		return RenderBackedUpChannelDailySummaryEmail(lang, events, backedUpDisabled, now)
+	})
+
+	channelAlertDigestMu.Lock()
+	recordBackedUpDailySummaryLastSentDateLocked(todayKey)
+	if sentAdmins > 0 {
+		currentEvents := readBackedUpChannelEventsLocked()
+		remaining := make([]ChannelDailySummaryEvent, 0)
+		cutoff := now.Unix()
+		for _, ev := range currentEvents {
+			if ev.OccurredAt > cutoff {
+				remaining = append(remaining, ev)
+			}
+		}
+		saveBackedUpChannelEventsLocked(remaining)
+	}
+	channelAlertDigestMu.Unlock()
+
+	if sentAdmins > 0 {
+		if len(events) > 0 {
+			return len(events)
+		}
+		return len(backedUpDisabled)
+	}
+	return 0
+}
+
+// RunChannelAlertDigest inspects currently auto-disabled channels and sends:
+// 1. Urgent alerts for channels without backup coverage (per-channel cooldown, default 1440m).
+// 2. One consolidated daily summary at 14:00 Asia/Shanghai for backed-up channel disable/enable events.
 func RunChannelAlertDigest(ctx context.Context) (ChannelAlertDigestSummary, error) {
 	summary := ChannelAlertDigestSummary{}
 	if model.DB == nil {
@@ -125,13 +263,6 @@ func RunChannelAlertDigest(ctx context.Context) (ChannelAlertDigestSummary, erro
 	now := channelNotifyNow()
 	nowUnix := now.Unix()
 
-	if cooldownMinutes > 0 {
-		lastDigest := readGlobalDigestLastSentAt()
-		if !lastDigest.IsZero() && now.Sub(lastDigest) >= 0 && now.Sub(lastDigest) < time.Duration(cooldownMinutes)*time.Minute {
-			return summary, nil
-		}
-	}
-
 	var disabledChannels []*model.Channel
 	if err := model.DB.WithContext(ctx).
 		Where("status = ?", common.ChannelStatusAutoDisabled).
@@ -140,14 +271,12 @@ func RunChannelAlertDigest(ctx context.Context) (ChannelAlertDigestSummary, erro
 		return summary, err
 	}
 	summary.CheckedDisabled = len(disabledChannels)
-	if len(disabledChannels) == 0 {
-		return summary, nil
-	}
 
 	graceSeconds := int64(graceMinutes) * 60
 	cooldownSeconds := int64(cooldownMinutes) * 60
-	items := make([]ChannelAlertDigestItem, 0, len(disabledChannels))
-	notifiedIDs := make([]int, 0, len(disabledChannels))
+	urgentItems := make([]ChannelAlertDigestItem, 0, len(disabledChannels))
+	urgentNotifiedIDs := make([]int, 0, len(disabledChannels))
+	backedUpDisabled := make([]ChannelAlertDigestItem, 0)
 
 	for _, ch := range disabledChannels {
 		if ch == nil {
@@ -159,6 +288,24 @@ func RunChannelAlertDigest(ctx context.Context) (ChannelAlertDigestSummary, erro
 		if disabledAt <= 0 {
 			disabledAt = ch.TestTime
 		}
+		var disabledFor time.Duration
+		if disabledAt > 0 && nowUnix >= disabledAt {
+			disabledFor = time.Duration(nowUnix-disabledAt) * time.Second
+		}
+		uncoveredNames := model.FindGroupModelsWithoutEnabledChannel(ch.GetGroups(), ch.GetModels(), ch.Id, 4)
+		item := ChannelAlertDigestItem{
+			ChannelID:       ch.Id,
+			ChannelName:     ch.Name,
+			Groups:          ch.GetGroups(),
+			Reason:          reason,
+			DisabledAt:      disabledAt,
+			DisabledFor:     disabledFor,
+			UncoveredModels: uncoveredNames,
+		}
+		if len(uncoveredNames) == 0 {
+			backedUpDisabled = append(backedUpDisabled, item)
+			continue
+		}
 		if disabledAt > 0 && graceSeconds > 0 && nowUnix-disabledAt < graceSeconds {
 			summary.PendingGrace++
 			continue
@@ -167,53 +314,37 @@ func RunChannelAlertDigest(ctx context.Context) (ChannelAlertDigestSummary, erro
 			summary.Suppressed++
 			continue
 		}
+		lastNotified := extractOtherInfoUnix(info, channelOtherInfoAlertNotifiedAt)
 		if cooldownSeconds > 0 {
-			lastNotified := extractOtherInfoUnix(info, channelOtherInfoAlertNotifiedAt)
 			if lastNotified > 0 && nowUnix-lastNotified < cooldownSeconds {
 				summary.Suppressed++
 				continue
 			}
+		} else if lastNotified > 0 && (disabledAt <= 0 || lastNotified >= disabledAt) {
+			summary.Suppressed++
+			continue
 		}
 
-		uncoveredNames := model.FindGroupModelsWithoutEnabledChannel(ch.GetGroups(), ch.GetModels(), ch.Id, 4)
+		urgentItems = append(urgentItems, item)
+		urgentNotifiedIDs = append(urgentNotifiedIDs, ch.Id)
+	}
 
-		var disabledFor time.Duration
-		if disabledAt > 0 && nowUnix >= disabledAt {
-			disabledFor = time.Duration(nowUnix-disabledAt) * time.Second
-		}
-		items = append(items, ChannelAlertDigestItem{
-			ChannelID:       ch.Id,
-			ChannelName:     ch.Name,
-			Groups:          ch.GetGroups(),
-			Reason:          reason,
-			DisabledAt:      disabledAt,
-			DisabledFor:     disabledFor,
-			UncoveredModels: uncoveredNames,
+	summary.Eligible = len(urgentItems)
+	if len(urgentItems) > 0 {
+		sort.Slice(urgentItems, func(i, j int) bool {
+			return urgentItems[i].DisabledFor > urgentItems[j].DisabledFor
 		})
-		notifiedIDs = append(notifiedIDs, ch.Id)
-	}
 
-	summary.Eligible = len(items)
-	if len(items) == 0 {
-		return summary, nil
-	}
-
-	sort.Slice(items, func(i, j int) bool {
-		iNoBackup := len(items[i].UncoveredModels) > 0
-		jNoBackup := len(items[j].UncoveredModels) > 0
-		if iNoBackup != jNoBackup {
-			return iNoBackup
+		sentAdmins := NotifyChannelWatchersRich(dto.NotifyTypeChannelDigest, func(lang string) (string, string, string) {
+			return RenderChannelAlertDigestEmail(lang, urgentItems, graceMinutes, cooldownMinutes, now)
+		})
+		if sentAdmins > 0 {
+			summary.Notified = len(urgentItems)
+			recordGlobalDigestLastSentAt(now)
+			markChannelsDigestNotified(urgentNotifiedIDs, now)
 		}
-		return items[i].DisabledFor > items[j].DisabledFor
-	})
-
-	sentAdmins := NotifyChannelWatchersRich(dto.NotifyTypeChannelDigest, func(lang string) (string, string, string) {
-		return RenderChannelAlertDigestEmail(lang, items, graceMinutes, cooldownMinutes, now)
-	})
-	if sentAdmins > 0 {
-		summary.Notified = len(items)
-		recordGlobalDigestLastSentAt(now)
-		markChannelsDigestNotified(notifiedIDs, now)
 	}
+
+	summary.DailySummaryNotified = runBackedUpChannelDailySummary(now, backedUpDisabled)
 	return summary, nil
 }

@@ -335,9 +335,15 @@ func ListModels(c *gin.Context, modelType int) {
 }
 
 func ChannelListModels(c *gin.Context) {
+	configuredModels, err := model.GetConfiguredModelNames()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	c.JSON(200, gin.H{
-		"success": true,
-		"data":    openAIModels,
+		"success":           true,
+		"data":              openAIModels,
+		"configured_models": configuredModels,
 	})
 }
 

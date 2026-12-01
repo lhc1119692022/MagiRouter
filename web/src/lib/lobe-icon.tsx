@@ -55,6 +55,13 @@ const CUSTOM_ICONS: Record<string, ComponentType<{ size?: number }>> = {
   Wan: IconWan,
 }
 
+const CUSTOM_ICON_ALIASES: Record<string, ComponentType<{ size?: number }>> = {
+  sandai: IconSandai,
+  'sand.ai': IconSandai,
+  'sand-ai': IconSandai,
+  'sand ai': IconSandai,
+}
+
 const ICON_METADATA = new Map(toc.map((icon) => [icon.id, icon]))
 const ICON_VARIANTS = {
   Avatar: 'hasAvatar',
@@ -140,7 +147,10 @@ export function getLobeIcon(
 
   const segments = trimmedName.split('.')
   const baseKey = segments[0]
-  const CustomIcon = CUSTOM_ICONS[baseKey]
+  const CustomIcon =
+    CUSTOM_ICONS[baseKey] ??
+    CUSTOM_ICON_ALIASES[trimmedName.toLowerCase()] ??
+    CUSTOM_ICON_ALIASES[baseKey.toLowerCase()]
   if (CustomIcon) return <CustomIcon size={size} />
 
   const metadata = ICON_METADATA.get(baseKey)

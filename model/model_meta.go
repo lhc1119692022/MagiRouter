@@ -216,6 +216,35 @@ func GetConfiguredModelChannels() (map[string][]int, error) {
 	return configured, nil
 }
 
+// GetConfiguredModelNames returns concrete model names configured in model
+// metadata (exact rules) or on any channel, deduplicated and sorted.
+func GetConfiguredModelNames() ([]string, error) {
+	if DB == nil {
+		return []string{}, nil
+	}
+	var exactNames []string
+	if err := DB.Model(&Model{}).Where("name_rule = ?", NameRuleExact).Pluck("model_name", &exactNames).Error; err != nil {
+		return nil, err
+	}
+	configuredChannels, err := GetConfiguredModelChannels()
+	if err != nil {
+		return nil, err
+	}
+	nameSet := make(map[string]struct{}, len(exactNames)+len(configuredChannels))
+	for _, name := range normalizeLookupValues(exactNames) {
+		nameSet[name] = struct{}{}
+	}
+	for name := range configuredChannels {
+		nameSet[name] = struct{}{}
+	}
+	names := make([]string, 0, len(nameSet))
+	for name := range nameSet {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 // SearchModelsWithChannels augments metadata with concrete configured names.
 // Synthetic rows never persist and never affect the public pricing catalog.
 func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offset, limit int) ([]*Model, int64, error) {

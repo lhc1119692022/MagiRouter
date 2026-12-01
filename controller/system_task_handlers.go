@@ -259,7 +259,7 @@ type channelAlertDigestHandler struct{}
 func (channelAlertDigestHandler) Type() string { return model.SystemTaskTypeChannelAlertDigest }
 
 func (channelAlertDigestHandler) Enabled() bool {
-	return operation_setting.GetMonitorSetting().ChannelNotifyGraceMinutes > 0
+	return true
 }
 
 func (channelAlertDigestHandler) Interval() time.Duration { return 15 * time.Minute }

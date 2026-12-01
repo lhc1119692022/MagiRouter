@@ -131,8 +131,14 @@ describe('Lobe icons', () => {
       'width',
       '24'
     )
-    const sandai = render(getLobeIcon('SandAI', 22))
-    expect(sandai.container.querySelector('svg')).toHaveAttribute('width', '22')
+    for (const iconKey of ['SandAI', 'SandAI.Color', 'Sand.ai', 'sandai']) {
+      const rendered = render(getLobeIcon(iconKey, 22))
+      const svg = rendered.container.querySelector('svg')
+      expect(svg).toHaveAttribute('width', '22')
+      expect(svg).toHaveAttribute('height', '22')
+      expect(svg).toHaveAttribute('viewBox', '0 0 320 320')
+      rendered.unmount()
+    }
     expect(getLobeIconNames()).toEqual(
       expect.arrayContaining([
         'OpenAI',

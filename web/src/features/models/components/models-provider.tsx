@@ -34,6 +34,7 @@ import type {
 type DialogType =
   | 'create-model'
   | 'update-model'
+  | 'duplicate-model'
   | 'price-model'
   | 'create-vendor'
   | 'vendors'

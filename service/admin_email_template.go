@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -646,7 +647,12 @@ func RenderChannelAlertDigestEmail(lang string, items []ChannelAlertDigestItem, 
 			BodyHTML:   renderChannelItemsTableHTML(items, true),
 			ActionText: "前往渠道管理查看",
 			ActionPath: "/channels",
-			FooterNote: fmt.Sprintf("汇总频率：每 %s 最多推送一次；短时波动（%s 内自动恢复）不发邮件。", formatMinutesLabel(cooldownMinutes, true), formatMinutesLabel(graceMinutes, true)),
+			FooterNote: func() string {
+				if cooldownMinutes <= 0 {
+					return fmt.Sprintf("提醒策略：无备用渠道故障恢复前仅提醒一次；短时波动（%s 内自动恢复）不发邮件。", formatMinutesLabel(graceMinutes, true))
+				}
+				return fmt.Sprintf("提醒策略：无备用渠道同一对象每 %s 最多提醒一次；短时波动（%s 内自动恢复）不发邮件。", formatMinutesLabel(cooldownMinutes, true), formatMinutesLabel(graceMinutes, true))
+			}(),
 		}
 	} else {
 		badge := "Health Digest"
@@ -674,7 +680,200 @@ func RenderChannelAlertDigestEmail(lang string, items []ChannelAlertDigestItem, 
 			BodyHTML:   renderChannelItemsTableHTML(items, false),
 			ActionText: "Open Channel Management",
 			ActionPath: "/channels",
-			FooterNote: fmt.Sprintf("Digest cadence: at most once every %s; transient outages recovering within %s are suppressed.", formatMinutesLabel(cooldownMinutes, false), formatMinutesLabel(graceMinutes, false)),
+			FooterNote: func() string {
+				if cooldownMinutes <= 0 {
+					return fmt.Sprintf("Alert policy: no-backup channel outages notify once until recovery; transient outages recovering within %s are suppressed.", formatMinutesLabel(graceMinutes, false))
+				}
+				return fmt.Sprintf("Alert policy: at most once every %s per no-backup channel; transient outages recovering within %s are suppressed.", formatMinutesLabel(cooldownMinutes, false), formatMinutesLabel(graceMinutes, false))
+			}(),
+		}
+	}
+
+	htmlBody = RenderAdminMonitorEmail(spec)
+	return subject, plainText, htmlBody
+}
+
+func RenderBackedUpChannelDailySummaryEmail(lang string, events []ChannelDailySummaryEvent, disabledItems []ChannelAlertDigestItem, now time.Time) (subject, plainText, htmlBody string) {
+	zh := isChineseLang(lang)
+	systemName, _, _ := adminEmailSystemMeta()
+
+	type channelRollup struct {
+		ChannelID      int
+		ChannelName    string
+		Groups         []string
+		DisabledCount  int
+		EnabledCount   int
+		StillDisabled  bool
+		DisabledFor    time.Duration
+		LatestReason   string
+		LatestOccurred int64
+	}
+
+	rollups := make(map[int]*channelRollup)
+	getRollup := func(id int, name string, groups []string) *channelRollup {
+		r, ok := rollups[id]
+		if !ok {
+			r = &channelRollup{ChannelID: id, ChannelName: name, Groups: groups}
+			rollups[id] = r
+		} else {
+			if r.ChannelName == "" && name != "" {
+				r.ChannelName = name
+			}
+			if len(r.Groups) == 0 && len(groups) > 0 {
+				r.Groups = groups
+			}
+		}
+		return r
+	}
+
+	totalDisabledEvents := 0
+	totalEnabledEvents := 0
+	for _, ev := range events {
+		r := getRollup(ev.ChannelID, ev.ChannelName, ev.Groups)
+		switch ev.Action {
+		case "auto_disabled":
+			r.DisabledCount++
+			totalDisabledEvents++
+		case "auto_enabled":
+			r.EnabledCount++
+			totalEnabledEvents++
+		}
+		if ev.OccurredAt >= r.LatestOccurred {
+			r.LatestOccurred = ev.OccurredAt
+			if strings.TrimSpace(ev.Reason) != "" {
+				r.LatestReason = ev.Reason
+			}
+		}
+	}
+	for _, item := range disabledItems {
+		r := getRollup(item.ChannelID, item.ChannelName, item.Groups)
+		r.StillDisabled = true
+		r.DisabledFor = item.DisabledFor
+		if strings.TrimSpace(item.Reason) != "" {
+			r.LatestReason = item.Reason
+		}
+	}
+
+	ordered := make([]*channelRollup, 0, len(rollups))
+	for _, r := range rollups {
+		ordered = append(ordered, r)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].StillDisabled != ordered[j].StillDisabled {
+			return ordered[i].StillDisabled
+		}
+		if ordered[i].DisabledCount != ordered[j].DisabledCount {
+			return ordered[i].DisabledCount > ordered[j].DisabledCount
+		}
+		return ordered[i].ChannelID < ordered[j].ChannelID
+	})
+
+	if zh {
+		subject = fmt.Sprintf("[%s] 渠道每日状态总结（有备用兜底：%d 个渠道有变动）", systemName, len(ordered))
+	} else {
+		subject = fmt.Sprintf("[%s] Daily Backed-Up Channel Summary (%d channel(s))", systemName, len(ordered))
+	}
+
+	var textBuilder strings.Builder
+	if zh {
+		textBuilder.WriteString(fmt.Sprintf("以下为近 24 小时有备用渠道兜底的单渠道自动禁用/恢复汇总（共涉及 %d 个渠道，禁用 %d 次，恢复 %d 次，当前仍禁用 %d 个）：\n", len(ordered), totalDisabledEvents, totalEnabledEvents, len(disabledItems)))
+	} else {
+		textBuilder.WriteString(fmt.Sprintf("Daily summary of backed-up channel auto-disable/recovery events (%d channel(s), %d disable(s), %d recovery(s), %d still disabled):\n", len(ordered), totalDisabledEvents, totalEnabledEvents, len(disabledItems)))
+	}
+
+	var cardsBuilder strings.Builder
+	for _, r := range ordered {
+		groupLabel := strings.Join(r.Groups, ", ")
+		if groupLabel == "" {
+			groupLabel = "-"
+		}
+		causeText := "-"
+		if strings.TrimSpace(r.LatestReason) != "" {
+			causeText = SummarizeChannelError(r.LatestReason, zh).ShortCause
+		}
+		if zh {
+			statusText := "已恢复"
+			statusBg, statusFg := "#ECFDF5", "#047857"
+			if r.StillDisabled {
+				statusText = fmt.Sprintf("仍禁用（%s）", formatDurationHuman(r.DisabledFor, true))
+				statusBg, statusFg = "#FFFBEB", "#B45309"
+			}
+			textBuilder.WriteString(fmt.Sprintf("- %s (#%d) [%s] 禁用 %d 次 / 恢复 %d 次 | 分组: %s | 原因: %s\n", r.ChannelName, r.ChannelID, statusText, r.DisabledCount, r.EnabledCount, groupLabel, causeText))
+			cardsBuilder.WriteString(fmt.Sprintf(
+				`<div style="border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:10px;background-color:#FFFFFF;">`+
+					`<div style="font-size:14px;font-weight:700;color:#111827;">%s <span style="color:#6B7280;font-weight:500;">#%d</span> `+
+					`<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:%s;color:%s;">%s</span></div>`+
+					`<div style="margin-top:6px;font-size:12px;color:#4B5563;">分组：%s · 自动禁用 %d 次 · 自动恢复 %d 次</div>`+
+					`<div style="margin-top:4px;font-size:12px;color:#6B7280;">最近原因：%s</div>`+
+					`</div>`,
+				html.EscapeString(r.ChannelName), r.ChannelID, statusBg, statusFg, html.EscapeString(statusText),
+				html.EscapeString(groupLabel), r.DisabledCount, r.EnabledCount, html.EscapeString(causeText),
+			))
+		} else {
+			statusText := "Recovered"
+			statusBg, statusFg := "#ECFDF5", "#047857"
+			if r.StillDisabled {
+				statusText = fmt.Sprintf("Still disabled (%s)", formatDurationHuman(r.DisabledFor, false))
+				statusBg, statusFg = "#FFFBEB", "#B45309"
+			}
+			textBuilder.WriteString(fmt.Sprintf("- %s (#%d) [%s] disabled %d / enabled %d | groups: %s | reason: %s\n", r.ChannelName, r.ChannelID, statusText, r.DisabledCount, r.EnabledCount, groupLabel, causeText))
+			cardsBuilder.WriteString(fmt.Sprintf(
+				`<div style="border:1px solid #E5E7EB;border-radius:10px;padding:12px 14px;margin-bottom:10px;background-color:#FFFFFF;">`+
+					`<div style="font-size:14px;font-weight:700;color:#111827;">%s <span style="color:#6B7280;font-weight:500;">#%d</span> `+
+					`<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:%s;color:%s;">%s</span></div>`+
+					`<div style="margin-top:6px;font-size:12px;color:#4B5563;">Groups: %s · Disabled %d · Recovered %d</div>`+
+					`<div style="margin-top:4px;font-size:12px;color:#6B7280;">Latest reason: %s</div>`+
+					`</div>`,
+				html.EscapeString(r.ChannelName), r.ChannelID, statusBg, statusFg, html.EscapeString(statusText),
+				html.EscapeString(groupLabel), r.DisabledCount, r.EnabledCount, html.EscapeString(causeText),
+			))
+		}
+	}
+
+	plainText = strings.TrimSpace(textBuilder.String())
+	tone := AdminEmailToneInfo
+	if len(disabledItems) > 0 {
+		tone = AdminEmailToneWarning
+	}
+
+	var spec AdminMonitorEmailSpec
+	if zh {
+		spec = AdminMonitorEmailSpec{
+			Lang:      lang,
+			Tone:      tone,
+			Badge:     "每日 14:00 汇总",
+			Title:     fmt.Sprintf("有备用渠道状态总结（%d 个渠道）", len(ordered)),
+			Lead:      "以下渠道在自动禁用或恢复期间均有其他可用备用渠道兜底，未影响线上请求，统一于每日下午 14:00 总结发送一次。",
+			CheckedAt: now,
+			KPIs: []AdminEmailKPI{
+				{Label: "涉及渠道", Value: fmt.Sprintf("%d", len(ordered)), Tone: AdminEmailToneInfo},
+				{Label: "仍处于禁用", Value: fmt.Sprintf("%d", len(disabledItems)), Tone: tone},
+				{Label: "24h 自动禁用", Value: fmt.Sprintf("%d 次", totalDisabledEvents), Tone: AdminEmailToneWarning},
+				{Label: "24h 自动恢复", Value: fmt.Sprintf("%d 次", totalEnabledEvents), Tone: AdminEmailToneSuccess},
+			},
+			BodyHTML:   cardsBuilder.String(),
+			ActionText: "前往渠道管理查看",
+			ActionPath: "/channels",
+			FooterNote: "汇总频率：有备用渠道的单渠道自动禁用/启用每日 14:00 汇总一次；无备用渠道的故障按每对象冷却时间单独提醒。",
+		}
+	} else {
+		spec = AdminMonitorEmailSpec{
+			Lang:      lang,
+			Tone:      tone,
+			Badge:     "Daily 14:00 Summary",
+			Title:     fmt.Sprintf("Backed-up channel summary (%d channel(s))", len(ordered)),
+			Lead:      "All channels below had active backup coverage during disable/recovery events and are summarized once daily at 14:00.",
+			CheckedAt: now,
+			KPIs: []AdminEmailKPI{
+				{Label: "Channels", Value: fmt.Sprintf("%d", len(ordered)), Tone: AdminEmailToneInfo},
+				{Label: "Still Disabled", Value: fmt.Sprintf("%d", len(disabledItems)), Tone: tone},
+				{Label: "Auto-Disables", Value: fmt.Sprintf("%d", totalDisabledEvents), Tone: AdminEmailToneWarning},
+				{Label: "Auto-Recoveries", Value: fmt.Sprintf("%d", totalEnabledEvents), Tone: AdminEmailToneSuccess},
+			},
+			BodyHTML:   cardsBuilder.String(),
+			ActionText: "Open Channel Management",
+			ActionPath: "/channels",
+			FooterNote: "Cadence: backed-up channel disable/recovery events are summarized once daily at 14:00 Asia/Shanghai.",
 		}
 	}
 

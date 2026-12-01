@@ -340,8 +340,14 @@ export function ApiKeysTable() {
   const groupFilterOptions = useMemo(() => {
     const seen = new Set<string>()
     if (userGroupsResponse?.success && userGroupsResponse.data) {
-      for (const group of Object.keys(userGroupsResponse.data)) {
-        if (group) seen.add(group)
+      for (const [group, info] of Object.entries(userGroupsResponse.data)) {
+        if (
+          group &&
+          info.has_models !== false &&
+          info.has_active_channels !== false
+        ) {
+          seen.add(group)
+        }
       }
     }
     for (const item of apiKeys) {

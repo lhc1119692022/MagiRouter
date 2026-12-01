@@ -175,6 +175,37 @@ func TestSanitizeClientErrorKeepsActionable4xxWhileScrubbingUpstreamTraces(t *te
 	assert.NotContains(t, oai.Message, "upstream-source.example.org")
 }
 
+func TestSanitizeClientErrorScrubsTraceRef(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+	}{
+		{
+			name:    "bracketed trace reference",
+			message: "This image was not submitted [trace_ref=f21dfb1baa265a4b]",
+		},
+		{
+			name:    "inline trace reference",
+			message: "This image was not submitted trace_ref=f21dfb1baa265a4b",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			apiErr := types.WithOpenAIError(types.OpenAIError{
+				Message: tc.message,
+				Type:    "invalid_request_error",
+				Code:    "image_not_submitted",
+			}, http.StatusBadRequest)
+
+			got := SanitizeClientErrorMessage(apiErr)
+			assert.Equal(t, "This image was not submitted", got)
+			assert.NotContains(t, got, "trace_ref")
+			assert.NotContains(t, got, "f21dfb1baa265a4b")
+		})
+	}
+}
+
 func TestSanitizeTaskErrorForClient(t *testing.T) {
 	taskErr := &taskdto.TaskError{
 		Code:       "upstream_502",

@@ -49,8 +49,10 @@ export function ModelsDialogs() {
         open={
           open === 'create-model' ||
           open === 'update-model' ||
+          open === 'duplicate-model' ||
           open === 'price-model'
         }
+        mode={open === 'duplicate-model' ? 'duplicate' : 'default'}
         initialSection={open === 'price-model' ? 'pricing' : 'metadata'}
         onOpenChange={(v) => !v && setOpen(null)}
         currentRow={currentRow}

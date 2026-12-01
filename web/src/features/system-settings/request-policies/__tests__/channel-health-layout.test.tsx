@@ -86,7 +86,7 @@ describe('channel health layout', () => {
       screen.getByRole('spinbutton', {
         name: 'Channel notification cooldown (minutes)',
       })
-    ).toHaveValue(240)
+    ).toHaveValue(1440)
     expect(
       screen.getByRole('spinbutton', {
         name: 'Transient outage grace window (minutes)',

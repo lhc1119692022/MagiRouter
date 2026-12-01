@@ -845,6 +845,7 @@ export async function getAllModels(): Promise<{
   success: boolean
   message?: string
   data?: Array<{ id: string; [key: string]: unknown }>
+  configured_models?: string[]
 }> {
   const res = await api.get('/api/channel/models')
   return res.data

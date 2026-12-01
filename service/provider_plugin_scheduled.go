@@ -376,14 +376,36 @@ func runScheduledPlugin(ctx context.Context, channel *model.Channel, plugin *jsp
 		}
 		monitorSetting := operation_setting.GetMonitorSetting()
 		shouldNotify := true
+		hasBackup := channelHasBackupCoverage(stored)
 		if status == common.ChannelStatusEnabled {
-			if !monitorSetting.ChannelNotifyOnEnable {
+			if hasBackup {
+				RecordBackedUpChannelEvent(ChannelDailySummaryEvent{
+					ChannelID:   stored.Id,
+					ChannelName: stored.Name,
+					Groups:      stored.GetGroups(),
+					Action:      "auto_enabled",
+					OccurredAt:  channelNotifyNow().Unix(),
+				})
+				common.SysLog(common.LogText("scheduled plugin re-enabled channel %q (#%d) with backup channels, queued for daily 14:00 summary", stored.Name, stored.Id))
+				shouldNotify = false
+			} else if !monitorSetting.ChannelNotifyOnEnable {
 				common.SysLog(common.LogText("scheduled plugin re-enabled channel %q (#%d), skipping recovery notification", stored.Name, stored.Id))
 				shouldNotify = false
 			}
 		} else if status == common.ChannelStatusAutoDisabled {
 			if stored.ChannelInfo.IsMultiKey && stored.Status == common.ChannelStatusEnabled {
 				common.SysLog(common.LogText("scheduled plugin disabled single key on channel %q (#%d) while channel remains enabled, skipping disabled notification", stored.Name, stored.Id))
+				shouldNotify = false
+			} else if hasBackup {
+				RecordBackedUpChannelEvent(ChannelDailySummaryEvent{
+					ChannelID:   stored.Id,
+					ChannelName: stored.Name,
+					Groups:      stored.GetGroups(),
+					Action:      "auto_disabled",
+					Reason:      statusReason,
+					OccurredAt:  channelNotifyNow().Unix(),
+				})
+				common.SysLog(common.LogText("scheduled plugin disabled channel %q (#%d) with backup channels, queued for daily 14:00 summary", stored.Name, stored.Id))
 				shouldNotify = false
 			} else if !shouldNotifyChannelDisabled(stored, statusReason) {
 				common.SysLog(common.LogText("scheduled plugin disabled channel %q (#%d) transiently with active backup channels, skipping disabled notification", stored.Name, stored.Id))
@@ -393,26 +415,34 @@ func runScheduledPlugin(ctx context.Context, channel *model.Channel, plugin *jsp
 				shouldNotify = false
 			}
 		}
+		if shouldNotify && status == common.ChannelStatusAutoDisabled && monitorSetting.ChannelNotifyCooldownMinutes <= 0 && isChannelOutageAlreadyNotified(stored) {
+			common.SysLog(common.LogText("scheduled plugin disabled notification for channel %q (#%d) already sent for current outage", stored.Name, stored.Id))
+			shouldNotify = false
+		}
 		if shouldNotify && !consumeChannelNotifyCooldown(stored.Id, monitorSetting.ChannelNotifyCooldownMinutes) {
 			common.SysLog(common.LogText("scheduled plugin status notification for channel %q (#%d) suppressed by cooldown", stored.Name, stored.Id))
 			shouldNotify = false
 		}
 		if shouldNotify {
+			now := channelNotifyNow()
 			if status == common.ChannelStatusAutoDisabled {
 				item := ChannelAlertDigestItem{
 					ChannelID:       stored.Id,
 					ChannelName:     stored.Name,
 					Groups:          stored.GetGroups(),
 					Reason:          statusReason,
-					DisabledAt:      channelNotifyNow().Unix(),
+					DisabledAt:      now.Unix(),
 					UncoveredModels: model.FindGroupModelsWithoutEnabledChannel(stored.GetGroups(), stored.GetModels(), stored.Id, 4),
 				}
-				NotifyChannelWatchersRich(formatNotifyType(stored.Id, status), func(lang string) (string, string, string) {
-					return RenderChannelDisabledEmail(lang, item, channelNotifyNow())
+				sentAdmins := NotifyChannelWatchersRich(formatNotifyType(stored.Id, status), func(lang string) (string, string, string) {
+					return RenderChannelDisabledEmail(lang, item, now)
 				})
+				if sentAdmins > 0 {
+					markChannelsDigestNotified([]int{stored.Id}, now)
+				}
 			} else {
 				NotifyChannelWatchersRich(formatNotifyType(stored.Id, status), func(lang string) (string, string, string) {
-					return RenderChannelEnabledEmail(lang, stored.Name, stored.Id, channelNotifyNow())
+					return RenderChannelEnabledEmail(lang, stored.Name, stored.Id, now)
 				})
 			}
 		}
