@@ -346,6 +346,56 @@ func TestGetPricingIncludesModelImageDeliveryMode(t *testing.T) {
 	assert.Equal(t, ImageDeliveryModeAsync, matched.ImageDeliveryMode)
 }
 
+func TestPricingModelMetadataEndpointsOverrideCoarseGatewayChannelFallback(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+
+	insertPricingEndpointChannel(t, 601, constant.ChannelTypeNewAPI, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 601, "custom-studio-painter")
+	insertPricingEndpointAbility(t, 601, "custom-tagged-image")
+	insertPricingEndpointAbility(t, 601, "custom-tagged-video")
+	insertPricingEndpointAbility(t, 601, "gpt-image-2.6-sunburst")
+
+	require.NoError(t, DB.Create(&Model{
+		ModelName: "custom-studio-painter",
+		Endpoints: `{"image-generation":{"path":"/v1/images/generations","method":"POST"},"image-edits":{"path":"/v1/images/edits","method":"POST"}}`,
+		Status:    1,
+		NameRule:  NameRuleExact,
+	}).Error)
+	require.NoError(t, DB.Create(&Model{
+		ModelName: "custom-tagged-image",
+		Tags:      "@mr:catalog:v1=image",
+		Status:    1,
+		NameRule:  NameRuleExact,
+	}).Error)
+	require.NoError(t, DB.Create(&Model{
+		ModelName: "custom-tagged-video",
+		Tags:      "@mr:catalog:v1=video",
+		Status:    1,
+		NameRule:  NameRuleExact,
+	}).Error)
+
+	byModel := pricingEndpointTypesByModel(t)
+
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeImageGeneration,
+		constant.EndpointTypeImageEdits,
+	}, byModel["custom-studio-painter"])
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeImageGeneration,
+	}, byModel["custom-tagged-image"])
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeOpenAIVideo,
+	}, byModel["custom-tagged-video"])
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeImageGeneration,
+		constant.EndpointTypeImageEdits,
+	}, byModel["gpt-image-2.6-sunburst"])
+
+	endpointMap := GetSupportedEndpointMap()
+	assert.Equal(t, "/v1/images/edits", endpointMap[string(constant.EndpointTypeImageEdits)].Path)
+	assert.Equal(t, "/v1/videos", endpointMap[string(constant.EndpointTypeOpenAIVideo)].Path)
+}
+
 func TestDefaultVendorMappingRecognizesSandAIMagiAndMetaMuse(t *testing.T) {
 	metaMap := make(map[string]*Model)
 	vendorMap := make(map[int]*Vendor)

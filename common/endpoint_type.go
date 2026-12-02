@@ -11,6 +11,15 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 	case constant.DeepSeekFetchModel:
 		return []constant.EndpointType{constant.EndpointTypeDeepSeekToolsFetch}
 	}
+	if IsImageGenerationModel(modelName) {
+		if SupportsImageEditsModel(modelName) {
+			return []constant.EndpointType{
+				constant.EndpointTypeImageGeneration,
+				constant.EndpointTypeImageEdits,
+			}
+		}
+		return []constant.EndpointType{constant.EndpointTypeImageGeneration}
+	}
 	var endpointTypes []constant.EndpointType
 	switch channelType {
 	case constant.ChannelTypeJina:
@@ -46,13 +55,20 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 	case constant.ChannelTypeSora:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
 	case constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI:
-		endpointTypes = []constant.EndpointType{
-			constant.EndpointTypeOpenAI,
-			constant.EndpointTypeOpenAIResponse,
-			constant.EndpointTypeOpenAIResponseCompact,
-			constant.EndpointTypeAnthropic,
-			constant.EndpointTypeGemini,
-			constant.EndpointTypeOpenAIAlphaSearch,
+		if IsGeminiNativeImageModel(modelName) {
+			endpointTypes = []constant.EndpointType{
+				constant.EndpointTypeGemini,
+				constant.EndpointTypeImageGeneration,
+			}
+		} else {
+			endpointTypes = []constant.EndpointType{
+				constant.EndpointTypeOpenAI,
+				constant.EndpointTypeOpenAIResponse,
+				constant.EndpointTypeOpenAIResponseCompact,
+				constant.EndpointTypeAnthropic,
+				constant.EndpointTypeGemini,
+				constant.EndpointTypeOpenAIAlphaSearch,
+			}
 		}
 	case constant.ChannelTypeCodex:
 		endpointTypes = []constant.EndpointType{
@@ -66,10 +82,6 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 		} else {
 			endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI}
 		}
-	}
-	if IsImageGenerationModel(modelName) {
-		// add to first
-		endpointTypes = append([]constant.EndpointType{constant.EndpointTypeImageGeneration}, endpointTypes...)
 	}
 	return endpointTypes
 }

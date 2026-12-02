@@ -1,4 +1,4 @@
-type EndpointInfo = string | { path?: string; method?: string }
+export type EndpointInfo = string | { path?: string; method?: string }
 
 const FORMAT_LABELS = new Map<string, string>([
   ['openai', 'Chat'],
@@ -17,12 +17,19 @@ const FORMAT_LABELS = new Map<string, string>([
   ['/v1/rerank', 'Rerank'],
   ['image-generation', 'Images'],
   ['/v1/images/generations', 'Images'],
+  ['image-edit', 'Image edits'],
   ['image-edits', 'Image edits'],
   ['/v1/images/edits', 'Image edits'],
   ['openai-video', 'Videos'],
+  ['text-to-video', 'Videos'],
+  ['image-to-video', 'Videos'],
+  ['/v1/videos', 'Videos'],
   ['/v1/video/generations', 'Videos'],
   ['audio-speech', 'Speech'],
+  ['tts', 'Speech'],
+  ['speech', 'Speech'],
   ['/v1/audio/speech', 'Speech'],
+  ['audio-transcription', 'Transcriptions'],
   ['audio-transcriptions', 'Transcriptions'],
   ['/v1/audio/transcriptions', 'Transcriptions'],
 ])

@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -134,18 +135,23 @@ func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 }
 
 func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCustomConfigs map[int]*dto.AdvancedCustomConfig) []constant.EndpointType {
+	endpoints, _ := resolvePricingAbilityEndpointTypes(ability, advancedCustomConfigs)
+	return endpoints
+}
+
+func resolvePricingAbilityEndpointTypes(ability AbilityWithChannel, advancedCustomConfigs map[int]*dto.AdvancedCustomConfig) ([]constant.EndpointType, bool) {
 	if !pricingUsesRelayRoutes(ability.ChannelType) {
-		return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model)
+		return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model), false
 	}
 	if config := advancedCustomConfigs[ability.ChannelId]; config != nil {
 		endpoints := config.SupportedEndpointTypesForModel(ability.Model)
 		// A task plugin channel also serves the task models of its plugin,
 		// which its relay routes may leave out.
 		if len(endpoints) > 0 || ability.ChannelType == constant.ChannelTypeAdvancedCustom {
-			return endpoints
+			return endpoints, true
 		}
 	}
-	return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model)
+	return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model), false
 }
 
 // pricingUsesRelayRoutes reports a channel type whose endpoints come from its
@@ -222,6 +228,89 @@ func appendPricingEndpoint(endpoints []string, endpoint string) []string {
 	return append(endpoints, endpoint)
 }
 
+func parseConfiguredModelEndpoints(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	token, err := decoder.Token()
+	if err != nil {
+		return nil
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		endpoints := make([]string, 0)
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return nil
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return nil
+			}
+			var value any
+			if err := decoder.Decode(&value); err != nil {
+				return nil
+			}
+			switch value.(type) {
+			case string, map[string]any:
+				endpoints = appendPricingEndpoint(endpoints, strings.TrimSpace(key))
+			}
+		}
+		return endpoints
+	case '[':
+		endpoints := make([]string, 0)
+		for decoder.More() {
+			var item string
+			if err := decoder.Decode(&item); err != nil {
+				return nil
+			}
+			endpoints = appendPricingEndpoint(endpoints, strings.TrimSpace(item))
+		}
+		return endpoints
+	default:
+		return nil
+	}
+}
+
+func inferEndpointsFromDeclaredCapabilities(modelName string, tags string) []string {
+	categories, hasImageEditTask, declared := parseExplicitCapabilityCategories(tags)
+	if !declared || len(categories) == 0 {
+		return nil
+	}
+	if slices.Contains(categories, "text") || slices.Contains(categories, "other") {
+		return nil
+	}
+	endpoints := make([]string, 0, len(categories)+1)
+	for _, category := range categories {
+		switch category {
+		case "image":
+			if common.IsGeminiNativeImageModel(modelName) {
+				endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeGemini))
+				endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeImageGeneration))
+			} else {
+				endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeImageGeneration))
+				if hasImageEditTask || common.SupportsImageEditsModel(modelName) {
+					endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeImageEdits))
+				}
+			}
+		case "video":
+			endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeOpenAIVideo))
+		case "audio":
+			endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeAudioSpeech))
+		case "transcription":
+			endpoints = appendPricingEndpoint(endpoints, string(constant.EndpointTypeAudioTranscriptions))
+		}
+	}
+	return endpoints
+}
+
 func updatePricing() {
 	//modelRatios := common.GetModelRatios()
 	enableAbilities, err := GetAllEnableAbilityWithChannels()
@@ -295,37 +384,70 @@ func updatePricing() {
 
 	//这里使用切片而不是Set，因为一个模型可能支持多个端点类型，并且第一个端点是优先使用端点
 	modelSupportEndpointsStr := make(map[string][]string)
+	explicitRelayEndpointsStr := make(map[string][]string)
+	inferredEndpointsStr := make(map[string][]string)
 	advancedCustomConfigs := loadPricingAdvancedCustomConfigs(enableAbilities)
 
 	// 先根据已有能力填充原生端点
 	for _, ability := range enableAbilities {
-		endpoints := modelSupportEndpointsStr[ability.Model]
-		channelTypes := getPricingEndpointTypesForAbility(ability, advancedCustomConfigs)
-		for _, channelType := range channelTypes {
-			if !common.StringsContains(endpoints, string(channelType)) {
-				endpoints = append(endpoints, string(channelType))
-			}
+		channelTypes, explicitRelay := resolvePricingAbilityEndpointTypes(ability, advancedCustomConfigs)
+		target := inferredEndpointsStr
+		if explicitRelay {
+			target = explicitRelayEndpointsStr
 		}
-		modelSupportEndpointsStr[ability.Model] = endpoints
+		endpoints := target[ability.Model]
+		for _, channelType := range channelTypes {
+			endpoints = appendPricingEndpoint(endpoints, string(channelType))
+		}
+		target[ability.Model] = endpoints
 	}
 
-	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
-	for modelName, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
+	allEndpointModels := make(map[string]struct{}, len(modelGroupsMap)+len(metaMap))
+	for modelName := range modelGroupsMap {
+		allEndpointModels[modelName] = struct{}{}
+	}
+	for modelName := range metaMap {
+		allEndpointModels[modelName] = struct{}{}
+	}
+
+	// 显式模型端点配置优先于粗粒度渠道默认推断，同时保留 AdvancedCustom/TaskPlugin 的显式路由
+	for modelName := range allEndpointModels {
+		meta := metaMap[modelName]
+		explicit := explicitRelayEndpointsStr[modelName]
+		inferred := inferredEndpointsStr[modelName]
+
+		var configured []string
+		if meta != nil {
+			configured = parseConfiguredModelEndpoints(meta.Endpoints)
+		}
+		if len(configured) > 0 {
+			endpoints := make([]string, 0, len(explicit)+len(configured))
+			for _, ep := range explicit {
+				endpoints = appendPricingEndpoint(endpoints, ep)
+			}
+			for _, ep := range configured {
+				endpoints = appendPricingEndpoint(endpoints, ep)
+			}
+			modelSupportEndpointsStr[modelName] = endpoints
 			continue
 		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
-				}
+
+		if len(explicit) == 0 && meta != nil {
+			if declaredEndpoints := inferEndpointsFromDeclaredCapabilities(modelName, meta.Tags); len(declaredEndpoints) > 0 {
+				modelSupportEndpointsStr[modelName] = declaredEndpoints
+				continue
 			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
-			}
+		}
+
+		endpoints := make([]string, 0, len(explicit)+len(inferred))
+		for _, ep := range explicit {
+			endpoints = appendPricingEndpoint(endpoints, ep)
+		}
+		for _, ep := range inferred {
+			endpoints = appendPricingEndpoint(endpoints, ep)
+		}
+		if len(endpoints) > 0 {
+			modelSupportEndpointsStr[modelName] = endpoints
 		}
 	}
 

@@ -1422,6 +1422,23 @@ html[data-theme='dark'] .pg-compare-table tr[aria-current] .pg-compare-dot,
 .pg-compare-authority:hover {
   text-decoration-color: currentColor;
 }
+.pg-compare-price-stack {
+  display: grid;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.pg-compare-platform-price {
+  color: var(--ink-body);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.pg-compare-official-sub {
+  font-size: 11px;
+}
+.pg-compare-official-sub .pg-compare-authority {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
 .pg-compare-fact {
   display: inline-block;
   max-inline-size: 32ch;

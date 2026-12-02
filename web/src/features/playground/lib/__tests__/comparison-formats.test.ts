@@ -37,10 +37,16 @@ it('understands declared route paths and shows media formats without inventing a
         '/v1/embeddings',
         '/local/render',
         'image-generation',
+        'image-edit',
         'openai-video',
+        '/v1/videos',
         'audio-speech',
+        'tts',
+        'audio-transcription',
       ],
       {}
     )
-  ).toBe('Responses · Embeddings · /local/render · Images · Videos · Speech')
+  ).toBe(
+    'Responses · Embeddings · /local/render · Images · Image edits · Videos · Speech · Transcriptions'
+  )
 })

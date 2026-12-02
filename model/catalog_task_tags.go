@@ -22,60 +22,8 @@ func IsModelCapabilityCategory(code string) bool {
 }
 
 func ResolveModelCapabilityCategories(tags string, supportedEndpoints []string, endpointsJSON string) []string {
-	var categoryDecl string
-	var hasCategoryDecl bool
-	var legacyTaskDecl string
-	var hasLegacyTaskDecl bool
-
-	for raw := range strings.SplitSeq(strings.ReplaceAll(tags, "，", ","), ",") {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		kind, value, hasEq := strings.Cut(trimmed, "=")
-		if !hasEq || !isCatalogDeclaration(kind, value) {
-			continue
-		}
-		if kind == "@mr:catalog:v1" && !hasCategoryDecl {
-			categoryDecl = value
-			hasCategoryDecl = true
-		} else if kind == "@mr:tasks:v1" && !hasLegacyTaskDecl {
-			legacyTaskDecl = value
-			hasLegacyTaskDecl = true
-		}
-	}
-
-	if hasCategoryDecl {
-		if categoryDecl != "auto" {
-			if categoryDecl == "none" {
-				return nil
-			}
-			selected := make(map[string]bool)
-			for code := range strings.SplitSeq(categoryDecl, "+") {
-				selected[code] = true
-			}
-			return orderedCapabilityCategories(selected)
-		}
-	} else if hasLegacyTaskDecl {
-		if legacyTaskDecl == "none" {
-			return nil
-		}
-		selected := make(map[string]bool)
-		for code := range strings.SplitSeq(legacyTaskDecl, "+") {
-			switch code {
-			case "stt":
-				selected["transcription"] = true
-			case "t2i", "i2i":
-				selected["image"] = true
-			case "t2v", "i2v":
-				selected["video"] = true
-			case "txt":
-				selected["text"] = true
-			case "tts", "aud":
-				selected["audio"] = true
-			}
-		}
-		return orderedCapabilityCategories(selected)
+	if declared, _, ok := parseExplicitCapabilityCategories(tags); ok {
+		return declared
 	}
 
 	endpoints := make(map[string]bool, len(supportedEndpoints))
@@ -112,6 +60,73 @@ func ResolveModelCapabilityCategories(tags string, supportedEndpoints []string, 
 		return []string{"other"}
 	}
 	return orderedCapabilityCategories(detected)
+}
+
+func parseExplicitCapabilityCategories(tags string) (categories []string, hasImageEditTask bool, declared bool) {
+	var categoryDecl string
+	var hasCategoryDecl bool
+	var legacyTaskDecl string
+	var hasLegacyTaskDecl bool
+
+	for raw := range strings.SplitSeq(strings.ReplaceAll(tags, "，", ","), ",") {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		kind, value, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq || !isCatalogDeclaration(kind, value) {
+			continue
+		}
+		if kind == "@mr:catalog:v1" && !hasCategoryDecl {
+			categoryDecl = value
+			hasCategoryDecl = true
+		} else if kind == "@mr:tasks:v1" && !hasLegacyTaskDecl {
+			legacyTaskDecl = value
+			hasLegacyTaskDecl = true
+		}
+	}
+	if hasLegacyTaskDecl && legacyTaskDecl != "none" {
+		for code := range strings.SplitSeq(legacyTaskDecl, "+") {
+			if code == "i2i" {
+				hasImageEditTask = true
+				break
+			}
+		}
+	}
+
+	if hasCategoryDecl {
+		if categoryDecl != "auto" {
+			if categoryDecl == "none" {
+				return nil, false, true
+			}
+			selected := make(map[string]bool)
+			for code := range strings.SplitSeq(categoryDecl, "+") {
+				selected[code] = true
+			}
+			return orderedCapabilityCategories(selected), hasImageEditTask, true
+		}
+	} else if hasLegacyTaskDecl {
+		if legacyTaskDecl == "none" {
+			return nil, false, true
+		}
+		selected := make(map[string]bool)
+		for code := range strings.SplitSeq(legacyTaskDecl, "+") {
+			switch code {
+			case "stt":
+				selected["transcription"] = true
+			case "t2i", "i2i":
+				selected["image"] = true
+			case "t2v", "i2v":
+				selected["video"] = true
+			case "txt":
+				selected["text"] = true
+			case "tts", "aud":
+				selected["audio"] = true
+			}
+		}
+		return orderedCapabilityCategories(selected), hasImageEditTask, true
+	}
+	return nil, false, false
 }
 
 func ModelMatchesCapabilityLabels(metadata *Model, filterLabels []string) bool {

@@ -205,7 +205,7 @@ it('shows scoped effort metadata and monitored availability separately from sele
       .map((head) => head.textContent)
   ).toEqual([
     'Model',
-    'Official list price',
+    'Reference price',
     'Context window',
     'Supported efforts',
     'Request format',
@@ -391,9 +391,13 @@ it('does not show cached models or published presets until a key group is confir
   ).toEqual([])
 })
 
-it.each(['image', 'video', 'audio'] as const)(
-  'shows only authorized %s capabilities and labels missing model specifications',
-  async (mode) => {
+it.each([
+  ['image', 'Image', 'Text to Image', 'Images'],
+  ['video', 'Video', 'Text to Video', 'Videos'],
+  ['audio', 'Audio', 'Text to speech · Audio generation', 'Speech'],
+] as const)(
+  'shows only authorized %s capabilities with localized inferred specifications',
+  async (mode, outputLabel, capabilityLabel, formatLabel) => {
     await openDiscovery('default', [{ value: current, label: current }], {
       mode,
       perfMetrics: async () => ({
@@ -403,13 +407,147 @@ it.each(['image', 'video', 'audio'] as const)(
     const table = await screen.findByRole('table')
     const row = within(table).getByRole('row', { name: /speaker\/current/ })
     expect(within(table).getAllByRole('row')).toHaveLength(2)
-    expect(within(row).getByText('text')).toBeVisible()
-    expect(within(row).getAllByText('Not provided').length).toBeGreaterThan(0)
+    expect(within(row).getByText('Text')).toBeVisible()
+    expect(within(row).getByText(outputLabel)).toBeVisible()
+    expect(within(row).getByText(capabilityLabel)).toBeVisible()
+    expect(within(row).getByText(formatLabel)).toBeVisible()
     expect(await within(row).findByText('Not monitored')).toBeVisible()
     expect(within(row).getByText('Available')).toBeVisible()
     expect(within(row).queryByText('Available to this key')).toBeNull()
   }
 )
+
+it('renders configured group prices, inferred specs, and cleaned request formats for image models without official_price', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/self/creation-presets') {
+      return { data: { success: true, data: [] } }
+    }
+    if (url === '/api/pricing') {
+      return {
+        data: {
+          success: true,
+          vendors: [],
+          group_ratio: { default: 1 },
+          supported_endpoint: {
+            'openai-alpha-search': { path: '/v1/alpha/search' },
+            'image-edits': { path: '/v1/images/edits' },
+          },
+          data: [
+            {
+              model_name: 'gpt-image-2.6-sunburst',
+              quota_type: 1,
+              model_price: 0.08,
+              model_ratio: 0,
+              completion_ratio: 1,
+              enable_groups: ['default'],
+              supported_endpoint_types: [
+                'image-generation',
+                'openai',
+                'openai-response',
+                'openai-response-compact',
+                'anthropic',
+                'gemini',
+                'openai-alpha-search',
+                'image-edits',
+              ],
+            },
+            {
+              model_name: 'gpt-image-2.5-flare',
+              quota_type: 0,
+              model_ratio: 37.5,
+              completion_ratio: 1,
+              price_unconfigured: true,
+              group_billing_exprs: {
+                default: 'tier("image", fixed(0.05)) * image_count',
+              },
+              enable_groups: ['default'],
+              supported_endpoint_types: ['image-generation', 'image-edits'],
+            },
+            {
+              model_name: 'dall-e-3',
+              quota_type: 0,
+              model_ratio: 37.5,
+              completion_ratio: 1,
+              price_unconfigured: true,
+              enable_groups: ['default'],
+              supported_endpoint_types: ['image-generation'],
+            },
+          ],
+        },
+      }
+    }
+    if (url === '/api/perf-metrics/summary') {
+      return { data: { success: true, data: { models: [] } } }
+    }
+    return { data: { success: true, data: {} } }
+  })
+
+  function Page() {
+    const [model, setModel] = useState('gpt-image-2.6-sunburst')
+    return (
+      <StudioDiscovery
+        mode='image'
+        group='default'
+        allowed={[
+          { value: 'gpt-image-2.6-sunburst', label: 'gpt-image-2.6-sunburst' },
+          { value: 'gpt-image-2.5-flare', label: 'gpt-image-2.5-flare' },
+          { value: 'dall-e-3', label: 'dall-e-3' },
+        ]}
+        currentModel={model}
+        onSelectModel={setModel}
+        loadingModels={false}
+        modelsError={null}
+        retryModels={() => undefined}
+        busy={false}
+      />
+    )
+  }
+  const router = createRouter({
+    routeTree: createRootRoute({ component: Page }),
+    history: createMemoryHistory(),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+
+  const table = await screen.findByRole('table')
+  const sunburstRow = within(table).getByRole('row', {
+    name: /gpt-image-2\.6-sunburst/,
+  })
+  expect(within(sunburstRow).getByText(/[¥￥]0\.08\/call/)).toBeVisible()
+  expect(within(sunburstRow).getByText('Text · Image')).toBeVisible()
+  expect(
+    within(sunburstRow).getByText('Image (PNG / JPEG / WEBP / GIF / SVG)')
+  ).toBeVisible()
+  expect(
+    within(sunburstRow).getByText(
+      'Text to Image · Image to image · Background alpha · Streaming · GIF · SVG'
+    )
+  ).toBeVisible()
+  expect(
+    within(sunburstRow).getByRole('cell', { name: 'Images · Image edits' })
+  ).toBeVisible()
+  expect(within(sunburstRow).queryByText('Responses Compact')).toBeNull()
+  expect(within(sunburstRow).queryByText('Not provided')).toBeNull()
+
+  const flareRow = within(table).getByRole('row', {
+    name: /gpt-image-2\.5-flare/,
+  })
+  expect(within(flareRow).getByText(/[¥￥]0\.05\/image/)).toBeVisible()
+  expect(within(flareRow).getByText('Image (PNG / JPEG / WEBP)')).toBeVisible()
+
+  const dalleRow = within(table).getByRole('row', { name: /dall-e-3/ })
+  expect(within(dalleRow).getByText('Not provided')).toBeVisible()
+  expect(within(dalleRow).getByText('Text')).toBeVisible()
+  expect(within(dalleRow).getByText('Text to Image')).toBeVisible()
+})
 
 async function openStudio(presetsAvailable = true) {
   const { Playground } = await import('..')

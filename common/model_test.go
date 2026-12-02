@@ -41,3 +41,32 @@ func TestDeepSeekToolRoutingNamesReportTheirEndpoint(t *testing.T) {
 		constant.EndpointTypeAnthropic,
 	}, common.GetEndpointTypesByChannelType(constant.ChannelTypeDeepSeek, "deepseek-flash"))
 }
+
+func TestDedicatedImageModelsDoNotInheritGatewayChatEndpoints(t *testing.T) {
+	for _, channelType := range []int{constant.ChannelTypeNewAPI, constant.ChannelTypeSub2API, constant.ChannelTypeOpenAI} {
+		assert.Equal(t, []constant.EndpointType{
+			constant.EndpointTypeImageGeneration,
+			constant.EndpointTypeImageEdits,
+		}, common.GetEndpointTypesByChannelType(channelType, "gpt-image-2.6-sunburst"))
+		assert.Equal(t, []constant.EndpointType{
+			constant.EndpointTypeImageGeneration,
+			constant.EndpointTypeImageEdits,
+		}, common.GetEndpointTypesByChannelType(channelType, "gpt-image-2.5-flare"))
+		assert.Equal(t, []constant.EndpointType{
+			constant.EndpointTypeImageGeneration,
+			constant.EndpointTypeImageEdits,
+		}, common.GetEndpointTypesByChannelType(channelType, "seedream-5.5"))
+		assert.Equal(t, []constant.EndpointType{
+			constant.EndpointTypeImageGeneration,
+			constant.EndpointTypeImageEdits,
+		}, common.GetEndpointTypesByChannelType(channelType, "grok-imagine-image-2.0"))
+		assert.Equal(t, []constant.EndpointType{
+			constant.EndpointTypeImageGeneration,
+		}, common.GetEndpointTypesByChannelType(channelType, "dall-e-3"))
+	}
+
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeGemini,
+		constant.EndpointTypeImageGeneration,
+	}, common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, "nano-banana-2"))
+}

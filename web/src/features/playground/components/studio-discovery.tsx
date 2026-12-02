@@ -18,19 +18,34 @@ import { SceneArt } from '@/features/creation/scene-art'
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
 import { formatUptimePct } from '@/features/performance-metrics/lib/format'
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
+import { DEFAULT_TOKEN_UNIT, PRICE_MODES } from '@/features/pricing/constants'
 import { usePricingData } from '@/features/pricing/hooks'
+import { useBillingTime } from '@/features/pricing/hooks/use-billing-time'
+import { resolveCatalogPriceDisplay } from '@/features/pricing/lib/catalog-display'
+import {
+  getDynamicPricingSummary,
+  isUnconfiguredTaskUsageModel,
+} from '@/features/pricing/lib/dynamic-price'
+import {
+  getGroupBillingExpr,
+  withGroupPricing,
+} from '@/features/pricing/lib/group-pricing'
+import { resolveDisplayGroup } from '@/features/pricing/lib/model-helpers'
 import {
   isMeasuredRate,
   monitoringWindowLabel,
 } from '@/features/pricing/lib/monitored-requests'
-import { REQUEST_PLUGIN_EFFORT_LABELS } from '@/features/task-plugins/lib/request-plugins'
+import { officialPrice } from '@/features/pricing/lib/official-price'
+import { withBasePricing } from '@/features/pricing/lib/plugin-pricing'
+import type { PricingModel } from '@/features/pricing/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DEFAULT_CONFIG } from '../constants'
-import { getComparisonFormats } from '../lib/comparison-formats'
-import { resolveChatControls } from '../lib/parameters/playground-parameters'
+import {
+  resolveComparisonFacts,
+  resolveComparisonFormats,
+} from '../lib/comparison-metadata'
 import type { ModelOption } from '../types'
 import { PlaygroundOfficialPrice } from './playground-price-quote'
 
@@ -138,6 +153,107 @@ function resolveCompareModelStatus(
       'Channel enabled; no request samples recorded in the last 24 hours.'
     ),
   }
+}
+
+function ComparisonModelPrice(props: {
+  model: PricingModel
+  group: string
+  priceRate: number
+  usdExchangeRate: number
+}) {
+  const { t, i18n } = useTranslation()
+  const currency = useSystemConfigStore((state) => state.config.currency)
+  const selectedGroup =
+    props.group && props.group !== 'auto' ? props.group : undefined
+  const baseModel = useMemo(() => withBasePricing(props.model), [props.model])
+  const displayGroup = useMemo(
+    () => resolveDisplayGroup(baseModel, selectedGroup),
+    [baseModel, selectedGroup]
+  )
+  const effectiveModel = useMemo(
+    () => withGroupPricing(baseModel, displayGroup.group),
+    [baseModel, displayGroup.group]
+  )
+  const billingTime = useBillingTime(effectiveModel.billing_expr)
+  const dynamicPriceOptions = useMemo(
+    () => ({
+      groupRatioMultiplier: displayGroup.ratio,
+      now: billingTime === undefined ? undefined : new Date(billingTime),
+      tokenUnit: DEFAULT_TOKEN_UNIT,
+      priceMode: PRICE_MODES.YOURS,
+      showRechargePrice: true,
+      priceRate: props.priceRate,
+      usdExchangeRate: props.usdExchangeRate,
+    }),
+    [displayGroup.ratio, billingTime, props.priceRate, props.usdExchangeRate]
+  )
+  const dynamicSummary = useMemo(
+    () => getDynamicPricingSummary(effectiveModel, dynamicPriceOptions),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveModel, dynamicPriceOptions, currency]
+  )
+  const catalogPrice = useMemo(
+    () =>
+      resolveCatalogPriceDisplay({
+        baseModel: effectiveModel,
+        displayGroup,
+        dynamicSummary,
+        dynamicPriceOptions,
+        tokenUnit: DEFAULT_TOKEN_UNIT,
+        priceMode: PRICE_MODES.YOURS,
+        showRechargePrice: true,
+        priceRate: props.priceRate,
+        usdExchangeRate: props.usdExchangeRate,
+        selectedGroup,
+        language: i18n.language,
+        t,
+      }),
+    [
+      effectiveModel,
+      displayGroup,
+      dynamicSummary,
+      dynamicPriceOptions,
+      props.priceRate,
+      props.usdExchangeRate,
+      selectedGroup,
+      i18n.language,
+      t,
+    ]
+  )
+  const hasOfficialPrice = officialPrice.safeParse(
+    props.model.official_price
+  ).success
+  const hasGroupOverride = Boolean(
+    getGroupBillingExpr(baseModel, displayGroup.group)
+  )
+  const hasCatalogPrice =
+    (hasGroupOverride || !effectiveModel.price_unconfigured) &&
+    !isUnconfiguredTaskUsageModel(effectiveModel) &&
+    catalogPrice.primary !== '-'
+
+  if (!hasCatalogPrice && !hasOfficialPrice) {
+    return <span className='pg-compare-missing'>{t('Not provided')}</span>
+  }
+  if (!hasCatalogPrice) {
+    return <PlaygroundOfficialPrice price={props.model.official_price} />
+  }
+
+  return (
+    <div className='pg-compare-price-stack'>
+      <span className='pg-compare-platform-price' title={catalogPrice.tooltip}>
+        {catalogPrice.primary}
+        {catalogPrice.suffix}
+      </span>
+      {hasOfficialPrice && (
+        <span
+          className='pg-compare-official-sub'
+          title={t('Official list price')}
+        >
+          <PlaygroundOfficialPrice price={props.model.official_price} />
+        </span>
+      )}
+    </div>
+  )
 }
 
 export function StudioDiscovery(props: DiscoveryProps) {
@@ -309,7 +425,7 @@ export function StudioDiscovery(props: DiscoveryProps) {
             <tr>
               {[
                 t('Model'),
-                t('Official list price'),
+                t('Reference price'),
                 ...columns,
                 t('Request format'),
                 t('Status'),
@@ -333,27 +449,11 @@ export function StudioDiscovery(props: DiscoveryProps) {
                 },
                 t
               )
-              let facts: Array<string | undefined>
-              if (props.mode === 'chat') {
-                const { efforts } = resolveChatControls(
-                  DEFAULT_CONFIG,
-                  allowed.get(model.model_name)?.chatControls
-                )
-                facts = [
-                  model.context_length && model.context_length > 0
-                    ? formatNumber(model.context_length, locale)
-                    : undefined,
-                  efforts
-                    .map((effort) => REQUEST_PLUGIN_EFFORT_LABELS[effort])
-                    .join(' · '),
-                ]
-              } else {
-                facts = [
-                  model.input_modalities?.join(' · '),
-                  model.output_modalities?.join(' · '),
-                  model.capabilities?.join(' · '),
-                ]
-              }
+              const facts = resolveComparisonFacts(model, props.mode, {
+                t,
+                locale,
+                chatControls: allowed.get(model.model_name)?.chatControls,
+              })
               return (
                 <tr key={model.model_name} aria-current={current || undefined}>
                   <th scope='row'>
@@ -365,12 +465,18 @@ export function StudioDiscovery(props: DiscoveryProps) {
                     </span>
                   </th>
                   <td className='pg-compare-price'>
-                    <PlaygroundOfficialPrice price={model.official_price} />
+                    <ComparisonModelPrice
+                      model={model}
+                      group={props.group}
+                      priceRate={catalog.priceRate}
+                      usdExchangeRate={catalog.usdExchangeRate}
+                    />
                   </td>
                   {[
                     ...facts,
-                    getComparisonFormats(
-                      model.supported_endpoint_types,
+                    resolveComparisonFormats(
+                      model,
+                      props.mode,
                       catalog.endpointMap
                     ),
                   ].map((value, index) => (

@@ -17,8 +17,11 @@ const (
 	EndpointTypeGemini                = types.EndpointTypeGemini
 	EndpointTypeJinaRerank            = types.EndpointTypeJinaRerank
 	EndpointTypeImageGeneration       = types.EndpointTypeImageGeneration
+	EndpointTypeImageEdits            = types.EndpointType("image-edits")
 	EndpointTypeEmbeddings            = types.EndpointTypeEmbeddings
 	EndpointTypeOpenAIVideo           = types.EndpointTypeOpenAIVideo
+	EndpointTypeAudioSpeech           = types.EndpointType("audio-speech")
+	EndpointTypeAudioTranscriptions   = types.EndpointType("audio-transcriptions")
 )
 
 // Model names the distributor assigns to /v1/tools/search and /v1/tools/fetch,

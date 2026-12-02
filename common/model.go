@@ -14,6 +14,10 @@ var (
 		"dall-e-2",
 		"prefix:dall-e", // Deprecated upstream models; retained for compatible routes.
 		"gpt-image-",
+		"chatgpt-image",
+		"seedream",
+		"grok-imagine-image",
+		"grok-2-image",
 		"qwen-image",
 		"z-image",
 		"wan2.7-image-pro",
@@ -30,6 +34,13 @@ var (
 		"flux-",
 		"flux.1-",
 	}
+	ImageEditModels = []string{
+		"gpt-image-",
+		"chatgpt-image",
+		"dall-e-2",
+		"seedream",
+		"grok-imagine-image",
+	}
 )
 
 func IsOpenAIResponseOnlyModel(modelName string) bool {
@@ -39,6 +50,24 @@ func IsOpenAIResponseOnlyModel(modelName string) bool {
 		}
 	}
 	return false
+}
+
+func SupportsImageEditsModel(modelName string) bool {
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	for _, m := range ImageEditModels {
+		if strings.Contains(modelName, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func IsGeminiNativeImageModel(modelName string) bool {
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(modelName, "nano-banana") {
+		return true
+	}
+	return strings.Contains(modelName, "gemini") && strings.Contains(modelName, "image")
 }
 
 func IsImageGenerationModel(modelName string) bool {
