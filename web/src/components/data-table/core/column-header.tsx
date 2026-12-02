@@ -16,85 +16,79 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { Column } from '@tanstack/react-table'
+import type { Column, SortDirection } from '@tanstack/react-table'
 import {
   ArrowDown as ArrowDownIcon,
   ArrowUp as ArrowUpIcon,
-  ChevronsUpDown as CaretSortIcon,
-  EyeOff as EyeNoneIcon,
+  ArrowUpDown as CaretSortIcon,
 } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import type { MouseEventHandler, ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
 type DataTableColumnHeaderProps<TData, TValue> =
   React.HTMLAttributes<HTMLDivElement> & {
     column: Column<TData, TValue>
-    title: React.ReactNode
+    title: ReactNode
   }
+
+type SortableColumnHeaderProps = {
+  title: ReactNode
+  direction: false | SortDirection
+  onClick: MouseEventHandler<HTMLButtonElement>
+  className?: string
+}
+
+export function SortableColumnHeader({
+  title,
+  direction,
+  onClick,
+  className,
+}: SortableColumnHeaderProps) {
+  let icon = (
+    <CaretSortIcon
+      aria-hidden='true'
+      className='text-muted-foreground/60 size-3.5 shrink-0'
+    />
+  )
+  if (direction === 'desc') {
+    icon = <ArrowDownIcon aria-hidden='true' className='size-3.5 shrink-0' />
+  } else if (direction === 'asc') {
+    icon = <ArrowUpIcon aria-hidden='true' className='size-3.5 shrink-0' />
+  }
+
+  return (
+    <Button
+      type='button'
+      variant='ghost'
+      size='sm'
+      className={cn('-mx-2 h-7 gap-1 px-2 font-medium', className)}
+      aria-pressed={direction !== false}
+      onClick={onClick}
+    >
+      <span>{title}</span>
+      {icon}
+    </Button>
+  )
+}
 
 export function DataTableColumnHeader<TData, TValue>({
   column,
   title,
   className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
-  const { t } = useTranslation()
   if (!column.getCanSort()) {
     return <div className={cn(className)}>{title}</div>
   }
 
   return (
-    <div className={cn('flex items-center space-x-2', className)}>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='sm'
-              className='data-popup-open:bg-accent -ms-3 h-8'
-            />
-          }
-        >
-          <span>{title}</span>
-          {(() => {
-            const sorted = column.getIsSorted()
-            if (sorted === 'desc') {
-              return <ArrowDownIcon className='ms-2 h-4 w-4' />
-            }
-            if (sorted === 'asc') {
-              return <ArrowUpIcon className='ms-2 h-4 w-4' />
-            }
-            return <CaretSortIcon className='ms-2 h-4 w-4' />
-          })()}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='start'>
-          <DropdownMenuItem onClick={() => column.toggleSorting(false)}>
-            <ArrowUpIcon className='text-muted-foreground/70 size-3.5' />
-            {t('Asc')}
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => column.toggleSorting(true)}>
-            <ArrowDownIcon className='text-muted-foreground/70 size-3.5' />
-            {t('Desc')}
-          </DropdownMenuItem>
-          {column.getCanHide() && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => column.toggleVisibility(false)}>
-                <EyeNoneIcon className='text-muted-foreground/70 size-3.5' />
-                {t('Hide')}
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+    <div className={cn('flex items-center', className)}>
+      <SortableColumnHeader
+        title={title}
+        direction={column.getIsSorted()}
+        onClick={() => column.toggleSorting()}
+      />
     </div>
   )
 }

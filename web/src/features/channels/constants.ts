@@ -17,10 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import type { ChannelSortBy } from './types'
+
 export const CHANNEL_PRIORITY_GUIDE_KEYS = {
   card: 'channels:priority-drag-guide:card:v1',
   table: 'channels:priority-drag-guide:v1',
 } as const
+
+export const DEFAULT_CHANNEL_SORT_DESC: Record<ChannelSortBy, boolean> = {
+  priority: true,
+  group: true,
+  id: true,
+  name: false,
+  balance: true,
+  response_time: false,
+  test_time: true,
+  created_time: true,
+}
 // ============================================================================
 // Channel Types (from constant/channel.go)
 // All label/name values are i18n keys; use t(value) when displaying.

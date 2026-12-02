@@ -66,6 +66,7 @@ import {
   CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
+  DEFAULT_CHANNEL_SORT_DESC,
 } from '../constants'
 import {
   useChannelBalanceQueryable,
@@ -814,6 +815,7 @@ export function useChannelsColumns(
         accessorKey: 'id',
         header: t('ID'),
         meta: { mobileHidden: true },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.id,
         cell: ({ row }) => {
           const id = row.getValue('id') as number
           return <TableId value={sensitiveVisible ? id : SENSITIVE_MASK} />
@@ -826,6 +828,7 @@ export function useChannelsColumns(
         accessorKey: 'name',
         header: t('Name'),
         meta: { mobileTitle: true },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.name,
         cell: ({ row }) => {
           const isTagRow = isTagAggregateRow(row.original)
           const name = row.getValue('name') as string
@@ -1242,6 +1245,7 @@ export function useChannelsColumns(
         accessorKey: 'group',
         header: t('Groups'),
         meta: { mobileHidden: true },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.group,
         cell: ({ row }) => {
           const group = row.getValue('group') as string
           const groupArray = parseGroupsList(group)
@@ -1316,6 +1320,7 @@ export function useChannelsColumns(
         accessorKey: 'priority',
         header: t('Priority'),
         meta: { mobileHidden: true },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.priority,
         cell: ({ row }) => <PriorityCell channel={row.original} />,
         size: 124,
         minSize: 112,
@@ -1336,6 +1341,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'balance',
         header: t('Used / Remaining'),
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.balance,
         cell: ({ row }) => <BalanceCell channel={row.original} />,
         size: 180,
         minSize: 120,
@@ -1346,6 +1352,7 @@ export function useChannelsColumns(
         accessorKey: 'response_time',
         header: t('Response'),
         meta: { mobileHidden: true },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.response_time,
         cell: ({ row }) => {
           const responseTime = row.getValue('response_time') as number
           const runtime = row.original.runtime_metrics
@@ -1575,6 +1582,7 @@ export function useChannelsColumns(
         accessorKey: 'created_time',
         header: t('Created'),
         meta: { mobileHidden: true, label: t('Created') },
+        sortDescFirst: DEFAULT_CHANNEL_SORT_DESC.created_time,
         cell: ({ row }) => {
           const createdTime = row.getValue('created_time') as number
           if (!createdTime || createdTime <= 0) {

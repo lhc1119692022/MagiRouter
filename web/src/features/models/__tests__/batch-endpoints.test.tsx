@@ -492,6 +492,15 @@ describe('ModelBatchManageDialog endpoints integration', () => {
         name: 'Image delivery mode (Playground & Canvas)',
       })
     )
+    expect(
+      (await screen.findAllByRole('option')).map((option) => option.textContent)
+    ).toEqual([
+      'Keep unchanged',
+      'Auto (model default)',
+      'Standard sync (non-stream)',
+      'Async task (submit & poll)',
+      'Stream keepalive',
+    ])
     await user.click(
       await screen.findByRole('option', { name: 'Async task (submit & poll)' })
     )

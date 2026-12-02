@@ -66,6 +66,7 @@ type StaticDataTableProps<TData = unknown> =
 export type StaticDataTableColumn<TData = unknown> = {
   id: string
   header: React.ReactNode
+  ariaSort?: React.AriaAttributes['aria-sort']
   className?: string
   cellClassName?: string | ((row: TData, index: number) => string | undefined)
   cell?: (row: TData, index: number) => React.ReactNode
@@ -120,7 +121,11 @@ function StaticDataTableWithColumns<TData>({
       <TableHeader>
         <TableRow className={headerRowClassName}>
           {columns.map((column) => (
-            <TableHead key={column.id} className={column.className}>
+            <TableHead
+              key={column.id}
+              aria-sort={column.ariaSort}
+              className={column.className}
+            >
               {column.header}
             </TableHead>
           ))}

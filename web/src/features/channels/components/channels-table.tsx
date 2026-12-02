@@ -433,6 +433,7 @@ export function ChannelsTable() {
     manualPagination: true,
     manualSorting: true,
     manualFiltering: true,
+    enableSortingRemoval: false,
     withExpandedRowModel: true,
     enableColumnResizing: !isMobile,
     ensurePageInRange,

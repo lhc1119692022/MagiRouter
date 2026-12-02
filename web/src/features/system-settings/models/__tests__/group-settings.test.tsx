@@ -1401,8 +1401,13 @@ describe('group settings workspace', () => {
 
     // Click Group name column header: sorts A -> Z (clusters Claude* together).
     const nameHeaderBtn = screen.getByRole('button', { name: 'Group name' })
+    expect(nameHeaderBtn.closest('th')).toHaveAttribute('aria-sort', 'none')
     await user.click(nameHeaderBtn)
     expect(nameHeaderBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(nameHeaderBtn.closest('th')).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    )
     expect(readVisibleGroupNames()).toEqual([
       'Claude AWS',
       'Claude Cursor',
@@ -1413,6 +1418,10 @@ describe('group settings workspace', () => {
 
     // Click Group name header again: flips to Z -> A.
     await user.click(nameHeaderBtn)
+    expect(nameHeaderBtn.closest('th')).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    )
     expect(readVisibleGroupNames()).toEqual([
       'vip_only',
       'Gemini Ultra',
@@ -1461,6 +1470,7 @@ describe('group settings workspace', () => {
     // Clicking the already-flipped Ratio header a third time returns to default order.
     await user.click(ratioHeaderBtn)
     expect(ratioHeaderBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(ratioHeaderBtn.closest('th')).toHaveAttribute('aria-sort', 'none')
     expect(readVisibleGroupNames()).toEqual([
       'group_1',
       'AAA Gemini',

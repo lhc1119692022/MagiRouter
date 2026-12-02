@@ -51,6 +51,7 @@ type DataTableFeatureOptions<TData> = Pick<
   | 'manualPagination'
   | 'manualSorting'
   | 'enableSorting'
+  | 'enableSortingRemoval'
   | 'enableColumnResizing'
 >
 
@@ -383,9 +384,10 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       : undefined)
   const resolvedEnableSorting =
     options.enableSorting ??
-    (!manualPagination ||
-      Boolean(options.sorting) ||
-      Boolean(options.onSortingChange))
+    ((withSortedRowModel || Boolean(manualSorting)) &&
+      (!manualPagination ||
+        Boolean(options.sorting) ||
+        Boolean(options.onSortingChange)))
 
   const table = useReactTable({
     data,
@@ -405,6 +407,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     },
     enableRowSelection: options.enableRowSelection,
     enableSorting: resolvedEnableSorting,
+    enableSortingRemoval: options.enableSortingRemoval,
     getRowId: options.getRowId,
     getSubRows: options.getSubRows,
     globalFilterFn: options.globalFilterFn,

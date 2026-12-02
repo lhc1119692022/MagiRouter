@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export { DataTablePagination } from './core/pagination'
-export { DataTableColumnHeader } from './core/column-header'
+export {
+  DataTableColumnHeader,
+  SortableColumnHeader,
+} from './core/column-header'
 export { BadgeCell } from './core/badge-cell'
 export { BadgeListCell } from './core/badge-list-cell'
 export { TruncatedCell } from './core/truncated-cell'

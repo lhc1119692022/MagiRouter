@@ -929,6 +929,14 @@ describe('metadata editing', () => {
       name: 'Image delivery mode (Playground & Canvas)',
     })
     await user.click(deliverySelect)
+    expect(
+      (await screen.findAllByRole('option')).map((option) => option.textContent)
+    ).toEqual([
+      'Auto (model default)',
+      'Standard sync (non-stream)',
+      'Async task (submit & poll)',
+      'Stream keepalive',
+    ])
     await user.click(
       await screen.findByRole('option', {
         name: 'Async task (submit & poll)',

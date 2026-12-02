@@ -580,11 +580,26 @@ describe('Image Playground Studio', () => {
 
     expect(screen.queryByRole('group', { name: 'Moderation level' })).toBeNull()
 
+    const deliveryGroup = screen.getByRole('group', { name: 'Delivery mode' })
     expect(
-      within(screen.getByRole('group', { name: 'Delivery mode' })).getByRole(
-        'button',
-        { name: 'Stream keepalive' }
-      )
+      within(deliveryGroup)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Standard sync', 'Async task', 'Stream keepalive'])
+    expect(
+      within(deliveryGroup).getByRole('button', { name: 'Standard sync' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    await user.click(
+      within(deliveryGroup).getByRole('button', { name: 'Stream keepalive' })
+    )
+    expect(
+      within(deliveryGroup).getByRole('button', { name: 'Stream keepalive' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    await user.click(
+      within(deliveryGroup).getByRole('button', { name: 'Standard sync' })
+    )
+    expect(
+      within(deliveryGroup).getByRole('button', { name: 'Standard sync' })
     ).toHaveAttribute('aria-pressed', 'true')
     expect(
       screen.queryByRole('group', { name: 'Partial preview images' })
@@ -623,8 +638,6 @@ describe('Image Playground Studio', () => {
       output_format: 'webp',
       output_compression: 85,
       moderation: 'low',
-      stream: true,
-      partial_images: 0,
     })
   })
 
@@ -717,11 +730,15 @@ describe('Image Playground Studio', () => {
 
     await user.click(screen.getByRole('button', { name: 'Auto group' }))
     await user.click(screen.getByRole('switch', { name: 'Web search' }))
+    const deliveryGroup = screen.getByRole('group', { name: 'Delivery mode' })
     expect(
-      within(screen.getByRole('group', { name: 'Delivery mode' })).getByRole(
-        'button',
-        { name: 'Stream keepalive' }
-      )
+      within(deliveryGroup).getByRole('button', { name: 'Standard sync' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    await user.click(
+      within(deliveryGroup).getByRole('button', { name: 'Stream keepalive' })
+    )
+    expect(
+      within(deliveryGroup).getByRole('button', { name: 'Stream keepalive' })
     ).toHaveAttribute('aria-pressed', 'true')
     await user.type(
       screen.getByRole('textbox', { name: /Prompt/ }),

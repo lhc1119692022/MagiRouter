@@ -524,7 +524,7 @@ describe('buildImageRequestPayload', () => {
   it('builds OpenAI GPT Image 2.5 payloads with auto defaults, extended quality, compression, stream, and images[] edits', () => {
     const profile = resolveImageModelProfile('gpt-image-2.5-flare')
     const defaults = createDefaultImageParams(profile)
-    expect(defaults.stream).toBe(true)
+    expect(defaults.stream).toBe(false)
     expect(
       createDefaultImageParams(resolveImageModelProfile('dall-e-3')).stream
     ).toBe(false)
@@ -546,8 +546,6 @@ describe('buildImageRequestPayload', () => {
       background: 'auto',
       output_format: 'png',
       moderation: 'low',
-      stream: true,
-      partial_images: 0,
     })
 
     const editPayload = buildImageRequestPayload({
@@ -1043,13 +1041,13 @@ describe('lossless PNG defaults and image delivery mode', () => {
     })
     expect(createDefaultImageParams(gptProfile, undefined, '')).toMatchObject({
       asyncTask: false,
-      stream: true,
+      stream: false,
     })
     expect(
       createDefaultImageParams(gptProfile, undefined, 'auto')
     ).toMatchObject({
       asyncTask: false,
-      stream: true,
+      stream: false,
     })
 
     const gpt26 = resolveImageModelProfile('gpt-image-2.6-flare')
@@ -1075,6 +1073,30 @@ describe('lossless PNG defaults and image delivery mode', () => {
       asyncTask: true,
       stream: false,
     })
+  })
+
+  it('omits stream from Seedream payloads unless streaming is explicitly selected', () => {
+    const profile = resolveImageModelProfile('seedream-5.0-pro')
+    const defaults = createDefaultImageParams(profile)
+    expect(defaults.stream).toBe(false)
+
+    const syncPayload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: 'Quiet mountain lake',
+      references: [],
+      profile,
+      params: defaults,
+    })
+    expect(syncPayload).not.toHaveProperty('stream')
+
+    const streamPayload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: 'Quiet mountain lake',
+      references: [],
+      profile,
+      params: { ...defaults, stream: true },
+    })
+    expect(streamPayload.stream).toBe(true)
   })
 
   it('emits async: true without stream or partial_images and syncs async flag back from JSON', () => {

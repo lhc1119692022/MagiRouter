@@ -38,7 +38,10 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
-import { CHANNEL_PRIORITY_GUIDE_KEYS } from '../constants'
+import {
+  CHANNEL_PRIORITY_GUIDE_KEYS,
+  DEFAULT_CHANNEL_SORT_DESC,
+} from '../constants'
 import type { useChannelPriorityOrder } from '../hooks/use-channel-priority-order'
 import type { ChannelSortBy } from '../types'
 import { ChannelPriorityContext } from './channel-priority-context'
@@ -82,17 +85,6 @@ export function ChannelPriorityHandle(props: { id: number }) {
       <TooltipContent>{hint}</TooltipContent>
     </Tooltip>
   )
-}
-
-const DEFAULT_CHANNEL_SORT_DESC: Record<ChannelSortBy, boolean> = {
-  priority: true,
-  group: true,
-  id: true,
-  name: false,
-  balance: true,
-  response_time: false,
-  test_time: true,
-  created_time: true,
 }
 
 export function ChannelSortControl(props: {

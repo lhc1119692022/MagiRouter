@@ -20,7 +20,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   ChevronDown,
   Search,
   X,
@@ -35,11 +34,13 @@ import {
   useEffect,
   useCallback,
   memo,
+  type AriaAttributes,
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
+import { SortableColumnHeader } from '@/components/data-table'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Dialog } from '@/components/dialog'
@@ -760,34 +761,27 @@ function GroupPricingTable(props: GroupPricingTableProps) {
     centered = false
   ) => {
     const isActive = sortField === columnField
-    let icon = (
-      <ArrowUpDown
-        aria-hidden='true'
-        className='text-muted-foreground/60 h-3.5 w-3.5 shrink-0'
-      />
-    )
-    if (isActive && sortDesc) {
-      icon = <ArrowDown aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
-    } else if (isActive) {
-      icon = <ArrowUp aria-hidden='true' className='h-3.5 w-3.5 shrink-0' />
+    let direction: 'asc' | 'desc' | false = false
+    if (isActive) {
+      direction = sortDesc ? 'desc' : 'asc'
     }
     return (
-      <Button
-        type='button'
-        variant='ghost'
-        size='sm'
-        className={
-          centered
-            ? 'mx-auto h-7 gap-1 px-2 font-medium'
-            : '-mx-2 h-7 gap-1 px-2 font-medium'
-        }
-        aria-pressed={isActive}
+      <SortableColumnHeader
+        title={label}
+        direction={direction}
         onClick={() => handleColumnSortToggle(columnField)}
-      >
-        <span>{label}</span>
-        {icon}
-      </Button>
+        className={centered ? 'mx-auto' : undefined}
+      />
     )
+  }
+
+  const getAriaSort = (
+    columnField: Exclude<GroupPricingSortField, 'none'>
+  ): AriaAttributes['aria-sort'] => {
+    if (sortField !== columnField) {
+      return 'none'
+    }
+    return sortDesc ? 'descending' : 'ascending'
   }
 
   const query = search.trim().toLowerCase()
@@ -917,6 +911,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               {
                 id: 'group',
                 header: renderSortableHeader('name', t('Group name')),
+                ariaSort: getAriaSort('name'),
                 className: 'min-w-40',
                 cell: (row) => {
                   const isProtectedDefault = row.isProtectedDefault === true
@@ -974,6 +969,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
                   t('User management only'),
                   true
                 ),
+                ariaSort: getAriaSort('userManagementOnly'),
                 className: 'w-36 text-center',
                 cell: (row) => {
                   const isOnlyBillingGroup =
@@ -1007,6 +1003,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               {
                 id: 'ratio',
                 header: renderSortableHeader('ratio', t('Ratio')),
+                ariaSort: getAriaSort('ratio'),
                 className: 'w-28',
                 cell: (row) =>
                   row.userManagementOnly ? (
@@ -1029,6 +1026,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               {
                 id: 'topup-ratio',
                 header: renderSortableHeader('topupRatio', t('Top-up ratio')),
+                ariaSort: getAriaSort('topupRatio'),
                 className: 'w-28',
                 cell: (row) => (
                   <Input
@@ -1051,6 +1049,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
                   t('User selectable'),
                   true
                 ),
+                ariaSort: getAriaSort('selectable'),
                 className: 'w-28 text-center',
                 cell: (row) => (
                   <div className='flex justify-center'>
@@ -1071,6 +1070,7 @@ function GroupPricingTable(props: GroupPricingTableProps) {
               {
                 id: 'description',
                 header: renderSortableHeader('description', t('Description')),
+                ariaSort: getAriaSort('description'),
                 className: 'min-w-56',
                 cell: (row) =>
                   row.userManagementOnly || row.selectable ? (

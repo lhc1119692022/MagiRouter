@@ -1990,7 +1990,7 @@ export function createDefaultImageParams(
   const canAsync =
     !isGeminiNative && presetFormat !== 'gif' && presetFormat !== 'svg'
   let asyncTask = false
-  let stream = canStream
+  let stream = false
 
   if (!isGeminiNative) {
     if (preferredDeliveryMode === 'async' && canAsync) {
@@ -2520,8 +2520,8 @@ export function buildImageRequestPayload(options: {
 
   if (!layerMode && params.asyncTask) {
     payload.async = true
-  } else if (profile.supportsStream && !layerMode) {
-    payload.stream = params.stream
+  } else if (profile.supportsStream && !layerMode && params.stream) {
+    payload.stream = true
   }
 
   if (profile.supportsWebSearch && params.webSearch && !layerMode) {

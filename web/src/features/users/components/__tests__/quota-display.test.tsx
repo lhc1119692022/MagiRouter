@@ -324,7 +324,6 @@ it('sends balance sorting to the server and keeps invitation details on two line
   await userEvent.click(
     screen.getByRole('button', { name: 'Available Balance ($)' })
   )
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Desc' }))
   await waitFor(() =>
     expect(get).toHaveBeenCalledWith('/api/user/', {
       params: expect.objectContaining({ sort_by: 'quota', sort_order: 'desc' }),

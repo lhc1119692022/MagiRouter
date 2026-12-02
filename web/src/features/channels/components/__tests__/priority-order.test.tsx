@@ -757,7 +757,6 @@ test('sorting a table column updates the header selection and remains active in 
       name: 'Name',
     })
   )
-  await user.click(await screen.findByRole('menuitem', { name: 'Asc' }))
   const header = within(screen.getByRole('banner'))
   expect(
     header.getByRole('combobox', { name: 'Sort channels by' })
@@ -925,7 +924,16 @@ test('channels page defaults to group descending sort, sends group sort params, 
   expect(header.getByRole('button', { name: 'Descending' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
 
-  await user.click(header.getByRole('button', { name: 'Descending' }))
+  await user.click(screen.getByRole('button', { name: 'Table view' }))
+  const groupsButton = await screen.findByRole('button', {
+    name: 'Groups',
+  })
+  await user.click(groupsButton)
+  expect(
+    header.getByRole('combobox', { name: 'Sort channels by' })
+  ).toHaveTextContent('Group')
+  expect(header.getByRole('button', { name: 'Ascending' })).toBeEnabled()
+  expect(groupsButton.closest('th')).toHaveAttribute('aria-sort', 'ascending')
   await waitFor(() =>
     expect(api.get).toHaveBeenLastCalledWith(
       '/api/channel',
@@ -937,18 +945,46 @@ test('channels page defaults to group descending sort, sends group sort params, 
       })
     )
   )
-
-  await user.click(screen.getByRole('button', { name: 'Table view' }))
-  await user.click(
-    await screen.findByRole('button', {
-      name: 'Groups',
-    })
-  )
-  await user.click(await screen.findByRole('menuitem', { name: 'Asc' }))
+  await user.click(groupsButton)
   expect(
     header.getByRole('combobox', { name: 'Sort channels by' })
   ).toHaveTextContent('Group')
+  expect(header.getByRole('button', { name: 'Descending' })).toBeEnabled()
+  expect(groupsButton.closest('th')).toHaveAttribute('aria-sort', 'descending')
+  await waitFor(() =>
+    expect(api.get).toHaveBeenLastCalledWith(
+      '/api/channel',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          sort_by: 'group',
+          sort_order: 'desc',
+        }),
+      })
+    )
+  )
+
+  await user.click(header.getByRole('combobox', { name: 'Sort channels by' }))
+  await user.click(await screen.findByRole('option', { name: /^Response$/ }))
   expect(header.getByRole('button', { name: 'Ascending' })).toBeEnabled()
+  const responseButton = screen.getByRole('button', { name: 'Response' })
+  expect(responseButton.closest('th')).toHaveAttribute('aria-sort', 'ascending')
+  await user.click(responseButton)
+  expect(header.getByRole('button', { name: 'Descending' })).toBeEnabled()
+  expect(responseButton.closest('th')).toHaveAttribute(
+    'aria-sort',
+    'descending'
+  )
+  await waitFor(() =>
+    expect(api.get).toHaveBeenLastCalledWith(
+      '/api/channel',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          sort_by: 'response_time',
+          sort_order: 'desc',
+        }),
+      })
+    )
+  )
 
   await user.click(header.getByRole('combobox', { name: 'Sort channels by' }))
   await user.click(await screen.findByRole('option', { name: /^Priority$/ }))

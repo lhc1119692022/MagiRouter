@@ -198,9 +198,9 @@ export function ModelBatchManageDialog(props: {
   const imageDeliveryModeOptions = [
     { value: UNCHANGED, label: t('Keep unchanged') },
     { value: 'auto', label: t('Auto (model default)') },
-    { value: 'stream', label: t('Stream keepalive (recommended for sync)') },
     { value: 'sync', label: t('Standard sync (non-stream)') },
     { value: 'async', label: t('Async task (submit & poll)') },
+    { value: 'stream', label: t('Stream keepalive') },
   ]
   const tagsModeOptions: Array<{ value: TagsActionMode; label: string }> = [
     { value: 'unchanged', label: t('Keep unchanged') },

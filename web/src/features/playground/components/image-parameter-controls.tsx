@@ -1135,22 +1135,6 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
             role='group'
             aria-label={t('Delivery mode')}
           >
-            {props.profile.supportsStream && (
-              <button
-                type='button'
-                disabled={props.disabled}
-                aria-pressed={activeDeliveryMode === 'stream'}
-                onClick={() =>
-                  props.onChange({ stream: true, asyncTask: false })
-                }
-                className={cn(
-                  'pg-seg-btn',
-                  activeDeliveryMode === 'stream' && 'is-active'
-                )}
-              >
-                {t('Stream keepalive')}
-              </button>
-            )}
             <button
               type='button'
               disabled={props.disabled}
@@ -1177,6 +1161,22 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
             >
               {t('Async task')}
             </button>
+            {props.profile.supportsStream && (
+              <button
+                type='button'
+                disabled={props.disabled}
+                aria-pressed={activeDeliveryMode === 'stream'}
+                onClick={() =>
+                  props.onChange({ stream: true, asyncTask: false })
+                }
+                className={cn(
+                  'pg-seg-btn',
+                  activeDeliveryMode === 'stream' && 'is-active'
+                )}
+              >
+                {t('Stream keepalive')}
+              </button>
+            )}
           </div>
           {recommendedDeliveryMode && (
             <span

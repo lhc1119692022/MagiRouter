@@ -1004,18 +1004,16 @@ export function ModelMutateDrawer(props: {
                                 label: t('Auto (model default)'),
                               },
                               {
-                                value: 'stream',
-                                label: t(
-                                  'Stream keepalive (recommended for sync)'
-                                ),
-                              },
-                              {
                                 value: 'sync',
                                 label: t('Standard sync (non-stream)'),
                               },
                               {
                                 value: 'async',
                                 label: t('Async task (submit & poll)'),
+                              },
+                              {
+                                value: 'stream',
+                                label: t('Stream keepalive'),
                               },
                             ]
                             return (
