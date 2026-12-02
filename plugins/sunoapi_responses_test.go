@@ -244,4 +244,108 @@ func TestSunoResponsesProtocol(t *testing.T) {
 		require.NoError(t, common.Unmarshal(events.Events[0].Data, &text))
 		assert.Contains(t, text, "Sea lyrics")
 	})
+
+	t.Run("routes and polls custom Suno v6 models with model mapping and FIRST_SUCCESS", func(t *testing.T) {
+		decoded := decodeMap(t, func() any {
+			val, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSubmit"}, map[string]any{
+				"params": map[string]any{"action": "music"},
+				"body": map[string]any{
+					"kind": "json",
+					"value": map[string]any{
+						"model":        "suno-v6",
+						"prompt":       "bright indie pop",
+						"instrumental": false,
+					},
+				},
+			})
+			require.NoError(t, err)
+			return val
+		}())
+		assert.Equal(t, "suno-v6", decoded["model"])
+		assert.Equal(t, "MUSIC", decoded["action"])
+
+		submitRaw, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://aipaiai.cn",
+			"apiKey":        "sk-test",
+			"action":        "MUSIC",
+			"model":         "suno-v6",
+			"upstreamModel": "su2-suno-v6",
+			"requestBody": map[string]any{
+				"model":             "suno-v6",
+				"prompt":            "bright indie pop",
+				"make_instrumental": true,
+			},
+		})
+		require.NoError(t, err)
+		submit := decodeMap(t, submitRaw)
+		assert.Equal(t, "https://aipaiai.cn/suno/submit/music", submit["url"])
+		submitBody, ok := submit["body"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "su2-suno-v6", submitBody["model"])
+		assert.Equal(t, true, submitBody["instrumental"])
+		_, hasLegacyMV := submitBody["mv"]
+		assert.False(t, hasLegacyMV)
+		_, hasLegacyMakeInst := submitBody["make_instrumental"]
+		assert.False(t, hasLegacyMakeInst)
+
+		taskCtx := map[string]any{
+			"baseUrl":       "https://aipaiai.cn",
+			"apiKey":        "sk-test",
+			"taskId":        "task-v6-1",
+			"model":         "suno-v6",
+			"upstreamModel": "su2-suno-v6",
+		}
+		queryRaw, err := plugin.Engine.Call(t.Context(), "buildBatchQueryRequest", taskCtx, []any{taskCtx})
+		require.NoError(t, err)
+		query := decodeMap(t, queryRaw)
+		assert.Equal(t, "GET", query["method"])
+		assert.Equal(t, "https://aipaiai.cn/suno/fetch/task-v6-1", query["url"])
+
+		firstSuccessRaw, err := plugin.Engine.Call(t.Context(), "parseBatchResult", taskCtx, map[string]any{
+			"code": "success",
+			"data": map[string]any{
+				"task_id":  "task-v6-1",
+				"status":   "FIRST_SUCCESS",
+				"progress": "50%",
+				"data": map[string]any{
+					"clips": map[string]any{
+						"clip-1": map[string]any{"audio_url": "https://cdn.example/1.mp3", "image_large_url": "https://cdn.example/1.jpg"},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		encoded, err := common.Marshal(firstSuccessRaw)
+		require.NoError(t, err)
+		var batchItems []map[string]any
+		require.NoError(t, common.Unmarshal(encoded, &batchItems))
+		require.Len(t, batchItems, 1)
+		assert.Equal(t, "task-v6-1", batchItems[0]["taskId"])
+		assert.Equal(t, "IN_PROGRESS", batchItems[0]["status"])
+		assert.Equal(t, "50%", batchItems[0]["progress"])
+
+		usageRaw, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", nil, map[string]any{}, map[string]any{
+			"clips": map[string]any{
+				"clip-1": map[string]any{"result_url": "https://cdn.example/1.mp3"},
+				"clip-2": map[string]any{"result_url": "https://cdn.example/2.mp3"},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"clips": int64(2), "action": "music"}, usageRaw)
+
+		artifactsRaw, err := plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{
+			"status": "SUCCESS",
+			"data": map[string]any{
+				"clips": map[string]any{
+					"clip-1": map[string]any{"result_url": "https://cdn.example/1.mp3", "image_large_url": "https://cdn.example/1.jpg"},
+				},
+			},
+		})
+		require.NoError(t, err)
+		encodedArtifacts, err := common.Marshal(artifactsRaw)
+		require.NoError(t, err)
+		var artifacts []map[string]any
+		require.NoError(t, common.Unmarshal(encodedArtifacts, &artifacts))
+		require.Len(t, artifacts, 2)
+	})
 }

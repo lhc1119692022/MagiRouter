@@ -24,6 +24,7 @@ export interface GeneratedImageItem {
   url: string
   label?: string
   size?: string
+  measuredSize?: string
   zIndex?: number
   name?: string
   description?: string

@@ -272,7 +272,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 		// Prepare state for next retry
 		// 为下一次重试准备状态
-		if crossGroupRetry && selectedGroupRetry >= common.RetryTimes {
+		if crossGroupRetry && selectedGroupRetry >= common.RetryTimes && selectedIndex+1 < len(autoGroups) {
 			// Current group has exhausted all retries, prepare to switch to next group
 			// This request still uses current group, but next retry will use next group
 			// 当前分组已用完所有重试次数，准备切换到下一个分组

@@ -189,7 +189,13 @@ func CreateModelMeta(c *gin.Context) {
 		return
 	}
 	m.Tags = model.NormalizeModelTags(m.Tags)
-	if err := model.ValidateMetadataValues(model.MetadataValues{Tags: m.Tags, Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
+	normalizedMode, err := model.NormalizeImageDeliveryMode(m.ImageDeliveryMode)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	m.ImageDeliveryMode = normalizedMode
+	if err := model.ValidateMetadataValues(model.MetadataValues{Tags: m.Tags, Endpoints: m.Endpoints, ImageDeliveryMode: m.ImageDeliveryMode, Status: m.Status, NameRule: m.NameRule}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -245,7 +251,13 @@ func UpdateModelMeta(c *gin.Context) {
 			return
 		}
 		m.Tags = model.NormalizeModelTags(m.Tags)
-		if err := model.ValidateMetadataValues(model.MetadataValues{Tags: m.Tags, Endpoints: m.Endpoints, Status: m.Status, NameRule: m.NameRule}); err != nil {
+		normalizedMode, err := model.NormalizeImageDeliveryMode(m.ImageDeliveryMode)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		m.ImageDeliveryMode = normalizedMode
+		if err := model.ValidateMetadataValues(model.MetadataValues{Tags: m.Tags, Endpoints: m.Endpoints, ImageDeliveryMode: m.ImageDeliveryMode, Status: m.Status, NameRule: m.NameRule}); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -360,6 +372,9 @@ func BatchUpdateModelMeta(c *gin.Context) {
 	}
 	if request.EndpointsMode != "" {
 		auditPayload["endpoints_mode"] = request.EndpointsMode
+	}
+	if request.ImageDeliveryMode != nil {
+		auditPayload["image_delivery_mode"] = *request.ImageDeliveryMode
 	}
 	recordManageAudit(c, "model.update_batch", auditPayload)
 	common.ApiSuccess(c, result)

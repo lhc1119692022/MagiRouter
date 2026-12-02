@@ -59,6 +59,7 @@ export type VideoModelFamily =
   | 'jimeng-2.0'
   | 'magi-2'
   | 'muse'
+  | 'taco-2.0'
   | 'generic'
 
 export type VideoModelProtocol =
@@ -77,6 +78,7 @@ export type VideoModelProtocol =
   | 'jimeng'
   | 'magi2'
   | 'muse'
+  | 'taco'
   | 'generic'
 
 export type VideoTaskMode = VideoConstraintMode
@@ -1094,6 +1096,45 @@ const MUSE_BASE: BaseVideoProfile = {
     '固定输出 720p；参考素材须为公网 HTTPS URL，最多 10 张参考图，不支持参考视频与音频。',
 }
 
+const TACO_2_BASE: BaseVideoProfile = {
+  family: 'taco-2.0',
+  displayName: 'Taco 2.0',
+  protocol: 'taco',
+  modes: ['t2v', 'i2v', 'ref2v'],
+  defaultMode: 't2v',
+  resolutions: ['480p', '720p', '1080p'],
+  defaultResolution: '720p',
+  ratios: [...GENERIC_RATIOS],
+  defaultRatio: '16:9',
+  minDuration: 1,
+  maxDuration: 30,
+  defaultDuration: 5,
+  supportsSmartDuration: false,
+  supportsAudio: true,
+  defaultAudio: true,
+  supportsCameraFixed: false,
+  defaultCameraFixed: false,
+  supportsWatermark: false,
+  defaultWatermark: false,
+  supportsSeed: true,
+  seedMin: 0,
+  supportsPromptExtend: false,
+  defaultPromptExtend: false,
+  supportsShotType: false,
+  supportsNegativePrompt: false,
+  promptOptionalWithMedia: false,
+  imageUploadFormat: 'any',
+  mediaCaps: {
+    firstFrame: 1,
+    lastFrame: 1,
+    refImages: 10,
+    refVideos: 10,
+    refAudios: 10,
+  },
+  mediaNote:
+    '图生视频支持首尾帧；多模态参考最多支持 10 张图片、10 条视频与 10 条音频，生成时长最长 30 秒。参考视频与音频须为公网 http(s) 链接。',
+}
+
 const GENERIC_BASE: BaseVideoProfile = {
   family: 'generic',
   displayName: '通用视频模型',
@@ -2093,6 +2134,9 @@ function matchBaseProfile(
   if (/^muse(?:$|-video|-v\d|-\d)/.test(normalized)) {
     return cloneBaseProfile(MUSE_BASE)
   }
+  if (/^taco[-.]?2(?:[-.]?0)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return cloneBaseProfile(TACO_2_BASE)
+  }
 
   return (
     matchPluginFallbackProfile(pricingModel) ?? cloneBaseProfile(GENERIC_BASE)
@@ -2123,7 +2167,8 @@ function formatResolutionForProtocol(
     protocol === 'wan' ||
     protocol === 'hailuo-h3' ||
     protocol === 'hailuo-v1'
-  const upperK = protocol === 'vidu' || protocol === 'hailuo-h3'
+  const upperK =
+    protocol === 'vidu' || protocol === 'hailuo-h3' || protocol === 'taco'
   if (lower === '360p') return '360p'
   if (lower === '480p') return upperP ? '480P' : '480p'
   if (lower === '512p') return upperP ? '512P' : '512p'
@@ -3375,6 +3420,34 @@ export function buildVideoRequestPayload(input: {
     }
   }
 
+  if (profile.protocol === 'taco') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const refImages = activeMedia
+      .filter((item) => item.role === 'reference_image')
+      .map((item) => item.url)
+    const refVideos = activeMedia
+      .filter((item) => item.role === 'reference_video')
+      .map((item) => item.url)
+    const refAudios = activeMedia
+      .filter((item) => item.role === 'reference_audio')
+      .map((item) => item.url)
+    return {
+      model,
+      prompt: cleanedPrompt,
+      resolution: params.resolution,
+      aspect_ratio: params.aspectRatio,
+      duration: params.duration,
+      ...(profile.supportsAudio ? { generateAudio: params.nativeAudio } : {}),
+      ...(parsedSeed !== undefined ? { seed: parsedSeed } : {}),
+      ...(firstFrame ? { first_frame_url: firstFrame.url } : {}),
+      ...(lastFrame ? { last_frame_url: lastFrame.url } : {}),
+      ...(refImages.length > 0 ? { images: refImages } : {}),
+      ...(refVideos.length > 0 ? { videos: refVideos } : {}),
+      ...(refAudios.length > 0 ? { audios: refAudios } : {}),
+    }
+  }
+
   const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
   const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
   const refImages = activeMedia
@@ -3503,6 +3576,7 @@ export function extractVideoMediaFromPayload(
   if (Array.isArray(record.images)) {
     const isRef =
       metadata?.action === 'reference_to_video' ||
+      profile.protocol === 'taco' ||
       (profile.protocol === 'gemini-omni' && record.images.length > 2) ||
       (profile.protocol === 'vidu' &&
         record.images.length > 2 &&
@@ -3518,6 +3592,22 @@ export function extractVideoMediaFromPayload(
         pushItem('reference_image', url)
       }
     })
+  }
+  if (typeof record.video === 'string' && !Array.isArray(record.videos)) {
+    pushItem('reference_video', record.video)
+  }
+  if (Array.isArray(record.videos)) {
+    for (const url of record.videos) {
+      pushItem('reference_video', url)
+    }
+  }
+  if (typeof record.audio === 'string' && !Array.isArray(record.audios)) {
+    pushItem('reference_audio', record.audio)
+  }
+  if (Array.isArray(record.audios)) {
+    for (const url of record.audios) {
+      pushItem('reference_audio', url)
+    }
   }
   if (Array.isArray(record.reference_images)) {
     for (const url of record.reference_images) {
@@ -3651,6 +3741,8 @@ export function syncVideoParamsFromJson(
     else if (normalizedSound === 'off') rawAudio = false
   } else if (typeof record.generate_audio === 'boolean') {
     rawAudio = record.generate_audio
+  } else if (typeof record.generateAudio === 'boolean') {
+    rawAudio = record.generateAudio
   } else if (typeof record.audio === 'boolean') {
     rawAudio = record.audio
   }
@@ -3795,6 +3887,21 @@ export function validateVideoParams(input: {
     }
   }
 
+  if (profile.protocol === 'taco') {
+    const nonHttpMedia = activeMedia.find(
+      (item) =>
+        (item.role === 'reference_video' || item.role === 'reference_audio') &&
+        !/^https?:\/\//i.test(item.url.trim())
+    )
+    if (nonHttpMedia) {
+      return {
+        valid: false,
+        reason:
+          'Taco 2.0 参考视频与参考音频须使用公网 http(s) 链接，不支持 base64/data URI。',
+      }
+    }
+  }
+
   if (profile.imageUploadFormat === 'data-url' && activeMedia.length > 0) {
     const hasInvalidInlineImage = activeMedia.some(
       (item) => !/^data:image\/(?:jpeg|jpg|png);base64,/i.test(item.url.trim())
@@ -3882,6 +3989,14 @@ export function parseVideoTaskStatusResponse(
     root.output && typeof root.output === 'object'
       ? (root.output as Record<string, unknown>)
       : undefined
+  const metadata =
+    root.metadata && typeof root.metadata === 'object'
+      ? (root.metadata as Record<string, unknown>)
+      : undefined
+  const dataMetadata =
+    data?.metadata && typeof data.metadata === 'object'
+      ? (data.metadata as Record<string, unknown>)
+      : undefined
   const firstDataItem =
     Array.isArray(root.data) && root.data[0] && typeof root.data[0] === 'object'
       ? (root.data[0] as Record<string, unknown>)
@@ -3919,6 +4034,10 @@ export function parseVideoTaskStatusResponse(
     firstOutput?.download_url,
     firstNestedOutput?.content_url,
     firstNestedOutput?.url,
+    metadata?.url,
+    Array.isArray(metadata?.urls) ? metadata.urls[0] : undefined,
+    dataMetadata?.url,
+    Array.isArray(dataMetadata?.urls) ? dataMetadata.urls[0] : undefined,
     root.result_url,
     root.video_url,
     root.url,

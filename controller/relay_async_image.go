@@ -13,8 +13,10 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
@@ -35,10 +37,81 @@ import (
 )
 
 const (
-	asyncImageTaskTimeout      = 10 * time.Minute
-	asyncImageDownloadTimeout  = 30 * time.Second
-	maxAsyncImageDownloadBytes = 32 << 20
+	asyncImageTaskTimeout        = 10 * time.Minute
+	asyncImageDownloadTimeout    = 30 * time.Second
+	maxAsyncImageDownloadBytes   = 32 << 20
+	asyncImageShutdownCancelWait = 4 * time.Second
 )
+
+var (
+	errAsyncImageServerShutdown = errors.New("server shutting down")
+
+	asyncImageTasksMu     sync.Mutex
+	asyncImageTaskCancels = make(map[string]context.CancelCauseFunc)
+	asyncImageTasksWG     sync.WaitGroup
+)
+
+// ShutdownAsyncImageTasks waits for in-flight async OpenAI image workers to
+// finish until ctx expires. Any tasks still running after ctx expires are
+// cancelled and given a short bounded window to mark failed and trigger refunds.
+func ShutdownAsyncImageTasks(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	done := make(chan struct{})
+	go func() {
+		asyncImageTasksWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+
+	asyncImageTasksMu.Lock()
+	activeCount := len(asyncImageTaskCancels)
+	asyncImageTasksMu.Unlock()
+	if activeCount > 0 {
+		common.SysLog(common.LogText("waiting for %d async image task(s) to finish...", activeCount))
+	}
+
+	select {
+	case <-done:
+		if activeCount > 0 {
+			common.SysLog(common.LogText("all async image tasks finished"))
+		}
+		return nil
+	case <-ctx.Done():
+	}
+
+	asyncImageTasksMu.Lock()
+	cancels := make([]context.CancelCauseFunc, 0, len(asyncImageTaskCancels))
+	for _, cancel := range asyncImageTaskCancels {
+		cancels = append(cancels, cancel)
+	}
+	asyncImageTasksMu.Unlock()
+
+	if len(cancels) > 0 {
+		common.SysLog(common.LogText("cancelling %d remaining async image task(s) for shutdown...", len(cancels)))
+		for _, cancel := range cancels {
+			cancel(errAsyncImageServerShutdown)
+		}
+	}
+
+	timer := time.NewTimer(asyncImageShutdownCancelWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+		if len(cancels) == 0 {
+			return nil
+		}
+		return ctx.Err()
+	case <-timer.C:
+		common.SysError(common.LogText("async image task shutdown timed out with active workers remaining"))
+		return ctx.Err()
+	}
+}
 
 type asyncImageRequestSnapshot struct {
 	method  string
@@ -49,7 +122,8 @@ type asyncImageRequestSnapshot struct {
 }
 
 // IsAsyncImageRequest reports whether the caller opted into asynchronous OpenAI
-// Images execution via query (?async=true / ?async=1) or header (X-Async: true).
+// Images execution via query (?async=true / ?async=1), header (X-Async: true),
+// top-level JSON body field ("async": true), or multipart form field (async=true / 1).
 func IsAsyncImageRequest(c *gin.Context) bool {
 	if c == nil || c.Request == nil {
 		return false
@@ -57,7 +131,62 @@ func IsAsyncImageRequest(c *gin.Context) bool {
 	if isTruthyAsyncFlag(c.Query("async")) {
 		return true
 	}
-	return isTruthyAsyncFlag(c.GetHeader("X-Async"))
+	if isTruthyAsyncFlag(c.GetHeader("X-Async")) {
+		return true
+	}
+
+	contentType := strings.ToLower(c.Request.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "multipart/form-data") {
+		if mf := c.Request.MultipartForm; mf != nil {
+			return isTruthyAsyncFlag(url.Values(mf.Value).Get("async"))
+		}
+		if !hasReadableAsyncRequestBody(c) {
+			return false
+		}
+		form, err := common.ParseMultipartFormReusable(c)
+		if err != nil || form == nil {
+			return false
+		}
+		c.Request.MultipartForm = form
+		c.Request.PostForm = url.Values(form.Value)
+		return isTruthyAsyncFlag(url.Values(form.Value).Get("async"))
+	}
+
+	if !hasReadableAsyncRequestBody(c) {
+		return false
+	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil || storage == nil || storage.Size() == 0 {
+		return false
+	}
+	if _, seekErr := storage.Seek(0, io.SeekStart); seekErr == nil {
+		c.Request.Body = io.NopCloser(storage)
+	}
+	if storage.IsDisk() {
+		fields, readErr := common.ReadBodyJSONFields(storage, "async")
+		if readErr != nil || len(fields) == 0 {
+			return false
+		}
+		return fields[0].Type == ojson.True
+	}
+	data, readErr := storage.Bytes()
+	if readErr != nil || len(data) == 0 {
+		return false
+	}
+	if !ojson.GetBytesNoCopy(data, "@this").IsObject() {
+		return false
+	}
+	return ojson.GetBytesNoCopy(data, "async").Type == ojson.True
+}
+
+func hasReadableAsyncRequestBody(c *gin.Context) bool {
+	if storage, ok := c.Get(common.KeyBodyStorage); ok && storage != nil {
+		return true
+	}
+	if cached, ok := c.Get(common.KeyRequestBody); ok && cached != nil {
+		return true
+	}
+	return c.Request.Body != nil && c.Request.Body != http.NoBody
 }
 
 func isTruthyAsyncFlag(raw string) bool {
@@ -104,14 +233,65 @@ func serveOpenAIImageTaskArtifact(c *gin.Context, task *model.Task, artifactKey 
 	writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 }
 
-func snapshotAsyncImageRequest(c *gin.Context, body []byte) asyncImageRequestSnapshot {
+func stripAsyncQueryParam(rawURL string) string {
+	if !strings.Contains(rawURL, "async") {
+		return rawURL
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	query := parsed.Query()
+	if !query.Has("async") {
+		return rawURL
+	}
+	query.Del("async")
+	parsed.RawQuery = query.Encode()
+	return parsed.RequestURI()
+}
+
+func snapshotAsyncImageRequest(c *gin.Context, body []byte) (asyncImageRequestSnapshot, error) {
 	copiedBody := make([]byte, len(body))
 	copy(copiedBody, body)
+	headers := c.Request.Header.Clone()
+
+	if strings.Contains(strings.ToLower(headers.Get("Content-Type")), "multipart/form-data") {
+		mf := c.Request.MultipartForm
+		if mf == nil {
+			form, err := common.ParseMultipartFormReusable(c)
+			if err != nil {
+				return asyncImageRequestSnapshot{}, fmt.Errorf("failed to parse multipart form: %w", err)
+			}
+			mf = form
+		}
+		rebuiltBody, contentType, err := relaycommon.RebuildMultipartBodyExcludingFields(mf, "async", "stream", "partial_images")
+		if err != nil {
+			return asyncImageRequestSnapshot{}, err
+		}
+		copiedBody = rebuiltBody
+		headers.Set("Content-Type", contentType)
+		headers.Del("Content-Length")
+	} else {
+		sanitized, changed, err := relaycommon.StripTopLevelJSONFields(copiedBody, "async", "stream", "partial_images")
+		if err != nil {
+			return asyncImageRequestSnapshot{}, err
+		}
+		if changed {
+			copiedBody = sanitized
+			headers.Del("Content-Length")
+		}
+	}
+
+	if strings.Contains(strings.ToLower(headers.Get("Accept")), "text/event-stream") {
+		headers.Set("Accept", "application/json")
+	}
+	headers.Del("X-Async")
 
 	copiedKeys := make(map[string]any, len(c.Keys))
 	for key, value := range c.Keys {
 		switch key {
-		case common.KeyBodyStorage, "event_stream_headers_set", "request_policy_state",
+		case common.KeyBodyStorage, common.KeyRequestBody, "_original_multipart_ct",
+			"event_stream_headers_set", "request_policy_state",
 			string(constant.ContextKeyFileSourcesToCleanup), string(constant.ContextKeyConsumeLog),
 			string(constant.ContextKeyClientDisconnected), string(constant.ContextKeyClientDisconnectErr),
 			string(constant.ContextKeyRecoveredTaskId), string(constant.ContextKeyAsyncImageTaskId):
@@ -122,11 +302,11 @@ func snapshotAsyncImageRequest(c *gin.Context, body []byte) asyncImageRequestSna
 
 	return asyncImageRequestSnapshot{
 		method:  c.Request.Method,
-		rawURL:  c.Request.URL.RequestURI(),
-		headers: c.Request.Header.Clone(),
+		rawURL:  stripAsyncQueryParam(c.Request.URL.RequestURI()),
+		headers: headers,
 		body:    copiedBody,
 		keys:    copiedKeys,
-	}
+	}, nil
 }
 
 func newAsyncImageBackgroundContext(parent context.Context, snap asyncImageRequestSnapshot, taskID string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -192,6 +372,8 @@ func RelayAsyncImage(c *gin.Context) {
 		return
 	}
 	imageReq.Stream = nil
+	imageReq.PartialImages = nil
+	delete(imageReq.Extra, "async")
 
 	imageCount, err := imageReq.ImageCount(false)
 	if err != nil {
@@ -205,6 +387,7 @@ func RelayAsyncImage(c *gin.Context) {
 		return
 	}
 	relayInfo.IsStream = false
+	relayInfo.RequestURLPath = stripAsyncQueryParam(relayInfo.RequestURLPath)
 	relayInfo.ForcePreConsume = true
 	relayInfo.SetRequestPluginIngress(ingressSteps, ingressRecord)
 
@@ -227,6 +410,12 @@ func RelayAsyncImage(c *gin.Context) {
 	rawBody, readErr := bodyStorage.Bytes()
 	if readErr != nil {
 		newAPIError = types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		return
+	}
+
+	snapshot, snapErr := snapshotAsyncImageRequest(c, rawBody)
+	if snapErr != nil {
+		newAPIError = types.NewErrorWithStatusCode(snapErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		return
 	}
 
@@ -274,24 +463,40 @@ func RelayAsyncImage(c *gin.Context) {
 		return
 	}
 
-	snapshot := snapshotAsyncImageRequest(c, rawBody)
 	handedOff = true
 
+	taskCtx, cancelTask := context.WithCancelCause(context.Background())
+	asyncImageTasksMu.Lock()
+	asyncImageTaskCancels[task.TaskID] = cancelTask
+	asyncImageTasksMu.Unlock()
+	asyncImageTasksWG.Add(1)
 	gopool.Go(func() {
-		executeAsyncOpenAIImageTask(task, relayInfo, snapshot)
+		defer func() {
+			asyncImageTasksMu.Lock()
+			delete(asyncImageTaskCancels, task.TaskID)
+			asyncImageTasksMu.Unlock()
+			cancelTask(nil)
+			asyncImageTasksWG.Done()
+		}()
+		executeAsyncOpenAIImageTask(taskCtx, task, relayInfo, snapshot)
 	})
 
 	c.JSON(http.StatusOK, gin.H{
-		"id":         task.TaskID,
-		"task_id":    task.TaskID,
-		"status":     "queued",
-		"model":      relayInfo.OriginModelName,
-		"created_at": nowUnix,
+		"id":               task.TaskID,
+		"task_id":          task.TaskID,
+		"status":           "queued",
+		"model":            relayInfo.OriginModelName,
+		"created_at":       nowUnix,
+		"poll_url":         "/v1/images/tasks/" + task.TaskID,
+		"poll_interval_ms": 2000,
 	})
 }
 
-func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayInfo, snap asyncImageRequestSnapshot) {
-	ctx, cancel := context.WithTimeout(context.Background(), asyncImageTaskTimeout)
+func executeAsyncOpenAIImageTask(parentCtx context.Context, task *model.Task, relayInfo *relaycommon.RelayInfo, snap asyncImageRequestSnapshot) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, asyncImageTaskTimeout)
 	defer cancel()
 
 	bgCtx, recorder := newAsyncImageBackgroundContext(ctx, snap, task.TaskID)
@@ -322,7 +527,20 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
+	errorLogRecorded := false
+	lastChannelID := 0
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		if bgCtx.Request != nil {
+			if reqErr := bgCtx.Request.Context().Err(); reqErr != nil {
+				if errors.Is(context.Cause(bgCtx.Request.Context()), errAsyncImageServerShutdown) {
+					attemptErr = types.NewErrorWithStatusCode(errAsyncImageServerShutdown, types.ErrorCodeBadResponse, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+					break
+				}
+				attemptErr = requestContextDoneAPIError(reqErr)
+				recordRequestContextStopPolicy(bgCtx, lastChannelID, reqErr, attemptErr)
+				break
+			}
+		}
 		recorder.Body.Reset()
 		recorder.Code = http.StatusOK
 		for headerKey := range recorder.Header() {
@@ -338,10 +556,15 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 			attemptErr = channelErr
 			break
 		}
+		lastChannelID = channel.Id
 		service.AppendUsedChannel(bgCtx, channel.Id)
 		if billingErr := relay.PrepareBillingForSelectedGroup(bgCtx, relayInfo); billingErr != nil {
 			attemptErr = billingErr
 			break
+		}
+		if relayInfo.FinalPreConsumedQuota != task.Quota {
+			task.Quota = relayInfo.FinalPreConsumedQuota
+			_ = task.UpdateQuota()
 		}
 
 		bodyStorage, bodyErr := common.GetBodyStorage(bgCtx)
@@ -358,6 +581,11 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 			defer releaseInFlight()
 			attemptErr = relay.ImageHelper(bgCtx, relayInfo)
 		}()
+
+		if attemptErr != nil && errors.Is(context.Cause(ctx), errAsyncImageServerShutdown) {
+			attemptErr = types.NewErrorWithStatusCode(errAsyncImageServerShutdown, types.ErrorCodeBadResponse, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+			break
+		}
 
 		ignore, okOutcome, isTimeout := service.ClassifyChannelAttemptWithStream(bgCtx, attemptErr, nil)
 		if !ignore {
@@ -418,12 +646,21 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 			continue
 		}
 		disabled := processChannelErrorAndReportDisable(bgCtx, channelErrSnapshot, attemptErr, relayInfo)
+		errorLogRecorded = true
 		if service.ShouldEvictChannelAffinityOnFailure(bgCtx, attemptErr, disabled) {
 			service.ClearCurrentChannelAffinityCache(bgCtx)
 		}
 		break
 	}
 
+	if !errorLogRecorded && (lastChannelID > 0 || len(bgCtx.GetStringSlice("use_channel")) > 0 || retryParam.GetRetry() > 0) {
+		logErr := attemptErr
+		if logErr == nil {
+			logErr = types.NewErrorWithStatusCode(errors.New("async image generation failed"), types.ErrorCodeBadResponse, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+		}
+		service.RecordRequestPolicyTermination(bgCtx, logErr)
+		service.RecordRelayErrorLog(bgCtx, lastChannelID, logErr, relayInfo)
+	}
 	failAsyncOpenAIImageTask(bgCtx, task, relayInfo, attemptErr)
 }
 
@@ -435,11 +672,17 @@ func failAsyncOpenAIImageTask(bgCtx *gin.Context, task *model.Task, relayInfo *r
 	service.RecordRequestPolicyTermination(bgCtx, apiErr)
 	apiErr = relay.RefundFailedRequestBilling(bgCtx, relayInfo, apiErr)
 
-	sanitized := service.SanitizeClientOpenAIError(apiErr, bgCtx.GetString(common.RequestIdKey), common.UpstreamAddresses(bgCtx)...)
+	failReason := service.SanitizeClientOpenAIError(apiErr, bgCtx.GetString(common.RequestIdKey), common.UpstreamAddresses(bgCtx)...).Message
+	if bgCtx != nil && bgCtx.Request != nil && errors.Is(context.Cause(bgCtx.Request.Context()), errAsyncImageServerShutdown) {
+		failReason = service.AsyncImageInterruptedReason
+	}
+	if relayInfo == nil || relayInfo.Billing == nil || !relayInfo.Billing.NeedsRefund() {
+		task.Quota = 0
+	}
 	task.Status = model.TaskStatusFailure
 	task.Progress = "100%"
 	task.FinishTime = time.Now().Unix()
-	task.FailReason = sanitized.Message
+	task.FailReason = failReason
 	_, _ = task.UpdateWithStatus(model.TaskStatusInProgress)
 }
 

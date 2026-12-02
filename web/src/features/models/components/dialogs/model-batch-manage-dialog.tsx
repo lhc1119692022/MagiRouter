@@ -26,7 +26,11 @@ import {
   vendorsQueryKeys,
   type EndpointsActionMode,
 } from '../../lib'
-import type { BatchUpdateModelsRequest, Model } from '../../types'
+import type {
+  BatchUpdateModelsRequest,
+  ImageDeliveryMode,
+  Model,
+} from '../../types'
 import { invalidateVendorData } from '../../vendor-api'
 import { BatchEndpointsSection } from '../batch-endpoints-section'
 import { ModelTaskCapabilityField } from '../model-task-capability-field'
@@ -47,6 +51,8 @@ export function ModelBatchManageDialog(props: {
   const [vendorValue, setVendorValue] = useState<string>(UNCHANGED)
   const [statusValue, setStatusValue] = useState<string>(UNCHANGED)
   const [syncValue, setSyncValue] = useState<string>(UNCHANGED)
+  const [imageDeliveryModeValue, setImageDeliveryModeValue] =
+    useState<string>(UNCHANGED)
   const [tagsMode, setTagsMode] = useState<TagsActionMode>('unchanged')
   const [tagsInput, setTagsInput] = useState('')
   const [capabilityMode, setCapabilityMode] =
@@ -95,6 +101,7 @@ export function ModelBatchManageDialog(props: {
     vendorValue !== UNCHANGED ||
     statusValue !== UNCHANGED ||
     syncValue !== UNCHANGED ||
+    imageDeliveryModeValue !== UNCHANGED ||
     tagsMode !== 'unchanged' ||
     capabilityMode !== 'unchanged' ||
     endpointsMode !== 'unchanged'
@@ -115,6 +122,12 @@ export function ModelBatchManageDialog(props: {
       }
       if (syncValue !== UNCHANGED) {
         payload.sync_official = Number(syncValue)
+      }
+      if (imageDeliveryModeValue !== UNCHANGED) {
+        payload.image_delivery_mode =
+          imageDeliveryModeValue === 'auto'
+            ? ''
+            : (imageDeliveryModeValue as ImageDeliveryMode)
       }
       if (tagsMode !== 'unchanged') {
         payload.tags_mode = tagsMode
@@ -181,6 +194,13 @@ export function ModelBatchManageDialog(props: {
     { value: UNCHANGED, label: t('Keep unchanged') },
     { value: '1', label: t('Allow updates') },
     { value: '0', label: t('Keep local') },
+  ]
+  const imageDeliveryModeOptions = [
+    { value: UNCHANGED, label: t('Keep unchanged') },
+    { value: 'auto', label: t('Auto (model default)') },
+    { value: 'stream', label: t('Stream keepalive (recommended for sync)') },
+    { value: 'sync', label: t('Standard sync (non-stream)') },
+    { value: 'async', label: t('Async task (submit & poll)') },
   ]
   const tagsModeOptions: Array<{ value: TagsActionMode; label: string }> = [
     { value: 'unchanged', label: t('Keep unchanged') },
@@ -302,6 +322,37 @@ export function ModelBatchManageDialog(props: {
             </Select>
           </Field>
         </div>
+
+        <Field>
+          <FieldLabel>
+            {t('Image delivery mode (Playground & Canvas)')}
+          </FieldLabel>
+          <Select
+            value={imageDeliveryModeValue}
+            onValueChange={(value) =>
+              setImageDeliveryModeValue(value ?? UNCHANGED)
+            }
+            items={imageDeliveryModeOptions}
+          >
+            <SelectTrigger
+              aria-label={t('Image delivery mode (Playground & Canvas)')}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {imageDeliveryModeOptions.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>
+            {t(
+              'Controls the default mode in Playground and Canvas and shows a recommendation to users. Does not restrict external API requests.'
+            )}
+          </FieldDescription>
+        </Field>
 
         <div className='grid gap-4 sm:grid-cols-2'>
           <Field>

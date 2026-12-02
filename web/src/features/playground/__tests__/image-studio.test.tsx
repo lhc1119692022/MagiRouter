@@ -30,6 +30,7 @@ async function renderImagePlayground(
     autoSelectKey?: boolean
     supportedEndpointTypes?: string[]
     initialMode?: 'image' | 'video'
+    imageDeliveryMode?: '' | 'stream' | 'sync' | 'async'
   }
 ) {
   const initialMode = options?.initialMode ?? 'image'
@@ -89,6 +90,9 @@ async function renderImagePlayground(
                 ...defaultEndpoints,
               ],
               enable_groups: ['default'],
+              ...(options?.imageDeliveryMode !== undefined
+                ? { image_delivery_mode: options.imageDeliveryMode }
+                : {}),
             },
           ],
         },
@@ -577,13 +581,14 @@ describe('Image Playground Studio', () => {
     expect(screen.queryByRole('group', { name: 'Moderation level' })).toBeNull()
 
     expect(
-      screen.getByRole('switch', { name: 'Stream output' })
-    ).toHaveAttribute('aria-checked', 'true')
-    await user.click(
-      within(
-        screen.getByRole('group', { name: 'Partial preview images' })
-      ).getByRole('button', { name: '2' })
-    )
+      within(screen.getByRole('group', { name: 'Delivery mode' })).getByRole(
+        'button',
+        { name: 'Stream keepalive' }
+      )
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.queryByRole('group', { name: 'Partial preview images' })
+    ).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Add image URL' }))
     await user.type(
@@ -619,7 +624,7 @@ describe('Image Playground Studio', () => {
       output_compression: 85,
       moderation: 'low',
       stream: true,
-      partial_images: 2,
+      partial_images: 0,
     })
   })
 
@@ -667,7 +672,7 @@ describe('Image Playground Studio', () => {
     expect(screen.getByRole('slider', { name: 'Frame duration' })).toHaveValue(
       '200'
     )
-    expect(screen.queryByRole('switch', { name: 'Stream output' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Delivery mode' })).toBeNull()
 
     await user.click(within(formatGroup).getByRole('button', { name: 'SVG' }))
     expect(
@@ -713,8 +718,11 @@ describe('Image Playground Studio', () => {
     await user.click(screen.getByRole('button', { name: 'Auto group' }))
     await user.click(screen.getByRole('switch', { name: 'Web search' }))
     expect(
-      screen.getByRole('switch', { name: 'Stream output' })
-    ).toHaveAttribute('aria-checked', 'true')
+      within(screen.getByRole('group', { name: 'Delivery mode' })).getByRole(
+        'button',
+        { name: 'Stream keepalive' }
+      )
+    ).toHaveAttribute('aria-pressed', 'true')
     await user.type(
       screen.getByRole('textbox', { name: /Prompt/ }),
       'Shanghai skyline live weather graphic'
@@ -1149,5 +1157,280 @@ describe('Image Playground Studio', () => {
     expect(
       await screen.findByText('upstream image generation timed out')
     ).toBeVisible()
+  })
+
+  it('auto-selects recommended async delivery mode, shows recommendation hint, polls poll_url, and renders the completed PNG', async () => {
+    const user = await renderImagePlayground('gpt-image-2.5-flare', {
+      imageDeliveryMode: 'async',
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'async-studio-key' } },
+    })
+
+    const deliveryGroup = screen.getByRole('group', { name: 'Delivery mode' })
+    expect(
+      within(deliveryGroup).getByRole('button', { name: 'Async task' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.queryByRole('group', { name: 'Partial preview images' })
+    ).toBeNull()
+    expect(
+      screen.getByTestId('pg-image-delivery-recommendation')
+    ).toHaveTextContent('Recommended mode for this model: Async task')
+
+    let pollCalls = 0
+    const gateway = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/v1/images/generations') {
+        return new Response(
+          JSON.stringify({
+            task_id: 'img_task_async_01',
+            status: 'queued',
+            poll_url: '/v1/images/tasks/img_task_async_01',
+            poll_interval_ms: 10,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      pollCalls += 1
+      if (pollCalls === 1) {
+        return new Response(
+          JSON.stringify({
+            task_id: 'img_task_async_01',
+            status: 'in_progress',
+            progress: 55,
+            poll_interval_ms: 10,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          task_id: 'img_task_async_01',
+          status: 'completed',
+          data: [{ url: 'https://cdn.example.test/async-final.png' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    })
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Minimalist ceramic diffuser in soft morning light'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    const img = await screen.findByRole('img', {
+      name: 'Minimalist ceramic diffuser in soft morning light',
+    })
+    expect(img).toHaveAttribute(
+      'src',
+      'https://cdn.example.test/async-final.png'
+    )
+
+    const submitCall = gateway.mock.calls[0]
+    expect(submitCall?.[0]).toBe('/v1/images/generations')
+    const sentPayload = JSON.parse(
+      String(submitCall?.[1]?.body ?? '{}')
+    ) as Record<string, unknown>
+    expect(sentPayload.async).toBe(true)
+    expect(sentPayload.output_format).toBe('png')
+    expect(sentPayload).not.toHaveProperty('stream')
+    expect(sentPayload).not.toHaveProperty('partial_images')
+
+    expect(gateway).toHaveBeenCalledWith(
+      '/v1/images/tasks/img_task_async_01',
+      expect.objectContaining({
+        method: 'GET',
+        headers: { Authorization: 'Bearer sk-async-studio-key' },
+      })
+    )
+  })
+
+  it('surfaces error message when an async image task fails during polling', async () => {
+    const user = await renderImagePlayground('gpt-image-2.5-flare', {
+      imageDeliveryMode: 'async',
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'async-fail-key' } },
+    })
+    const gateway = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/v1/images/generations') {
+        return new Response(
+          JSON.stringify({
+            task_id: 'img_task_fail_01',
+            status: 'queued',
+            poll_url: '/v1/images/tasks/img_task_fail_01',
+            poll_interval_ms: 10,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          task_id: 'img_task_fail_01',
+          status: 'failed',
+          error: { message: 'Upstream image renderer failed' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    })
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Broken render prompt'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    expect(
+      await screen.findByText('Upstream image renderer failed')
+    ).toBeVisible()
+  })
+
+  it('surfaces requested vs returned pixel mismatch below the preview and in session run records', async () => {
+    const user = await renderImagePlayground('gpt-image-2.6-flare')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'mismatch-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              url: 'https://cdn.example.test/kitten-small.png',
+              size: '1448x1086',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    const tierGroup = screen.getByRole('group', { name: 'Resolution tier' })
+    await user.click(within(tierGroup).getByRole('button', { name: '4K' }))
+    await user.click(screen.getByRole('combobox', { name: 'Aspect ratio' }))
+    await user.click(await screen.findByRole('option', { name: '21:9' }))
+    expect(screen.getByTestId('pg-resolved-pixel-size')).toHaveTextContent(
+      '3808 × 1632 px'
+    )
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'A curious tabby kitten'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    const mismatchBanner = await screen.findByTestId('pg-image-size-mismatch')
+    expect(mismatchBanner).toHaveTextContent(
+      'Returned pixel size does not match request'
+    )
+    expect(mismatchBanner).toHaveTextContent('Requested pixels')
+    expect(mismatchBanner).toHaveTextContent('3808x1632')
+    expect(mismatchBanner).toHaveTextContent('Returned pixels')
+    expect(mismatchBanner).toHaveTextContent('1448x1086')
+    expect(screen.getByText('Completed · Size mismatch')).toBeVisible()
+
+    const runItem = screen.getByTestId('pg-session-run-item')
+    expect(runItem).toHaveTextContent('Pixel mismatch')
+    const runMismatch = within(runItem).getByTestId('pg-session-run-mismatch')
+    expect(runMismatch).toHaveTextContent('Requested pixels 3808x1632')
+    expect(runMismatch).toHaveTextContent('Returned pixels 1448x1086')
+  })
+
+  it('detects pixel mismatch from loaded natural image dimensions when upstream omits or misreports size', async () => {
+    const user = await renderImagePlayground('gpt-image-2.6-flare')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'natural-size-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              url: 'https://cdn.example.test/kitten-no-meta.png',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    const tierGroup = screen.getByRole('group', { name: 'Resolution tier' })
+    await user.click(within(tierGroup).getByRole('button', { name: '4K' }))
+    await user.click(screen.getByRole('combobox', { name: 'Aspect ratio' }))
+    await user.click(await screen.findByRole('option', { name: '21:9' }))
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Kitten on tiled floor'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    const previewImg = (await screen.findByRole('img', {
+      name: 'Kitten on tiled floor',
+    })) as HTMLImageElement
+    expect(screen.queryByTestId('pg-image-size-mismatch')).toBeNull()
+    expect(screen.getByTestId('pg-session-run-item')).toHaveTextContent(
+      'Requested 3808x1632'
+    )
+
+    Object.defineProperty(previewImg, 'naturalWidth', {
+      configurable: true,
+      value: 1448,
+    })
+    Object.defineProperty(previewImg, 'naturalHeight', {
+      configurable: true,
+      value: 1086,
+    })
+    fireEvent.load(previewImg)
+
+    const mismatchBanner = await screen.findByTestId('pg-image-size-mismatch')
+    expect(mismatchBanner).toHaveTextContent('3808x1632')
+    expect(mismatchBanner).toHaveTextContent('1448x1086')
+    expect(
+      screen.getByText('IMAGE · gpt-image-2.6-flare · 1448x1086')
+    ).toBeVisible()
+    expect(screen.getByTestId('pg-session-run-mismatch')).toHaveTextContent(
+      'Requested pixels 3808x1632'
+    )
+    expect(screen.getByTestId('pg-session-run-mismatch')).toHaveTextContent(
+      'Returned pixels 1448x1086'
+    )
+  })
+
+  it('does not show a pixel mismatch alert when returned pixels match or when auto size is requested', async () => {
+    const user = await renderImagePlayground('gpt-image-2.6-flare')
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { key: 'match-key' } },
+    })
+    const gateway = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              url: 'https://cdn.example.test/auto-result.png',
+              size: '1448x1086',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    vi.stubGlobal('fetch', gateway)
+
+    await user.type(
+      screen.getByRole('textbox', { name: /Prompt/ }),
+      'Auto size portrait'
+    )
+    await user.click(screen.getByRole('button', { name: /^Generate/ }))
+
+    await screen.findByRole('img', { name: 'Auto size portrait' })
+    expect(screen.queryByTestId('pg-image-size-mismatch')).toBeNull()
+    expect(screen.getByTestId('pg-session-run-item')).toHaveTextContent(
+      'Requested auto · Returned 1448x1086'
+    )
   })
 })

@@ -346,6 +346,7 @@ const SENSITIVE_FORM_FIELDS = [
   'http2_connection_shards',
   'tls_insecure_skip_verify',
   'pass_through_body_enabled',
+  'disable_image_stream',
   'responses_websocket_enabled',
   'system_prompt',
   'system_prompt_override',
@@ -2168,6 +2169,32 @@ export function ChannelMutateDrawer({
             <Switch
               disabled={sensitiveLocked}
               checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          </FormControl>
+        </FormItem>
+      )}
+    />
+  )
+
+  const disableImageStreamFields = (
+    <FormField
+      control={form.control}
+      name='disable_image_stream'
+      render={({ field }) => (
+        <FormItem className='flex items-center justify-between px-4 py-3'>
+          <div className='space-y-0.5'>
+            <FormLabel>{t('Disable upstream image streaming')}</FormLabel>
+            <FormDescription>
+              {t(
+                'Strip stream parameters before sending image generation or edit requests to this upstream, and wrap non-stream responses back to SSE when requested by clients'
+              )}
+            </FormDescription>
+          </div>
+          <FormControl>
+            <Switch
+              disabled={sensitiveLocked}
+              checked={field.value === true}
               onCheckedChange={field.onChange}
             />
           </FormControl>
@@ -5355,6 +5382,7 @@ export function ChannelMutateDrawer({
                 {formatFields}
                 {ollamaOpenAIChatFields}
                 {thinkingFields}
+                {disableImageStreamFields}
                 {passthroughFields}
                 {systemPromptFields}
                 {systemPromptOverrideFields}

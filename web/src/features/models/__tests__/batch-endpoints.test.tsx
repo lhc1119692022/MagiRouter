@@ -461,4 +461,65 @@ describe('ModelBatchManageDialog endpoints integration', () => {
     })
     client.clear()
   })
+
+  it('optionally batch-updates image_delivery_mode while leaving it omitted when unchanged', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { items: [] } },
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { updated_count: 1, created_count: 0 } },
+    })
+    const client = createClient()
+
+    render(
+      <QueryClientProvider client={client}>
+        <ModelBatchManageDialog
+          models={[modelWithImageEndpoint]}
+          open
+          onOpenChange={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>
+    )
+
+    const user = userEvent.setup()
+    expect(
+      screen.getByRole('button', { name: 'Apply to selected' })
+    ).toBeDisabled()
+
+    await user.click(
+      screen.getByRole('combobox', {
+        name: 'Image delivery mode (Playground & Canvas)',
+      })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'Async task (submit & poll)' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply to selected' }))
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post).toHaveBeenLastCalledWith('/api/models/batch_update', {
+      model_ids: [10],
+      channel_models: [],
+      image_delivery_mode: 'async',
+    })
+
+    await user.click(
+      screen.getByRole('combobox', {
+        name: 'Image delivery mode (Playground & Canvas)',
+      })
+    )
+    await user.click(
+      await screen.findByRole('option', { name: 'Auto (model default)' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply to selected' }))
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post).toHaveBeenLastCalledWith('/api/models/batch_update', {
+      model_ids: [10],
+      channel_models: [],
+      image_delivery_mode: '',
+    })
+    client.clear()
+  })
 })

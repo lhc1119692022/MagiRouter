@@ -22,6 +22,28 @@ const (
 	NameRuleSuffix
 )
 
+const (
+	ImageDeliveryModeAuto   = ""
+	ImageDeliveryModeStream = "stream"
+	ImageDeliveryModeSync   = "sync"
+	ImageDeliveryModeAsync  = "async"
+)
+
+func NormalizeImageDeliveryMode(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ImageDeliveryModeAuto, "auto":
+		return ImageDeliveryModeAuto, nil
+	case ImageDeliveryModeStream:
+		return ImageDeliveryModeStream, nil
+	case ImageDeliveryModeSync:
+		return ImageDeliveryModeSync, nil
+	case ImageDeliveryModeAsync:
+		return ImageDeliveryModeAsync, nil
+	default:
+		return "", errors.New("invalid image delivery mode")
+	}
+}
+
 type ModelSquareState string
 
 const (
@@ -44,6 +66,7 @@ type Model struct {
 	Tags               string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
 	VendorID           int            `json:"vendor_id,omitempty" gorm:"index"`
 	Endpoints          string         `json:"endpoints,omitempty" gorm:"type:text"`
+	ImageDeliveryMode  string         `json:"image_delivery_mode,omitempty" gorm:"type:varchar(32);default:''"`
 	SupportedEndpoints []string       `json:"supported_endpoints,omitempty" gorm:"-"`
 	Status             int            `json:"status" gorm:"default:1"`
 	SyncOfficial       int            `json:"sync_official" gorm:"default:1"`
@@ -296,6 +319,11 @@ func (mi *Model) Insert() error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
+		normalizedMode, err := NormalizeImageDeliveryMode(mi.ImageDeliveryMode)
+		if err != nil {
+			return err
+		}
+		mi.ImageDeliveryMode = normalizedMode
 		now := common.GetTimestamp()
 		mi.CreatedTime, mi.UpdatedTime = now, now
 		status, syncOfficial := mi.Status, mi.SyncOfficial
@@ -321,9 +349,14 @@ func (mi *Model) Update() error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
+		normalizedMode, err := NormalizeImageDeliveryMode(mi.ImageDeliveryMode)
+		if err != nil {
+			return err
+		}
+		mi.ImageDeliveryMode = normalizedMode
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "image_delivery_mode", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
 	})
 }
 
@@ -684,6 +717,7 @@ type ModelBatchUpdateRequest struct {
 	EndpointsMode        string   `json:"endpoints_mode"`
 	Endpoints            string   `json:"endpoints"`
 	EndpointKeys         []string `json:"endpoint_keys"`
+	ImageDeliveryMode    *string  `json:"image_delivery_mode"`
 }
 
 var batchEndpointFallbackDefaults = map[string]common.EndpointInfo{
@@ -1068,6 +1102,14 @@ func BatchUpdateModels(req ModelBatchUpdateRequest) (ModelBatchUpdateResult, err
 	if err := validateBatchModelEndpointsRequest(req.EndpointsMode, req.Endpoints, req.EndpointKeys); err != nil {
 		return ModelBatchUpdateResult{}, err
 	}
+	var normalizedImageDeliveryMode string
+	if req.ImageDeliveryMode != nil {
+		var err error
+		normalizedImageDeliveryMode, err = NormalizeImageDeliveryMode(*req.ImageDeliveryMode)
+		if err != nil {
+			return ModelBatchUpdateResult{}, err
+		}
+	}
 
 	var result ModelBatchUpdateResult
 	err := metadataTransaction(func(tx *gorm.DB) error {
@@ -1112,11 +1154,15 @@ func BatchUpdateModels(req ModelBatchUpdateRequest) (ModelBatchUpdateResult, err
 				}
 				record.Endpoints = updatedEndpoints
 			}
+			if req.ImageDeliveryMode != nil {
+				record.ImageDeliveryMode = normalizedImageDeliveryMode
+			}
 			if err := ValidateMetadataValues(MetadataValues{
-				Tags:      record.Tags,
-				Endpoints: record.Endpoints,
-				Status:    record.Status,
-				NameRule:  record.NameRule,
+				Tags:              record.Tags,
+				Endpoints:         record.Endpoints,
+				ImageDeliveryMode: record.ImageDeliveryMode,
+				Status:            record.Status,
+				NameRule:          record.NameRule,
 			}); err != nil {
 				return err
 			}
@@ -1144,6 +1190,9 @@ func BatchUpdateModels(req ModelBatchUpdateRequest) (ModelBatchUpdateResult, err
 				}
 				if req.EndpointsMode != "" {
 					updates["endpoints"] = record.Endpoints
+				}
+				if req.ImageDeliveryMode != nil {
+					updates["image_delivery_mode"] = record.ImageDeliveryMode
 				}
 				if err := tx.Model(&Model{}).Where("id = ?", record.Id).Updates(updates).Error; err != nil {
 					return err
@@ -1179,6 +1228,9 @@ func BatchUpdateModels(req ModelBatchUpdateRequest) (ModelBatchUpdateResult, err
 					}
 					if req.EndpointsMode != "" {
 						updates["endpoints"] = record.Endpoints
+					}
+					if req.ImageDeliveryMode != nil {
+						updates["image_delivery_mode"] = record.ImageDeliveryMode
 					}
 					if err := tx.Model(&Model{}).Where("id = ?", record.Id).Updates(updates).Error; err != nil {
 						return err

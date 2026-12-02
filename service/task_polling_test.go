@@ -1227,3 +1227,170 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	sweepTimedOutTasks(context.Background())
 	assert.Equal(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
 }
+
+func TestRecoverInterruptedOpenAIImageTasksRefundsOwnedNodeOnly(t *testing.T) {
+	truncate(t)
+
+	const (
+		walletUserID    = 501
+		subUserID       = 502
+		channelID       = 51
+		tokenID         = 501
+		initialQuota    = 10_000
+		initialUsed     = 500
+		walletTaskQuota = 1_200
+		subTaskQuota    = 800
+		otherNodeQuota  = 900
+	)
+
+	prevNodeName := common.NodeName
+	common.NodeName = "magirouter-us"
+	t.Cleanup(func() { common.NodeName = prevNodeName })
+
+	seedUser(t, walletUserID, initialQuota)
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:       subUserID,
+		Username: "test_sub_user",
+		AffCode:  "aff_sub_502",
+		Quota:    initialQuota,
+		Status:   common.UserStatusEnabled,
+	}).Error)
+	seedChannel(t, channelID)
+	seedToken(t, tokenID, walletUserID, "sk-async-img-recover", 5_000)
+	seedSubscription(t, 71, subUserID, 10_000, subTaskQuota)
+	seedChargedAccounting(t, walletUserID, channelID, tokenID, initialUsed, 1)
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", tokenID).Update("used_quota", walletTaskQuota).Error)
+
+	walletTask := makeTask(walletUserID, channelID, walletTaskQuota, tokenID, BillingSourceWallet, 0)
+	walletTask.TaskID = "img_recover_wallet"
+	walletTask.Platform = constant.TaskPlatformOpenAIImage
+	walletTask.Status = model.TaskStatusQueued
+	walletTask.PrivateData.NodeName = "magirouter-us"
+	require.NoError(t, model.DB.Create(walletTask).Error)
+
+	subTask := makeTask(subUserID, channelID, subTaskQuota, 0, BillingSourceSubscription, 71)
+	subTask.TaskID = "img_recover_sub"
+	subTask.Platform = constant.TaskPlatformOpenAIImage
+	subTask.Status = model.TaskStatusInProgress
+	subTask.PrivateData.NodeName = "magirouter-us"
+	require.NoError(t, model.DB.Create(subTask).Error)
+
+	otherNodeTask := makeTask(walletUserID, channelID, otherNodeQuota, tokenID, BillingSourceWallet, 0)
+	otherNodeTask.TaskID = "img_other_node"
+	otherNodeTask.Platform = constant.TaskPlatformOpenAIImage
+	otherNodeTask.Status = model.TaskStatusInProgress
+	otherNodeTask.PrivateData.NodeName = "magirouter-eu"
+	require.NoError(t, model.DB.Create(otherNodeTask).Error)
+
+	doneTask := makeTask(walletUserID, channelID, 300, tokenID, BillingSourceWallet, 0)
+	doneTask.TaskID = "img_already_done"
+	doneTask.Platform = constant.TaskPlatformOpenAIImage
+	doneTask.Status = model.TaskStatusSuccess
+	doneTask.PrivateData.NodeName = "magirouter-us"
+	require.NoError(t, model.DB.Create(doneTask).Error)
+
+	videoTask := makeTask(walletUserID, channelID, 600, tokenID, BillingSourceWallet, 0)
+	videoTask.TaskID = "video_should_stay"
+	videoTask.Platform = constant.TaskPlatformSuno
+	videoTask.Status = model.TaskStatusInProgress
+	videoTask.PrivateData.NodeName = "magirouter-us"
+	require.NoError(t, model.DB.Create(videoTask).Error)
+
+	recovered := RecoverInterruptedOpenAIImageTasks(context.Background())
+	assert.Equal(t, 2, recovered)
+
+	var reloadedWallet, reloadedSub, reloadedOther, reloadedDone, reloadedVideo model.Task
+	require.NoError(t, model.DB.First(&reloadedWallet, walletTask.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedSub, subTask.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedOther, otherNodeTask.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedDone, doneTask.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedVideo, videoTask.ID).Error)
+
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedWallet.Status)
+	assert.Equal(t, AsyncImageInterruptedReason, reloadedWallet.FailReason)
+	assert.Zero(t, reloadedWallet.Quota)
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedSub.Status)
+	assert.Equal(t, AsyncImageInterruptedReason, reloadedSub.FailReason)
+	assert.Zero(t, reloadedSub.Quota)
+
+	assert.EqualValues(t, model.TaskStatusInProgress, reloadedOther.Status)
+	assert.Equal(t, otherNodeQuota, reloadedOther.Quota)
+	assert.EqualValues(t, model.TaskStatusSuccess, reloadedDone.Status)
+	assert.EqualValues(t, model.TaskStatusInProgress, reloadedVideo.Status)
+
+	// Wallet and token quotas are restored; user/channel used_quota are untouched
+	// because async OpenAI image only records usage on successful settlement.
+	assert.Equal(t, initialQuota+walletTaskQuota, getUserQuota(t, walletUserID))
+	usedQuota, reqCount := getUserUsageAccounting(t, walletUserID)
+	assert.Equal(t, initialUsed, usedQuota)
+	assert.Equal(t, 1, reqCount)
+	assert.Equal(t, int64(initialUsed), getChannelUsedQuota(t, channelID))
+	assert.Equal(t, 5_000+walletTaskQuota, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, 0, getTokenUsedQuota(t, tokenID))
+	assert.Equal(t, int64(0), getSubscriptionUsed(t, 71))
+	assert.EqualValues(t, 2, countLogs(t))
+
+	// Re-running startup recovery is idempotent and must not double-refund.
+	assert.Equal(t, 0, RecoverInterruptedOpenAIImageTasks(context.Background()))
+	assert.Equal(t, initialQuota+walletTaskQuota, getUserQuota(t, walletUserID))
+}
+
+func TestSweepTimedOutTasksExpiresStaleOpenAIImageEarlierThanDefaultDeadline(t *testing.T) {
+	truncate(t)
+
+	const (
+		userID       = 503
+		channelID    = 52
+		initialQuota = 10_000
+		initialUsed  = 400
+		taskQuota    = 1_100
+	)
+	seedUser(t, userID, initialQuota)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, 0, initialUsed, 1)
+
+	staleImage := makeTask(userID, channelID, taskQuota, 0, BillingSourceWallet, 0)
+	staleImage.TaskID = "img_stale_20m"
+	staleImage.Platform = constant.TaskPlatformOpenAIImage
+	staleImage.Status = model.TaskStatusInProgress
+	staleImage.SubmitTime = time.Now().Add(-20 * time.Minute).Unix()
+	staleImage.PrivateData.NodeName = "ephemeral-node-old"
+	require.NoError(t, model.DB.Create(staleImage).Error)
+
+	freshImage := makeTask(userID, channelID, taskQuota, 0, BillingSourceWallet, 0)
+	freshImage.TaskID = "img_fresh_5m"
+	freshImage.Platform = constant.TaskPlatformOpenAIImage
+	freshImage.Status = model.TaskStatusInProgress
+	freshImage.SubmitTime = time.Now().Add(-5 * time.Minute).Unix()
+	freshImage.PrivateData.NodeName = "ephemeral-node-live"
+	require.NoError(t, model.DB.Create(freshImage).Error)
+
+	otherPlatform := makeTask(userID, channelID, taskQuota, 0, BillingSourceWallet, 0)
+	otherPlatform.TaskID = "suno_20m"
+	otherPlatform.Platform = constant.TaskPlatformSuno
+	otherPlatform.Status = model.TaskStatusInProgress
+	otherPlatform.SubmitTime = time.Now().Add(-20 * time.Minute).Unix()
+	require.NoError(t, model.DB.Create(otherPlatform).Error)
+
+	previousTimeout := constant.TaskTimeoutMinutes
+	constant.TaskTimeoutMinutes = 4320
+	t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
+
+	sweepTimedOutTasks(context.Background())
+
+	var reloadedStale, reloadedFresh, reloadedOther model.Task
+	require.NoError(t, model.DB.First(&reloadedStale, staleImage.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedFresh, freshImage.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedOther, otherPlatform.ID).Error)
+
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedStale.Status)
+	assert.Equal(t, "Task timed out", reloadedStale.FailReason)
+	assert.Zero(t, reloadedStale.Quota)
+	assert.EqualValues(t, model.TaskStatusInProgress, reloadedFresh.Status)
+	assert.EqualValues(t, model.TaskStatusInProgress, reloadedOther.Status)
+
+	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+	usedQuota, _ := getUserUsageAccounting(t, userID)
+	assert.Equal(t, initialUsed, usedQuota)
+	assert.Equal(t, int64(initialUsed), getChannelUsedQuota(t, channelID))
+}

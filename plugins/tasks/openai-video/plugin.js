@@ -19,12 +19,13 @@ export const meta = {
       description: { en: "Video generation duration (seconds)", zh: "视频生成时长（秒）" },
     },
     resolution: {
-      enum: ["360p", "480p", "720p", "1080p", "4k"],
+      enum: ["360p", "480p", "720p", "1080p", "2k", "4k"],
       enumLabels: {
         "360p": { en: "360p", zh: "360p" },
         "480p": { en: "480p", zh: "480p" },
         "720p": { en: "720p", zh: "720p" },
         "1080p": { en: "1080p", zh: "1080p" },
+        "2k": { en: "2K", zh: "2K" },
         "4k": { en: "4K", zh: "4K" },
       },
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
@@ -33,7 +34,7 @@ export const meta = {
   protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
 };
 
-const VALID_RESOLUTIONS = ["360p", "480p", "720p", "1080p", "4k"];
+const VALID_RESOLUTIONS = ["360p", "480p", "720p", "1080p", "2k", "4k"];
 
 function trimmed(value) {
   return String(value === undefined || value === null ? "" : value).trim();
@@ -67,9 +68,24 @@ function validateOptionalDuration(value) {
 function hasMediaInput(req, files) {
   if ((files || []).length > 0) return true;
   if (!req || typeof req !== "object") return false;
-  if (trimmed(req.input_reference) || trimmed(req.image) || trimmed(req.image_url)) return true;
+  if (
+    trimmed(req.input_reference) ||
+    trimmed(req.image) ||
+    trimmed(req.image_url) ||
+    trimmed(req.first_frame_url) ||
+    trimmed(req.last_frame_url) ||
+    trimmed(req.last_frame) ||
+    trimmed(req.video) ||
+    trimmed(req.audio)
+  ) {
+    return true;
+  }
   if (Array.isArray(req.images) && req.images.length > 0) return true;
+  if (Array.isArray(req.videos) && req.videos.length > 0) return true;
+  if (Array.isArray(req.audios) && req.audios.length > 0) return true;
   if (Array.isArray(req.reference_images) && req.reference_images.length > 0) return true;
+  if (Array.isArray(req.reference_videos) && req.reference_videos.length > 0) return true;
+  if (Array.isArray(req.reference_audios) && req.reference_audios.length > 0) return true;
   if (Array.isArray(req.references) && req.references.length > 0) return true;
   if (Array.isArray(req.media) && req.media.length > 0) return true;
   if (Array.isArray(req.content) && req.content.length > 0) return true;
@@ -113,14 +129,22 @@ function extractResultUrl(body) {
   const root = plainObject(body) || {};
   const data = plainObject(root.data) || {};
   const output = plainObject(root.output) || {};
+  const metadata = plainObject(root.metadata) || {};
+  const dataMetadata = plainObject(data.metadata) || {};
   const firstOutput = Array.isArray(root.outputs) && root.outputs.length > 0 ? plainObject(root.outputs[0]) : null;
   const firstDataOutput = Array.isArray(data.outputs) && data.outputs.length > 0 ? plainObject(data.outputs[0]) : null;
+  const firstMetadataUrl = Array.isArray(metadata.urls) && metadata.urls.length > 0 ? metadata.urls[0] : "";
+  const firstDataMetadataUrl = Array.isArray(dataMetadata.urls) && dataMetadata.urls.length > 0 ? dataMetadata.urls[0] : "";
   const candidates = [
     firstOutput && firstOutput.content_url,
     firstOutput && firstOutput.url,
     firstOutput && firstOutput.download_url,
     firstDataOutput && firstDataOutput.content_url,
     firstDataOutput && firstDataOutput.url,
+    metadata.url,
+    firstMetadataUrl,
+    dataMetadata.url,
+    firstDataMetadataUrl,
     root.video_url,
     root.result_url,
     root.url,
@@ -136,6 +160,12 @@ function extractResultUrl(body) {
     if (candidate) return candidate;
   }
   return "";
+}
+
+function urlOrigin(rawUrl) {
+  const match = trimmed(rawUrl).match(/^(https?):\/\/([^/?#]+)/i);
+  if (!match) return "";
+  return (match[1] + "://" + match[2]).toLowerCase();
 }
 
 function extractErrorMessage(body) {
@@ -204,13 +234,7 @@ function extractBodyUsageFacts(body) {
     }
   }
 
-  const resCandidates = [
-    root.resolution,
-    data.resolution,
-    video.resolution,
-    output.resolution,
-    metadata.resolution,
-  ];
+  const resCandidates = [root.resolution, data.resolution, video.resolution, output.resolution, metadata.resolution];
   for (const candidate of resCandidates) {
     const res = normalizeResolution(candidate);
     if (res) {
@@ -250,7 +274,11 @@ function responsesInput(req) {
     }
   }
   return {
-    prompt: texts.filter(function (text) { return trimmed(text); }).join("\n"),
+    prompt: texts
+      .filter(function (text) {
+        return trimmed(text);
+      })
+      .join("\n"),
     images: images,
   };
 }
@@ -402,6 +430,16 @@ export function listArtifacts(task) {
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
+  const directUrl = extractResultUrl(ctx.data);
+  const directOrigin = urlOrigin(directUrl);
+  const baseOrigin = urlOrigin(ctx.baseUrl);
+  if (directOrigin && directOrigin !== baseOrigin) {
+    return {
+      url: directUrl,
+      method: ctx.clientRequest.method,
+      credentialless: true,
+    };
+  }
   return {
     url: ctx.baseUrl + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId) + "/content",
     method: ctx.clientRequest.method,
@@ -542,6 +580,14 @@ export const protocols = {
       delete base.result_url;
       delete base.download_url;
       delete base.task_id;
+      const rawMetadata = plainObject(base.metadata);
+      if (rawMetadata && (Object.prototype.hasOwnProperty.call(rawMetadata, "url") || Object.prototype.hasOwnProperty.call(rawMetadata, "urls"))) {
+        const cleanedMetadata = Object.assign({}, rawMetadata);
+        delete cleanedMetadata.url;
+        delete cleanedMetadata.urls;
+        if (Object.keys(cleanedMetadata).length > 0) base.metadata = cleanedMetadata;
+        else delete base.metadata;
+      }
       const output = Object.assign(base, {
         id: task.task_id,
         object: "video",

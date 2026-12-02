@@ -5,12 +5,17 @@ import {
   computePixelsFromFormula,
   createDefaultImageParams,
   createFormulaSizeSpec,
+  evaluateImageBatchPixelMismatch,
   extractPromptFromImagePayload,
   extractReferencesFromPayload,
+  formatPixelSizeFromDimensions,
   getGeminiImageEndpointPath,
+  getReturnedImagePixelSize,
   isExperimentalPixelSize,
+  normalizePixelSize,
   parseEditedJsonPayload,
   resolveImageModelProfile,
+  resolveRequestedImageSize,
   resolveSizeFromSpec,
   syncImageParamsFromJson,
   usesGeminiNativeImageEndpoint,
@@ -992,5 +997,249 @@ describe('JSON payload parsing and form sync', () => {
     expect(synced.quality).toBe('medium')
     expect(synced.imageCount).toBe(2)
     expect(synced.responseFormat).toBe('b64_json')
+  })
+})
+
+describe('lossless PNG defaults and image delivery mode', () => {
+  it('defaults to lossless PNG for every image profile whose outputFormats includes png', () => {
+    const pngCapableModels = [
+      'seedream-5.5',
+      'seedream-5.0-pro',
+      'seedream-5.0-flash',
+      'gpt-image-2.6-flare',
+      'gpt-image-2.5-flare',
+      'gpt-image-2',
+      'gpt-image-1.5',
+      'gpt-image-1-mini',
+      'gpt-image-1',
+    ]
+    for (const modelName of pngCapableModels) {
+      const profile = resolveImageModelProfile(modelName)
+      expect(profile.outputFormats).toContain('png')
+      expect(profile.defaultOutputFormat).toBe('png')
+      expect(createDefaultImageParams(profile).outputFormat).toBe('png')
+    }
+  })
+
+  it('applies preferredDeliveryMode for OpenAI Images models while leaving Gemini native unaffected', () => {
+    const gptProfile = resolveImageModelProfile('gpt-image-2.5-flare')
+    expect(
+      createDefaultImageParams(gptProfile, undefined, 'async')
+    ).toMatchObject({
+      asyncTask: true,
+      stream: false,
+    })
+    expect(
+      createDefaultImageParams(gptProfile, undefined, 'sync')
+    ).toMatchObject({
+      asyncTask: false,
+      stream: false,
+    })
+    expect(
+      createDefaultImageParams(gptProfile, undefined, 'stream')
+    ).toMatchObject({
+      asyncTask: false,
+      stream: true,
+    })
+    expect(createDefaultImageParams(gptProfile, undefined, '')).toMatchObject({
+      asyncTask: false,
+      stream: true,
+    })
+    expect(
+      createDefaultImageParams(gptProfile, undefined, 'auto')
+    ).toMatchObject({
+      asyncTask: false,
+      stream: true,
+    })
+
+    const gpt26 = resolveImageModelProfile('gpt-image-2.6-flare')
+    expect(
+      createDefaultImageParams(gpt26, { imageFormat: 'gif' }, 'async')
+    ).toMatchObject({
+      asyncTask: false,
+      stream: false,
+    })
+
+    const geminiProfile = resolveImageModelProfile('nano-banana-pro')
+    expect(
+      createDefaultImageParams(geminiProfile, undefined, 'async')
+    ).toMatchObject({
+      asyncTask: false,
+      stream: false,
+    })
+    expect(
+      createDefaultImageParams(geminiProfile, undefined, 'async', {
+        useGeminiNative: false,
+      })
+    ).toMatchObject({
+      asyncTask: true,
+      stream: false,
+    })
+  })
+
+  it('emits async: true without stream or partial_images and syncs async flag back from JSON', () => {
+    const gptProfile = resolveImageModelProfile('gpt-image-2.5-flare')
+    const asyncParams = createDefaultImageParams(gptProfile, undefined, 'async')
+    const gptPayload = buildImageRequestPayload({
+      model: 'gpt-image-2.5-flare',
+      prompt: 'Studio product render',
+      references: [],
+      profile: gptProfile,
+      params: { ...asyncParams, partialImages: 2 },
+    })
+    expect(gptPayload.async).toBe(true)
+    expect(gptPayload.output_format).toBe('png')
+    expect(gptPayload).not.toHaveProperty('stream')
+    expect(gptPayload).not.toHaveProperty('partial_images')
+
+    const seedreamProfile = resolveImageModelProfile('seedream-5.0-pro')
+    const seedreamAsyncParams = createDefaultImageParams(
+      seedreamProfile,
+      undefined,
+      'async'
+    )
+    const seedreamPayload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: 'Editorial poster',
+      references: [],
+      profile: seedreamProfile,
+      params: seedreamAsyncParams,
+    })
+    expect(seedreamPayload.async).toBe(true)
+    expect(seedreamPayload.output_format).toBe('png')
+    expect(seedreamPayload).not.toHaveProperty('stream')
+
+    const seedreamLayerPayload = buildImageRequestPayload({
+      model: 'seedream-5.0-pro',
+      prompt: '',
+      references: ['https://example.com/poster.png'],
+      profile: seedreamProfile,
+      params: { ...seedreamAsyncParams, layerDecomposition: true },
+    })
+    expect(seedreamLayerPayload).not.toHaveProperty('async')
+
+    const syncedAsync = syncImageParamsFromJson(
+      { model: 'gpt-image-2.5-flare', prompt: 'Hi', async: true },
+      gptProfile,
+      createDefaultImageParams(gptProfile)
+    )
+    expect(syncedAsync.asyncTask).toBe(true)
+    expect(syncedAsync.stream).toBe(false)
+
+    const syncedStream = syncImageParamsFromJson(
+      { model: 'gpt-image-2.5-flare', prompt: 'Hi', stream: true },
+      gptProfile,
+      syncedAsync
+    )
+    expect(syncedStream.asyncTask).toBe(false)
+    expect(syncedStream.stream).toBe(true)
+  })
+
+  it('normalizes pixel dimensions, resolves requested sizes, and detects batch pixel mismatches', () => {
+    expect(normalizePixelSize(' 3808 × 1632 ')).toBe('3808x1632')
+    expect(normalizePixelSize('auto')).toBeNull()
+    expect(formatPixelSizeFromDimensions(1448, 1086)).toBe('1448x1086')
+    expect(formatPixelSizeFromDimensions(0, 1086)).toBeUndefined()
+
+    expect(
+      getReturnedImagePixelSize({
+        size: '3808x1632',
+        measuredSize: '1448x1086',
+      })
+    ).toBe('1448x1086')
+    expect(getReturnedImagePixelSize({ size: 'auto' })).toBeUndefined()
+
+    const gpt26 = resolveImageModelProfile('gpt-image-2.6-flare')
+    const gpt26Params = createDefaultImageParams(gpt26)
+    expect(
+      resolveRequestedImageSize({
+        payload: { model: 'gpt-image-2.6-flare', size: '3808x1632' },
+        profile: gpt26,
+        params: gpt26Params,
+        autoLabel: 'Auto',
+      })
+    ).toEqual({
+      requestedPixelSize: '3808x1632',
+      requestedLabel: '3808x1632',
+    })
+    expect(
+      resolveRequestedImageSize({
+        payload: { model: 'gpt-image-2.6-flare', size: 'auto' },
+        profile: gpt26,
+        params: gpt26Params,
+        autoLabel: 'Auto',
+      })
+    ).toEqual({
+      requestedLabel: 'auto',
+    })
+
+    const geminiProfile = resolveImageModelProfile('nano-banana-pro')
+    const geminiParams = createDefaultImageParams(geminiProfile)
+    expect(
+      resolveRequestedImageSize({
+        payload: {
+          generationConfig: {
+            imageConfig: { imageSize: '2K', aspectRatio: '16:9' },
+          },
+        },
+        profile: geminiProfile,
+        params: geminiParams,
+        autoLabel: 'Auto',
+      })
+    ).toEqual({
+      requestedPixelSize: '2752x1536',
+      requestedLabel: '2752x1536',
+    })
+
+    expect(
+      evaluateImageBatchPixelMismatch({
+        items: [{ size: '3808x1632', measuredSize: '1448x1086' }],
+        selectedIndex: 0,
+        requestedPixelSize: '3808x1632',
+        isLayerOutput: false,
+      })
+    ).toEqual({
+      requestedPixelSize: '3808x1632',
+      returnedPixelSizes: ['1448x1086'],
+      activeReturnedPixelSize: '1448x1086',
+      hasMismatch: true,
+      activeMismatched: true,
+      mismatchedReturnedPixelSizes: ['1448x1086'],
+    })
+
+    expect(
+      evaluateImageBatchPixelMismatch({
+        items: [{ size: '3808x1632' }, { size: '1448x1086' }],
+        selectedIndex: 0,
+        requestedPixelSize: '3808x1632',
+        isLayerOutput: false,
+      })
+    ).toEqual({
+      requestedPixelSize: '3808x1632',
+      returnedPixelSizes: ['3808x1632', '1448x1086'],
+      activeReturnedPixelSize: '3808x1632',
+      hasMismatch: true,
+      activeMismatched: false,
+      mismatchedReturnedPixelSizes: ['1448x1086'],
+    })
+
+    expect(
+      evaluateImageBatchPixelMismatch({
+        items: [
+          { zIndex: 0, size: '2048x1152' },
+          { zIndex: 1, size: '820x160' },
+        ],
+        selectedIndex: 1,
+        requestedPixelSize: '2048x1152',
+        isLayerOutput: true,
+      })
+    ).toEqual({
+      requestedPixelSize: '2048x1152',
+      returnedPixelSizes: ['2048x1152'],
+      activeReturnedPixelSize: '820x160',
+      hasMismatch: false,
+      activeMismatched: false,
+      mismatchedReturnedPixelSizes: [],
+    })
   })
 })

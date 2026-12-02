@@ -106,3 +106,76 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		convertAndReplay(t, c, prompt)
 	})
 }
+
+func TestConvertImageEditRequestMultipartStripsAsyncAndDisabledStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	buildContext := func(t *testing.T) *gin.Context {
+		t.Helper()
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		require.NoError(t, writer.WriteField("model", "gpt-image-1"))
+		require.NoError(t, writer.WriteField("prompt", "remove background"))
+		require.NoError(t, writer.WriteField("stream", "true"))
+		require.NoError(t, writer.WriteField("partial_images", "2"))
+		require.NoError(t, writer.WriteField("async", "false"))
+		require.NoError(t, writer.WriteField("quality", "high"))
+		part, err := writer.CreateFormFile("image", "input.png")
+		require.NoError(t, err)
+		_, err = part.Write([]byte("fake image"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		return c
+	}
+
+	t.Run("always strips async when disable_image_stream is false", func(t *testing.T) {
+		c := buildContext(t)
+		info := &relaycommon.RelayInfo{
+			RelayMode: relayconstant.RelayModeImagesEdits,
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelSetting: dto.ChannelSettings{DisableImageStream: false},
+			},
+		}
+		converted, err := (&Adaptor{}).ConvertImageRequest(c, info, dto.ImageRequest{Model: "gpt-image-1", Prompt: "remove background"})
+		require.NoError(t, err)
+		convertedBody := converted.(*bytes.Buffer)
+
+		replayed := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(convertedBody.Bytes()))
+		replayed.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+		require.NoError(t, replayed.ParseMultipartForm(32<<20))
+
+		require.False(t, replayed.PostForm.Has("async"))
+		require.Equal(t, "true", replayed.PostForm.Get("stream"))
+		require.Equal(t, "2", replayed.PostForm.Get("partial_images"))
+		require.Equal(t, "high", replayed.PostForm.Get("quality"))
+		require.Len(t, replayed.MultipartForm.File["image"], 1)
+	})
+
+	t.Run("strips stream, partial_images, and async when disable_image_stream is true", func(t *testing.T) {
+		c := buildContext(t)
+		info := &relaycommon.RelayInfo{
+			RelayMode: relayconstant.RelayModeImagesEdits,
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelSetting: dto.ChannelSettings{DisableImageStream: true},
+			},
+		}
+		converted, err := (&Adaptor{}).ConvertImageRequest(c, info, dto.ImageRequest{Model: "gpt-image-1", Prompt: "remove background"})
+		require.NoError(t, err)
+		convertedBody := converted.(*bytes.Buffer)
+
+		replayed := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(convertedBody.Bytes()))
+		replayed.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+		require.NoError(t, replayed.ParseMultipartForm(32<<20))
+
+		require.False(t, replayed.PostForm.Has("async"))
+		require.False(t, replayed.PostForm.Has("stream"))
+		require.False(t, replayed.PostForm.Has("partial_images"))
+		require.Equal(t, "high", replayed.PostForm.Get("quality"))
+		require.Equal(t, "remove background", replayed.PostForm.Get("prompt"))
+		require.Len(t, replayed.MultipartForm.File["image"], 1)
+	})
+}

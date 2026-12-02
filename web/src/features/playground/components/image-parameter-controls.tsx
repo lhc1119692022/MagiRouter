@@ -22,6 +22,7 @@ import {
   type ImageAspectRatio,
   type ImageBackgroundMode,
   type ImageComplexity,
+  type ImageDeliveryMode,
   type ImageInputFidelity,
   type ImageModelProfile,
   type ImageOutputFormat,
@@ -35,6 +36,7 @@ interface ImageParameterControlsProps {
   params: ImageStudioParams
   referenceCount: number
   useGeminiNative?: boolean
+  preferredDeliveryMode?: ImageDeliveryMode
   disabled?: boolean
   onChange: (patch: Partial<ImageStudioParams>) => void
 }
@@ -47,6 +49,12 @@ function getBackgroundLabelKey(mode: ImageBackgroundMode): string {
 
 function formatSupportsTransparency(fmt: ImageOutputFormat): boolean {
   return fmt === 'png' || fmt === 'webp'
+}
+
+function getDeliveryModeLabelKey(mode: Exclude<ImageDeliveryMode, ''>): string {
+  if (mode === 'async') return 'Async task'
+  if (mode === 'sync') return 'Standard sync'
+  return 'Stream keepalive'
 }
 
 export function ImageParameterControls(props: ImageParameterControlsProps) {
@@ -97,8 +105,20 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
     (props.params.outputFormat === 'jpeg' ||
       props.params.outputFormat === 'webp')
   const showGifControls = props.profile.supportsGifOptions && isGifFormat
-  const showStreamControl =
-    props.profile.supportsStream && !layerMode && !isGifFormat && !isSvgFormat
+  const showDeliveryModeControl =
+    !isGeminiNative && !layerMode && !isGifFormat && !isSvgFormat
+  let activeDeliveryMode: Exclude<ImageDeliveryMode, ''> = 'sync'
+  if (props.params.asyncTask) {
+    activeDeliveryMode = 'async'
+  } else if (props.profile.supportsStream && props.params.stream) {
+    activeDeliveryMode = 'stream'
+  }
+  const recommendedDeliveryMode =
+    props.preferredDeliveryMode === 'stream' ||
+    props.preferredDeliveryMode === 'sync' ||
+    props.preferredDeliveryMode === 'async'
+      ? props.preferredDeliveryMode
+      : null
   const showWebSearchControl =
     props.profile.supportsWebSearch &&
     !layerMode &&
@@ -151,8 +171,10 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
     if (fmt === 'svg') {
       patch.imageCount = 1
       patch.stream = false
+      patch.asyncTask = false
     } else if (fmt === 'gif') {
       patch.stream = false
+      patch.asyncTask = false
     }
     props.onChange(patch)
   }
@@ -1105,56 +1127,69 @@ export function ImageParameterControls(props: ImageParameterControlsProps) {
         </div>
       )}
 
-      {showStreamControl && (
+      {showDeliveryModeControl && (
         <div className='pg-field'>
-          <div className='pg-toggle-grid'>
-            <div className='pg-toggle-item'>
-              <span className='pg-field-label'>{t('Stream output')}</span>
-              <Switch
-                size='sm'
-                checked={props.params.stream}
+          <span className='pg-field-label'>{t('Delivery mode')}</span>
+          <div
+            className='pg-seg-row'
+            role='group'
+            aria-label={t('Delivery mode')}
+          >
+            {props.profile.supportsStream && (
+              <button
+                type='button'
                 disabled={props.disabled}
-                aria-label={t('Stream output')}
-                onCheckedChange={(checked) =>
-                  props.onChange({ stream: checked })
+                aria-pressed={activeDeliveryMode === 'stream'}
+                onClick={() =>
+                  props.onChange({ stream: true, asyncTask: false })
                 }
-              />
-            </div>
-          </div>
-          {props.params.stream && props.profile.maxPartialImages > 0 && (
-            <div className='pg-subpanel'>
-              <div className='pg-field-head'>
-                <span className='pg-field-label'>
-                  {t('Partial preview images')}
-                </span>
-                <span className='pg-slider-val tabular-nums'>
-                  {props.params.partialImages}
-                </span>
-              </div>
-              <div
-                className='pg-seg-row'
-                role='group'
-                aria-label={t('Partial preview images')}
+                className={cn(
+                  'pg-seg-btn',
+                  activeDeliveryMode === 'stream' && 'is-active'
+                )}
               >
-                {Array.from(
-                  { length: props.profile.maxPartialImages + 1 },
-                  (_, index) => index
-                ).map((count) => (
-                  <button
-                    key={count}
-                    type='button'
-                    disabled={props.disabled}
-                    onClick={() => props.onChange({ partialImages: count })}
-                    className={cn(
-                      'pg-seg-btn',
-                      props.params.partialImages === count && 'is-active'
-                    )}
-                  >
-                    {count}
-                  </button>
-                ))}
-              </div>
-            </div>
+                {t('Stream keepalive')}
+              </button>
+            )}
+            <button
+              type='button'
+              disabled={props.disabled}
+              aria-pressed={activeDeliveryMode === 'sync'}
+              onClick={() =>
+                props.onChange({ stream: false, asyncTask: false })
+              }
+              className={cn(
+                'pg-seg-btn',
+                activeDeliveryMode === 'sync' && 'is-active'
+              )}
+            >
+              {t('Standard sync')}
+            </button>
+            <button
+              type='button'
+              disabled={props.disabled}
+              aria-pressed={activeDeliveryMode === 'async'}
+              onClick={() => props.onChange({ stream: false, asyncTask: true })}
+              className={cn(
+                'pg-seg-btn',
+                activeDeliveryMode === 'async' && 'is-active'
+              )}
+            >
+              {t('Async task')}
+            </button>
+          </div>
+          {recommendedDeliveryMode && (
+            <span
+              className='pg-field-hint'
+              data-testid='pg-image-delivery-recommendation'
+            >
+              {t('Recommended mode for this model: {{mode}}', {
+                mode: t(getDeliveryModeLabelKey(recommendedDeliveryMode)),
+              })}{' '}
+              {t(
+                'Used by default in Playground and Canvas; external API callers can still choose freely.'
+              )}
+            </span>
           )}
         </div>
       )}

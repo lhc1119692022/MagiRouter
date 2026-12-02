@@ -129,7 +129,7 @@ func TestMonitorSettingModelStrategyAndSampling(t *testing.T) {
 	assert.Error(t, ValidateChannelTestPassiveFallbackMinutes("1441"))
 	assert.Equal(t, 0, NormalizeChannelTestPassiveFallbackMinutes(-5))
 	assert.Equal(t, 1440, NormalizeChannelTestPassiveFallbackMinutes(2000))
-	assert.Equal(t, 120, DefaultChannelTestPassiveFallbackMinutes)
+	assert.Equal(t, 60, DefaultChannelTestPassiveFallbackMinutes)
 
 	require.NoError(t, ValidateConsecutiveFailureDisableThreshold("0"))
 	require.NoError(t, ValidateConsecutiveFailureDisableThreshold("3"))

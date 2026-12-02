@@ -46,6 +46,8 @@ export type ModelSortBy =
 
 export type ModelSortOrder = 'asc' | 'desc'
 
+export type ImageDeliveryMode = '' | 'stream' | 'sync' | 'async'
+
 export interface Model {
   square_state?: ModelSquareState
   has_metadata?: boolean
@@ -60,6 +62,7 @@ export interface Model {
   supported_endpoints?: string[]
   status: number
   sync_official: number
+  image_delivery_mode?: ImageDeliveryMode
   created_time: number
   updated_time: number
   name_rule: number
@@ -142,6 +145,7 @@ export interface BatchUpdateModelsRequest {
   vendor_id?: number
   status?: number
   sync_official?: number
+  image_delivery_mode?: ImageDeliveryMode
   tags_mode?: 'replace' | 'append' | 'clear'
   tags?: string
   capability_labels_mode?: 'set' | 'auto'

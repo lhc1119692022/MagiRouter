@@ -379,6 +379,7 @@
   "charging the difference after pre-consume: %s (actual %s, pre-consumed %s)": "预扣费后补扣费：%s（实际消耗：%s，预扣费：%s）",
   "claude response usage is not complete, maybe upstream error": "Claude 响应里的用量信息不完整，可能是上游出错",
   "client disconnected before response delivery: %s": "响应送达前客户端已断连: %s",
+  "client disconnected while waiting for upstream response": "等待上游响应期间客户端已断连",
   "closed %d active websocket connection(s), channels=%v, kinds=%v, reason=%s": "已关闭 %d 个使用中的 WebSocket 连接: channels=%v, kinds=%v, reason=%s",
   "codex credential auto-refresh task started: tick=%s threshold=%s": "Codex 凭证自动刷新任务已启动: tick=%s threshold=%s",
   "codex credential auto-refresh: InitChannelCache panic: %v": "Codex 凭证自动刷新: InitChannelCache 发生 panic: %v",
@@ -883,5 +884,13 @@
   "＄%.6f quota": "＄%.6f 额度",
   "failed to ensure default group options: %s": "自动修复默认分组配置失败: %s",
   "restored missing default group in options": "已自动恢复缺失的默认分组（default）配置",
-  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s"
+  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s",
+  "waiting for %d async image task(s) to finish...": "正在等待 %d 个异步生图任务完成...",
+  "all async image tasks finished": "所有异步生图任务已完成",
+  "cancelling %d remaining async image task(s) for shutdown...": "关机超时，正在取消剩余 %d 个异步生图任务并触发退款...",
+  "async image task shutdown timed out with active workers remaining": "异步生图任务关机等待超时，仍有工作协程未退出",
+  "async image tasks shutdown warning: %v": "异步生图任务关机收尾告警: %v",
+  "waiting for pending billing refunds timed out: %v": "等待在途计费退款超时: %v",
+  "recover interrupted async image task CAS update error for task %s: %v": "启动恢复中断异步生图任务时 CAS 更新失败（任务 %s）: %v",
+  "recovered and refunded %d interrupted async image task(s) on startup": "启动时已自动收尾并退款 %d 个因重启中断的异步生图任务"
 }

@@ -199,3 +199,46 @@ func ResetChannelProbesForTest() {
 	defer channelProbeMu.Unlock()
 	channelProbeHistory = map[string][]ProbeSample{}
 }
+
+// RecordConnectivityProbe writes a lightweight connectivity/availability
+// reference sample into perf_metrics buckets for each group served by a normal
+// enabled channel. Only connectivity/availability and response latency are
+// recorded; TTFT, prompt cache, throughput, and real-user channel traffic
+// timestamps are intentionally left untouched.
+func RecordConnectivityProbe(groups []string, modelName string, success bool, latencyMs int64) {
+	trimmedModel := strings.TrimSpace(modelName)
+	if trimmedModel == "" || len(groups) == 0 {
+		return
+	}
+	if latencyMs < 0 {
+		latencyMs = 0
+	}
+	seen := make(map[string]struct{}, len(groups))
+	for _, rawGroup := range groups {
+		group := strings.TrimSpace(rawGroup)
+		if group == "" {
+			continue
+		}
+		if _, exists := seen[group]; exists {
+			continue
+		}
+		seen[group] = struct{}{}
+		Record(Sample{
+			Model:     trimmedModel,
+			Group:     group,
+			LatencyMs: latencyMs,
+			Success:   success,
+		})
+	}
+}
+
+func ResetHotBucketsForTest() {
+	hotBuckets.Range(func(key, _ any) bool {
+		hotBuckets.Delete(key)
+		return true
+	})
+	redisPendingBuckets.Range(func(key, _ any) bool {
+		redisPendingBuckets.Delete(key)
+		return true
+	})
+}

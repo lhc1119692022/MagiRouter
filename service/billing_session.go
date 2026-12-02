@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -20,6 +21,27 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 )
+
+var pendingBillingRefunds sync.WaitGroup
+
+// WaitPendingBillingRefunds waits for asynchronous BillingSession.Refund
+// workers to finish writing refunds before shutdown flushes batch updates.
+func WaitPendingBillingRefunds(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	done := make(chan struct{})
+	go func() {
+		pendingBillingRefunds.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // ---------------------------------------------------------------------------
 // BillingSession — 统一计费会话
@@ -109,7 +131,9 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
 
+	pendingBillingRefunds.Add(1)
 	gopool.Go(func() {
+		defer pendingBillingRefunds.Done()
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))

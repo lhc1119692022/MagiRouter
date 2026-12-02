@@ -320,6 +320,32 @@ func TestGetPricingIncludesModelCreatedTime(t *testing.T) {
 	assert.Equal(t, int64(1700001234), matched.CreatedTime)
 }
 
+func TestGetPricingIncludesModelImageDeliveryMode(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+
+	insertPricingEndpointChannel(t, 502, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 502, "gpt-image-async-pref")
+	require.NoError(t, DB.Create(&Model{
+		ModelName:         "gpt-image-async-pref",
+		Status:            1,
+		ImageDeliveryMode: ImageDeliveryModeAsync,
+	}).Error)
+
+	InitChannelCache()
+	InvalidatePricingCache()
+	pricings := GetPricing()
+
+	var matched *Pricing
+	for idx := range pricings {
+		if pricings[idx].ModelName == "gpt-image-async-pref" {
+			matched = &pricings[idx]
+			break
+		}
+	}
+	require.NotNil(t, matched)
+	assert.Equal(t, ImageDeliveryModeAsync, matched.ImageDeliveryMode)
+}
+
 func TestDefaultVendorMappingRecognizesSandAIMagiAndMetaMuse(t *testing.T) {
 	metaMap := make(map[string]*Model)
 	vendorMap := make(map[int]*Vendor)

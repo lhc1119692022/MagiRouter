@@ -101,3 +101,67 @@ func TestRecordAndTrafficTrackingConcurrentSafety(t *testing.T) {
 	_, pendingExists := redisPendingBuckets.Load(key)
 	assert.False(t, pendingExists)
 }
+
+func TestRecordConnectivityProbeIgnoresTtftCacheThroughputAndTraffic(t *testing.T) {
+	prevRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	ResetChannelTrafficForTest()
+	ResetHotBucketsForTest()
+	t.Cleanup(func() {
+		common.RedisEnabled = prevRedis
+		ResetChannelTrafficForTest()
+		ResetHotBucketsForTest()
+	})
+
+	RecordConnectivityProbe([]string{"group-a", "group-a", "group-b", " "}, "gpt-idle-model", true, 650)
+	RecordConnectivityProbe([]string{"group-a"}, "gpt-idle-model", false, 1200)
+
+	bucketTs := bucketStart(time.Now().Unix())
+	keyA := bucketKey{model: "gpt-idle-model", group: "group-a", bucketTs: bucketTs}
+	keyB := bucketKey{model: "gpt-idle-model", group: "group-b", bucketTs: bucketTs}
+
+	rawA, okA := hotBuckets.Load(keyA)
+	require.True(t, okA)
+	snapA := rawA.(*atomicBucket).snapshot()
+	assert.Equal(t, int64(2), snapA.requestCount)
+	assert.Equal(t, int64(1), snapA.successCount)
+	assert.Equal(t, int64(1850), snapA.totalLatencyMs)
+	assert.Equal(t, int64(0), snapA.ttftCount)
+	assert.Equal(t, int64(0), snapA.ttftSumMs)
+	assert.Equal(t, int64(0), snapA.tpsCount)
+	assert.Equal(t, int64(0), snapA.outputTokens)
+	assert.Equal(t, int64(0), snapA.generationMs)
+	assert.Equal(t, int64(0), snapA.promptTokens)
+	assert.Equal(t, int64(0), snapA.cachedTokens)
+	assert.Nil(t, cacheHitRate(snapA))
+	assert.Equal(t, float64(0), avgTps(snapA))
+	assert.True(t, isThroughputInsufficient(snapA, "gpt-idle-model"))
+
+	rawB, okB := hotBuckets.Load(keyB)
+	require.True(t, okB)
+	snapB := rawB.(*atomicBucket).snapshot()
+	assert.Equal(t, int64(1), snapB.requestCount)
+	assert.Equal(t, int64(1), snapB.successCount)
+
+	// Mixing real traffic into the same bucket preserves pure real TTFT, cache, and TPS.
+	for range MinThroughputSamples {
+		Record(Sample{
+			Model:        "gpt-idle-model",
+			Group:        "group-a",
+			LatencyMs:    3000,
+			TtftMs:       500,
+			HasTtft:      true,
+			Success:      true,
+			OutputTokens: 100,
+			GenerationMs: 2000,
+			PromptTokens: 200,
+			CachedTokens: 150,
+		})
+	}
+	mixed := rawA.(*atomicBucket).snapshot()
+	assert.Equal(t, int64(500), avg(mixed.ttftSumMs, mixed.ttftCount))
+	assert.Equal(t, float64(50), avgTps(mixed))
+	hitRate := cacheHitRate(mixed)
+	require.NotNil(t, hitRate)
+	assert.Equal(t, float64(75), *hitRate)
+}

@@ -330,12 +330,35 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		}
 	} else {
 		retry := &service.RetryParam{Ctx: c, TokenGroup: common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup), ModelName: modelName, RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0)}
+		lastChannelID := 0
+		recordFallbackErrorLog := func(err *types.NewAPIError) {
+			if err == nil || (lastChannelID == 0 && len(c.GetStringSlice("use_channel")) == 0 && retry.GetRetry() == 0) {
+				return
+			}
+			service.RecordRequestPolicyTermination(c, err)
+			service.RecordRelayErrorLog(c, lastChannelID, err, info)
+		}
 		for ; retry.GetRetry() <= common.RetryTimes; retry.IncreaseRetry() {
+			if c.Request != nil {
+				if reqErr := c.Request.Context().Err(); reqErr != nil {
+					statusCode := http.StatusRequestTimeout
+					errCode := types.ErrorCodeDoRequestFailed
+					if errors.Is(reqErr, context.Canceled) {
+						statusCode = 499
+						errCode = types.ErrorCodeClientDisconnected
+					}
+					apiErr = types.NewErrorWithStatusCode(reqErr, errCode, statusCode, types.ErrOptionWithSkipRetry())
+					recordFallbackErrorLog(apiErr)
+					return apiErr
+				}
+			}
 			var channel *appmodel.Channel
 			channel, apiErr = selectResponsesWSChannel(c, modelName, retry)
 			if apiErr != nil {
+				recordFallbackErrorLog(apiErr)
 				return apiErr
 			}
+			lastChannelID = channel.Id
 			service.AppendUsedChannel(c, channel.Id)
 			if info == nil {
 				info = relaycommon.GenRelayInfoResponses(c, &create.Request)
@@ -343,12 +366,14 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				info.SetRequestPluginIngress(ingressSteps, ingressRecord)
 				common.SetContextKey(c, appconstant.ContextKeyIsStream, true)
 				if apiErr = PrepareRequestBilling(c, info); apiErr != nil {
+					recordFallbackErrorLog(apiErr)
 					return apiErr
 				}
 				billingPrepared = true
 			} else {
 				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
 				if apiErr = PrepareBillingForSelectedGroup(c, info); apiErr != nil {
+					recordFallbackErrorLog(apiErr)
 					return apiErr
 				}
 			}

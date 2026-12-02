@@ -93,15 +93,85 @@ func reportFailedTasks(tasks []*model.Task, reason string) {
 	}
 }
 
+const (
+	// AsyncImageInterruptedReason is a localized English fail_reason written
+	// when an in-process async OpenAI image task is interrupted by shutdown or crash.
+	AsyncImageInterruptedReason = "Generation was interrupted"
+	asyncImageStaleTimeout      = 15 * time.Minute
+)
+
+// RecoverInterruptedOpenAIImageTasks fails and refunds unfinished async OpenAI
+// image tasks owned by this node on startup. Because OpenAI async image workers
+// run in-process without an upstream task ID, any non-terminal task belonging
+// to this node when the process boots can never complete on its own.
+func RecoverInterruptedOpenAIImageTasks(ctx context.Context) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if model.DB == nil {
+		return 0
+	}
+	tasks := model.GetUnfinishedTasksByPlatform(constant.TaskPlatformOpenAIImage, 0)
+	if len(tasks) == 0 {
+		return 0
+	}
+
+	currentNode := strings.TrimSpace(common.NodeName)
+	now := time.Now().Unix()
+	recovered := 0
+
+	for _, task := range tasks {
+		if strings.TrimSpace(task.PrivateData.NodeName) != currentNode {
+			continue
+		}
+		oldStatus := task.Status
+		task.Status = model.TaskStatusFailure
+		task.Progress = "100%"
+		task.FinishTime = now
+		task.FailReason = AsyncImageInterruptedReason
+
+		won, err := task.UpdateWithStatus(oldStatus)
+		if err != nil {
+			logger.LogError(ctx, common.LogText("recover interrupted async image task CAS update error for task %s: %v", task.TaskID, err))
+			continue
+		}
+		if !won {
+			continue
+		}
+		recovered++
+		if task.Quota != 0 {
+			RefundTaskQuota(ctx, task, AsyncImageInterruptedReason)
+		}
+		reportFinalTask(task)
+	}
+
+	if recovered > 0 {
+		logger.LogInfo(ctx, common.LogText("recovered and refunded %d interrupted async image task(s) on startup", recovered))
+	}
+	return recovered
+}
+
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
 // 每次最多处理 100 条，剩余的下个周期继续处理。
 // 使用 per-task CAS (UpdateWithStatus) 防止覆盖被正常轮询已推进的任务。
 func sweepTimedOutTasks(ctx context.Context) {
-	if constant.TaskTimeoutMinutes <= 0 {
-		return
+	var tasks []*model.Task
+	seen := make(map[int64]struct{})
+	if constant.TaskTimeoutMinutes > 0 {
+		cutoff := time.Now().Unix() - int64(constant.TaskTimeoutMinutes)*60
+		for _, task := range model.GetTimedOutUnfinishedTasks(cutoff, 100) {
+			seen[task.ID] = struct{}{}
+			tasks = append(tasks, task)
+		}
 	}
-	cutoff := time.Now().Unix() - int64(constant.TaskTimeoutMinutes)*60
-	tasks := model.GetTimedOutUnfinishedTasks(cutoff, 100)
+	asyncImageCutoff := time.Now().Unix() - int64(asyncImageStaleTimeout/time.Second)
+	for _, task := range model.GetTimedOutUnfinishedTasksByPlatform(constant.TaskPlatformOpenAIImage, asyncImageCutoff, 100) {
+		if _, ok := seen[task.ID]; ok {
+			continue
+		}
+		seen[task.ID] = struct{}{}
+		tasks = append(tasks, task)
+	}
 	if len(tasks) == 0 {
 		return
 	}

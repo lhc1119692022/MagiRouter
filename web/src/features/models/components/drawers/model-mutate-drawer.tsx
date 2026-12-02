@@ -53,6 +53,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -985,6 +992,78 @@ export function ModelMutateDrawer(props: {
                               </FormControl>
                             </FormItem>
                           )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name='image_delivery_mode'
+                          render={({ field }) => {
+                            const deliveryModeOptions = [
+                              {
+                                value: 'auto',
+                                label: t('Auto (model default)'),
+                              },
+                              {
+                                value: 'stream',
+                                label: t(
+                                  'Stream keepalive (recommended for sync)'
+                                ),
+                              },
+                              {
+                                value: 'sync',
+                                label: t('Standard sync (non-stream)'),
+                              },
+                              {
+                                value: 'async',
+                                label: t('Async task (submit & poll)'),
+                              },
+                            ]
+                            return (
+                              <FormItem className='space-y-2 rounded-lg border p-3'>
+                                <FormLabel className='text-base'>
+                                  {t(
+                                    'Image delivery mode (Playground & Canvas)'
+                                  )}
+                                </FormLabel>
+                                <FormControl>
+                                  <Select
+                                    value={field.value || 'auto'}
+                                    onValueChange={(value) =>
+                                      field.onChange(
+                                        value === 'auto' || !value ? '' : value
+                                      )
+                                    }
+                                    items={deliveryModeOptions}
+                                  >
+                                    <SelectTrigger
+                                      className='w-full'
+                                      aria-label={t(
+                                        'Image delivery mode (Playground & Canvas)'
+                                      )}
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {deliveryModeOptions.map((item) => (
+                                        <SelectItem
+                                          key={item.value}
+                                          value={item.value}
+                                        >
+                                          {item.label}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </FormControl>
+                                <FormDescription>
+                                  {t(
+                                    'Controls the default mode in Playground and Canvas and shows a recommendation to users. Does not restrict external API requests.'
+                                  )}
+                                </FormDescription>
+                                <FormMessage />
+                              </FormItem>
+                            )
+                          }}
                         />
                       </SideDrawerSection>
                     </form>

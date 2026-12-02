@@ -579,7 +579,9 @@ function GroupMonitorCard({
           <span className='gm-submetric-label'>{t('Valid samples')}</span>
           <span
             className='gm-submetric-val tabular-nums'
-            title={t('Real user requests only; active probes are excluded')}
+            title={t(
+              'Real user requests and idle connectivity probes (probes affect availability only; TTFT, cache, and throughput are excluded)'
+            )}
           >
             {item.request_count > 0
               ? formatNumber(item.request_count, locale)

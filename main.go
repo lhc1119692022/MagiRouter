@@ -209,6 +209,7 @@ func main() {
 		common.SysLog(common.LogText("batch update enabled with interval %ss", strconv.Itoa(common.BatchUpdateInterval)))
 		model.InitBatchUpdater()
 	}
+	service.RecoverInterruptedOpenAIImageTasks(context.Background())
 
 	host := os.Getenv("HOST")
 	if os.Getenv("ENABLE_PPROF") == "true" {
@@ -277,7 +278,16 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
-	service.StopViolationAuditRecorder(ctx)
+	if err := controller.ShutdownAsyncImageTasks(ctx); err != nil {
+		common.SysError(common.LogText("async image tasks shutdown warning: %v", err))
+	}
+	finalizeCtx, finalizeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer finalizeCancel()
+	if err := service.WaitPendingBillingRefunds(finalizeCtx); err != nil {
+		common.SysError(common.LogText("waiting for pending billing refunds timed out: %v", err))
+	}
+	model.FlushBatchUpdate()
+	service.StopViolationAuditRecorder(finalizeCtx)
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()

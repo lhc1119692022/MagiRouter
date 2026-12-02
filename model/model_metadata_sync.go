@@ -45,13 +45,14 @@ var ErrMetadataSyncConflict = errors.New("metadata changed; preview again before
 var MetadataSyncFields = []string{"description", "icon", "tags", "vendor", "endpoints", "name_rule", "status"}
 
 type MetadataValues struct {
-	Description string `json:"description"`
-	Icon        string `json:"icon"`
-	Tags        string `json:"tags"`
-	Vendor      string `json:"vendor"`
-	Endpoints   string `json:"endpoints"`
-	NameRule    int    `json:"name_rule"`
-	Status      int    `json:"status"`
+	Description       string `json:"description"`
+	Icon              string `json:"icon"`
+	Tags              string `json:"tags"`
+	Vendor            string `json:"vendor"`
+	Endpoints         string `json:"endpoints"`
+	ImageDeliveryMode string `json:"image_delivery_mode,omitempty"`
+	NameRule          int    `json:"name_rule"`
+	Status            int    `json:"status"`
 }
 
 type MetadataSyncSelection struct {
@@ -128,6 +129,9 @@ func ValidateMetadataValues(values MetadataValues) error {
 	}
 	if values.Status != 0 && values.Status != 1 {
 		return errors.New("invalid catalog visibility")
+	}
+	if _, err := NormalizeImageDeliveryMode(values.ImageDeliveryMode); err != nil {
+		return err
 	}
 	return ValidateModelEndpoints(values.Endpoints)
 }

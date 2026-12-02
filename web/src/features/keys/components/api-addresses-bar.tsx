@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Loader2, Zap } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -34,6 +34,7 @@ import {
   testUrlLatency,
 } from '@/features/dashboard/lib/api-info'
 import type { PingStatus, PingStatusMap } from '@/features/dashboard/types'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
@@ -47,6 +48,19 @@ interface DisplayAddress {
 
 function normalizeEndpointUrl(url: string): string {
   return url.trim().replace(/\/+$/, '').toLowerCase()
+}
+
+function hasSelectionInside(container: HTMLElement | null): boolean {
+  if (!container || typeof window === 'undefined') return false
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed || !selection.toString()) {
+    return false
+  }
+  const { anchorNode, focusNode } = selection
+  return Boolean(
+    (anchorNode && container.contains(anchorNode)) ||
+    (focusNode && container.contains(focusNode))
+  )
 }
 
 function LatencyTestButton({
@@ -91,7 +105,10 @@ function LatencyTestButton({
         latency !== null && getLatencyColorClass(latency),
         isError && 'text-destructive hover:text-destructive'
       )}
-      onClick={() => onTest(url)}
+      onClick={(event) => {
+        event.stopPropagation()
+        onTest(url)
+      }}
       aria-label={ariaLabel}
     >
       {isTesting ? (
@@ -116,6 +133,98 @@ function LatencyTestButton({
         <p>{tooltipText}</p>
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+function ApiAddressChip(props: {
+  address: DisplayAddress
+  measurement?: PingStatus
+  onTestLatency: (targetUrl: string) => void
+}) {
+  const { t } = useTranslation()
+  const chipRef = useRef<HTMLDivElement>(null)
+  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  const isCopied = copiedText === props.address.url
+
+  const handleCopy = () => {
+    void copyToClipboard(props.address.url)
+  }
+
+  const handleChipClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (
+      !(event.target instanceof Node) ||
+      !chipRef.current?.contains(event.target)
+    ) {
+      return
+    }
+    if (hasSelectionInside(chipRef.current)) return
+    handleCopy()
+  }
+
+  const routeLabel = (
+    <span className='text-foreground text-[13px] font-medium whitespace-nowrap'>
+      {props.address.route}
+    </span>
+  )
+
+  return (
+    <div
+      ref={chipRef}
+      role='listitem'
+      data-copied={isCopied ? 'true' : undefined}
+      onClick={handleChipClick}
+      className='keys-address-chip inline-flex min-h-8 w-fit max-w-full flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-1.5 text-xs'
+    >
+      <div className='inline-flex shrink-0 items-center gap-1.5 select-none'>
+        {props.address.description ? (
+          <Tooltip>
+            <TooltipTrigger render={routeLabel} />
+            <TooltipContent>
+              <p>{props.address.description}</p>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          routeLabel
+        )}
+        {props.address.isDefault && (
+          <span className='inline-flex items-center rounded bg-teal-500/12 px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap text-teal-700 dark:bg-teal-400/15 dark:text-teal-300'>
+            {t('Default')}
+          </span>
+        )}
+      </div>
+
+      <span aria-hidden='true' className='bg-border h-3.5 w-px shrink-0' />
+
+      <div className='inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5'>
+        <code className='text-foreground/80 font-mono text-xs break-all select-text'>
+          {props.address.url}
+        </code>
+        <div className='inline-flex shrink-0 items-center gap-0.5'>
+          <CopyButton
+            value={props.address.url}
+            variant='ghost'
+            size='icon'
+            className='keys-address-copy-btn text-muted-foreground hover:text-foreground size-6 rounded-md'
+            iconClassName='size-3.5'
+            tooltip={t('Copy API URL')}
+            aria-label={`${t('Copy API URL')}: ${props.address.url}`}
+            copied={isCopied}
+            onCopy={handleCopy}
+            onClick={(event) => event.stopPropagation()}
+          />
+          <span
+            className='keys-address-latency-action inline-flex shrink-0'
+            onClick={(event) => event.stopPropagation()}
+          >
+            <LatencyTestButton
+              url={props.address.url}
+              status={props.measurement}
+              onTest={props.onTestLatency}
+            />
+          </span>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -220,66 +329,14 @@ export function ApiAddressesBar() {
           role='list'
           className='flex flex-row flex-wrap items-center gap-2.5'
         >
-          {addresses.map((address) => {
-            const routeLabel = (
-              <span className='text-foreground text-[13px] font-medium whitespace-nowrap'>
-                {address.route}
-              </span>
-            )
-
-            return (
-              <div
-                key={address.key}
-                role='listitem'
-                className='keys-address-chip inline-flex min-h-8 w-fit max-w-full flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-1.5 text-xs'
-              >
-                <div className='inline-flex shrink-0 items-center gap-1.5'>
-                  {address.description ? (
-                    <Tooltip>
-                      <TooltipTrigger render={routeLabel} />
-                      <TooltipContent>
-                        <p>{address.description}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    routeLabel
-                  )}
-                  {address.isDefault && (
-                    <span className='inline-flex items-center rounded bg-teal-500/12 px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap text-teal-700 dark:bg-teal-400/15 dark:text-teal-300'>
-                      {t('Default')}
-                    </span>
-                  )}
-                </div>
-
-                <span
-                  aria-hidden='true'
-                  className='bg-border h-3.5 w-px shrink-0'
-                />
-
-                <div className='inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5'>
-                  <code className='text-foreground/80 font-mono text-xs break-all select-text'>
-                    {address.url}
-                  </code>
-                  <div className='inline-flex shrink-0 items-center gap-0.5'>
-                    <CopyButton
-                      value={address.url}
-                      variant='ghost'
-                      size='icon'
-                      className='text-muted-foreground hover:text-foreground size-6 rounded-md'
-                      iconClassName='size-3.5'
-                      tooltip={t('Copy API URL')}
-                      aria-label={`${t('Copy API URL')}: ${address.url}`}
-                    />
-                    <LatencyTestButton
-                      url={address.url}
-                      status={measurements[address.url]}
-                      onTest={(targetUrl) => void measure(targetUrl)}
-                    />
-                  </div>
-                </div>
-              </div>
-            )
-          })}
+          {addresses.map((address) => (
+            <ApiAddressChip
+              key={address.key}
+              address={address}
+              measurement={measurements[address.url]}
+              onTestLatency={(targetUrl) => void measure(targetUrl)}
+            />
+          ))}
         </div>
       )}
     </section>

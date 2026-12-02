@@ -2,11 +2,21 @@ package channel
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	appconstant "github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,5 +225,224 @@ func TestToWebSocketURL(t *testing.T) {
 		"ws://127.0.0.1:3000/backend-api/codex/responses": "ws://127.0.0.1:3000/backend-api/codex/responses",
 	} {
 		assert.Equal(t, want, toWebSocketURL(input), input)
+	}
+}
+
+type stubDoRequestAdaptor struct {
+	Adaptor
+	url string
+}
+
+func (s stubDoRequestAdaptor) GetRequestURL(_ *relaycommon.RelayInfo) (string, error) {
+	return s.url, nil
+}
+
+func (s stubDoRequestAdaptor) SetupRequestHeader(_ *gin.Context, _ *http.Header, _ *relaycommon.RelayInfo) error {
+	return nil
+}
+
+func TestDoFormRequestCancelsStreamingRequestOnClientDisconnect(t *testing.T) {
+	service.InitHttpClient()
+	gin.SetMode(gin.TestMode)
+
+	upstreamStarted := make(chan struct{})
+	upstreamCanceled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(upstreamStarted)
+		<-r.Context().Done()
+		close(upstreamCanceled)
+	}))
+	defer server.Close()
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil).WithContext(reqCtx)
+	c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=test")
+
+	info := &relaycommon.RelayInfo{
+		IsStream:    true,
+		DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := DoFormRequest(stubDoRequestAdaptor{url: server.URL}, c, info, strings.NewReader("--test--\r\n"))
+		done <- err
+	}()
+
+	select {
+	case <-upstreamStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream never received streaming request")
+	}
+	cancel()
+
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream streaming request was not canceled when client disconnected")
+	}
+
+	var requestErr error
+	select {
+	case requestErr = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("DoFormRequest did not return after client disconnect")
+	}
+	require.Error(t, requestErr)
+	require.ErrorIs(t, requestErr, context.Canceled)
+	var apiErr *types.NewAPIError
+	require.ErrorAs(t, requestErr, &apiErr)
+	assert.Equal(t, 499, apiErr.StatusCode)
+	assert.Equal(t, types.ErrorCodeClientDisconnected, apiErr.GetErrorCode())
+	assert.True(t, types.IsSkipRetryError(apiErr))
+}
+
+func TestDoApiRequestKeepsNonStreamingDetachedAndRespectsAsyncDeadline(t *testing.T) {
+	service.InitHttpClient()
+	gin.SetMode(gin.TestMode)
+
+	t.Run("non-streaming stays detached for disconnect recovery", func(t *testing.T) {
+		upstreamStarted := make(chan struct{})
+		releaseUpstream := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(upstreamStarted)
+			<-releaseUpstream
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		defer server.Close()
+
+		reqCtx, cancel := context.WithCancel(context.Background())
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil).WithContext(reqCtx)
+		info := &relaycommon.RelayInfo{IsStream: false, ChannelMeta: &relaycommon.ChannelMeta{}}
+
+		type result struct {
+			resp *http.Response
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			resp, err := DoApiRequest(stubDoRequestAdaptor{url: server.URL}, c, info, strings.NewReader(`{}`))
+			done <- result{resp: resp, err: err}
+		}()
+
+		<-upstreamStarted
+		cancel()
+		close(releaseUpstream)
+
+		res := <-done
+		require.NoError(t, res.err)
+		require.NotNil(t, res.resp)
+		_ = res.resp.Body.Close()
+		assert.Equal(t, http.StatusOK, res.resp.StatusCode)
+	})
+
+	t.Run("async image worker enforces deadline context", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+
+		reqCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil).WithContext(reqCtx)
+		common.SetContextKey(c, appconstant.ContextKeyAsyncImageTaskId, "img_async_deadline_test")
+		info := &relaycommon.RelayInfo{IsStream: false, ChannelMeta: &relaycommon.ChannelMeta{}}
+
+		_, err := DoApiRequest(stubDoRequestAdaptor{url: server.URL}, c, info, strings.NewReader(`{}`))
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, context.DeadlineExceeded))
+	})
+}
+
+func TestSetupApiRequestHeaderDisableImageStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cases := []struct {
+		name               string
+		relayMode          int
+		isStream           bool
+		disableImageStream bool
+		clientAccept       string
+		wantAccept         string
+	}{
+		{
+			name:               "image generation omits event-stream when client accept is empty",
+			relayMode:          relayconstant.RelayModeImagesGenerations,
+			isStream:           true,
+			disableImageStream: true,
+			clientAccept:       "",
+			wantAccept:         "",
+		},
+		{
+			name:               "image generation rewrites event-stream accept to application/json",
+			relayMode:          relayconstant.RelayModeImagesGenerations,
+			isStream:           true,
+			disableImageStream: true,
+			clientAccept:       "text/event-stream",
+			wantAccept:         "application/json",
+		},
+		{
+			name:               "image edits rewrites mixed event-stream accept to application/json",
+			relayMode:          relayconstant.RelayModeImagesEdits,
+			isStream:           true,
+			disableImageStream: true,
+			clientAccept:       "text/event-stream, application/json",
+			wantAccept:         "application/json",
+		},
+		{
+			name:               "image generation preserves non-sse accept",
+			relayMode:          relayconstant.RelayModeImagesGenerations,
+			isStream:           true,
+			disableImageStream: true,
+			clientAccept:       "application/json",
+			wantAccept:         "application/json",
+		},
+		{
+			name:               "non-image stream still sets text/event-stream",
+			relayMode:          relayconstant.RelayModeChatCompletions,
+			isStream:           true,
+			disableImageStream: true,
+			clientAccept:       "",
+			wantAccept:         "text/event-stream",
+		},
+		{
+			name:               "image stream without disable flag keeps text/event-stream",
+			relayMode:          relayconstant.RelayModeImagesGenerations,
+			isStream:           true,
+			disableImageStream: false,
+			clientAccept:       "",
+			wantAccept:         "text/event-stream",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			c.Request.Header.Set("Content-Type", "application/json")
+			if tc.clientAccept != "" {
+				c.Request.Header.Set("Accept", tc.clientAccept)
+			}
+			info := &relaycommon.RelayInfo{
+				RelayMode: tc.relayMode,
+				IsStream:  tc.isStream,
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelSetting: dto.ChannelSettings{
+						DisableImageStream: tc.disableImageStream,
+					},
+				},
+			}
+			header := make(http.Header)
+			SetupApiRequestHeader(info, c, &header)
+			assert.Equal(t, tc.wantAccept, header.Get("Accept"))
+		})
 	}
 }

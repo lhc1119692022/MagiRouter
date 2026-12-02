@@ -23,6 +23,7 @@ const (
 
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
+var batchUpdateRunMu sync.Mutex
 
 func init() {
 	for range BatchUpdateTypeCount {
@@ -38,6 +39,15 @@ func InitBatchUpdater() {
 			batchUpdate()
 		}
 	})
+}
+
+// FlushBatchUpdate synchronously flushes any buffered batch quota updates to
+// the database, waiting for any in-flight periodic flush to finish first.
+func FlushBatchUpdate() {
+	if !common.BatchUpdateEnabled {
+		return
+	}
+	batchUpdate()
 }
 
 func addNewRecord(type_ int, id int, value int) {
@@ -62,6 +72,9 @@ func addNewRecord(type_ int, id int, value int) {
 }
 
 func batchUpdate() {
+	batchUpdateRunMu.Lock()
+	defer batchUpdateRunMu.Unlock()
+
 	// check if there's any data to update
 	hasData := false
 	for i := range BatchUpdateTypeCount {

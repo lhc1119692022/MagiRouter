@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
+  AlertTriangle,
   AudioLines,
   Download,
   KeyRound,
@@ -46,16 +47,22 @@ import {
 import {
   buildImageRequestPayload,
   createDefaultImageParams,
+  evaluateImageBatchPixelMismatch,
   extractPromptFromImagePayload,
   extractReferencesFromPayload,
   formatPixelDisplay,
+  formatPixelSizeFromDimensions,
   getActiveImageSize,
   getGeminiImageEndpointPath,
+  getReturnedImagePixelSize,
+  normalizePixelSize,
   parseEditedJsonPayload,
   resolveImageModelProfile,
+  resolveRequestedImageSize,
   syncImageParamsFromJson,
   usesGeminiNativeImageEndpoint,
   validateImagePixelSize,
+  type ImageBatchPixelEvaluation,
   type ImageStudioParams,
 } from '../lib/image-model-params'
 import {
@@ -117,6 +124,21 @@ interface MediaOption {
   vendor: string
 }
 
+interface SessionRunPixelMismatch {
+  requested: string
+  returned: string
+}
+
+interface GeneratedImageBatchMeta {
+  runId: string
+  requestedPixelSize?: string
+  requestedSizeLabel: string
+  count: number
+  durationLabel: string
+  isLayerOutput: boolean
+  isSvg: boolean
+}
+
 interface SessionRunRecord {
   id: string
   mode: MultimodalMode
@@ -124,6 +146,7 @@ interface SessionRunRecord {
   status: 'done' | 'queued' | 'error'
   summary: string
   timeLabel: string
+  pixelMismatch?: SessionRunPixelMismatch
 }
 
 const AUDIO_WAVE_HEIGHTS = [
@@ -274,12 +297,82 @@ function parseTextRecognition(raw: unknown): LayerTextRecognition | undefined {
   return { text, styles }
 }
 
+function isSvgImageUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase()
+  if (lower.startsWith('data:image/svg+xml')) return true
+  const cleanPath = lower.split('?')[0]?.split('#')[0] ?? ''
+  return cleanPath.endsWith('.svg')
+}
+
+function extractRecordImageSize(
+  record: Record<string, unknown>
+): string | undefined {
+  if (typeof record.size === 'string' && record.size.trim()) {
+    return normalizePixelSize(record.size) ?? record.size.trim()
+  }
+  return formatPixelSizeFromDimensions(record.width, record.height)
+}
+
+function formatImageRunRecord(options: {
+  count: number
+  durationLabel: string
+  requestedSizeLabel: string
+  evaluation: ImageBatchPixelEvaluation
+  t: (key: string, vars?: Record<string, unknown>) => string
+}): { summary: string; pixelMismatch?: SessionRunPixelMismatch } {
+  const { count, durationLabel, requestedSizeLabel, evaluation, t } = options
+  const countLabel = `生成 ${count} 张图像`
+
+  if (evaluation.hasMismatch && evaluation.requestedPixelSize) {
+    const returnedSummary =
+      evaluation.returnedPixelSizes.length > 0
+        ? evaluation.returnedPixelSizes.join(' / ')
+        : evaluation.mismatchedReturnedPixelSizes.join(' / ')
+    return {
+      summary: [countLabel, durationLabel].filter(Boolean).join(' · '),
+      pixelMismatch: {
+        requested: evaluation.requestedPixelSize,
+        returned: returnedSummary,
+      },
+    }
+  }
+
+  let sizeSegment = requestedSizeLabel
+  if (evaluation.returnedPixelSizes.length > 0) {
+    const returnedSummary = evaluation.returnedPixelSizes.join(' / ')
+    if (
+      evaluation.requestedPixelSize &&
+      evaluation.returnedPixelSizes.length === 1 &&
+      evaluation.returnedPixelSizes[0] === evaluation.requestedPixelSize
+    ) {
+      sizeSegment = evaluation.requestedPixelSize
+    } else if (requestedSizeLabel) {
+      sizeSegment = `${t('Requested {{size}}', {
+        size: requestedSizeLabel,
+      })} · ${t('Returned {{size}}', { size: returnedSummary })}`
+    } else {
+      sizeSegment = t('Returned {{size}}', { size: returnedSummary })
+    }
+  } else if (evaluation.requestedPixelSize) {
+    sizeSegment = t('Requested {{size}}', {
+      size: evaluation.requestedPixelSize,
+    })
+  }
+
+  return {
+    summary: [countLabel, sizeSegment, durationLabel]
+      .filter(Boolean)
+      .join(' · '),
+  }
+}
+
 function extractGeneratedImagesFromPayload(
   payload: unknown,
   fallbackFormat: string
 ): GeneratedImageItem[] {
   if (!payload || typeof payload !== 'object') return []
   const record = payload as Record<string, unknown>
+  const topLevelSize = extractRecordImageSize(record)
   const items: unknown[] = Array.isArray(record.data) ? record.data : []
   const results: GeneratedImageItem[] = []
   for (const item of items) {
@@ -327,7 +420,9 @@ function extractGeneratedImagesFromPayload(
       id: `${label ?? 'img'}-${url.slice(0, 64)}-${results.length + 1}`,
       url,
       label,
-      size: typeof entry.size === 'string' ? entry.size : undefined,
+      size:
+        extractRecordImageSize(entry) ??
+        (zIndex === undefined || zIndex === 0 ? topLevelSize : undefined),
       zIndex,
       name,
       description,
@@ -371,6 +466,7 @@ function extractGeneratedImagesFromPayload(
         target.push({
           id: `gemini-img-${url.slice(0, 64)}-${target.length + 1}`,
           url,
+          size: topLevelSize,
         })
       }
     }
@@ -863,14 +959,45 @@ function MediaSession(
     createDefaultVideoParams(videoProfile, videoPreset)
   )
   const [videoMedia, setVideoMedia] = useState<VideoMediaItem[]>([])
+  const userChangedDeliveryModeRef = useRef(false)
   const [imageParams, setImageParams] = useState<ImageStudioParams>(() =>
-    createDefaultImageParams(imageProfile, imagePreset)
+    createDefaultImageParams(
+      imageProfile,
+      imagePreset,
+      current?.image_delivery_mode,
+      { useGeminiNative }
+    )
   )
   useEffect(() => {
     setVideoParams((prev) =>
       reconcileVideoParams(prev, videoProfile, videoMedia)
     )
   }, [videoMedia, videoProfile])
+  useEffect(() => {
+    if (mode !== 'image' || userChangedDeliveryModeRef.current) return
+    const nextDefaults = createDefaultImageParams(
+      imageProfile,
+      imagePreset,
+      current?.image_delivery_mode,
+      { useGeminiNative }
+    )
+    setImageParams((prev) =>
+      prev.asyncTask === nextDefaults.asyncTask &&
+      prev.stream === nextDefaults.stream
+        ? prev
+        : {
+            ...prev,
+            asyncTask: nextDefaults.asyncTask,
+            stream: nextDefaults.stream,
+          }
+    )
+  }, [
+    current?.image_delivery_mode,
+    imagePreset,
+    imageProfile,
+    mode,
+    useGeminiNative,
+  ])
   const [voice, setVoice] = useState(audioPreset?.voice ?? 'marin')
   const [audioFormat, setAudioFormat] = useState<
     'mp3' | 'wav' | 'opus' | 'aac' | 'flac'
@@ -916,6 +1043,11 @@ function MediaSession(
   const [partialPreviewImage, setPartialPreviewImage] =
     useState<GeneratedImageItem | null>(null)
   const [partialPreviewCount, setPartialPreviewCount] = useState(0)
+  const [imageAsyncStatus, setImageAsyncStatus] = useState<{
+    taskId: string
+    status: string
+    progress?: number
+  } | null>(null)
   const { onRunningChange } = props
   const pendingRun = useRef<AbortController | null>(null)
   useEffect(() => () => pendingRun.current?.abort(), [])
@@ -936,6 +1068,8 @@ function MediaSession(
   const [generatedImages, setGeneratedImages] = useState<GeneratedImageItem[]>(
     []
   )
+  const [generatedImageBatch, setGeneratedImageBatch] =
+    useState<GeneratedImageBatchMeta | null>(null)
   const [selectedImageIndex, setSelectedImageIndex] = useState(0)
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(
     null
@@ -948,6 +1082,7 @@ function MediaSession(
   const [audioDurationSec, setAudioDurationSec] = useState(6)
   const [sessionRuns, setSessionRuns] = useState<SessionRunRecord[]>([])
   const audioElementRef = useRef<HTMLAudioElement>(null)
+  const runSeqRef = useRef(0)
 
   useEffect(() => {
     return () => {
@@ -1104,6 +1239,12 @@ function MediaSession(
         )
       } else {
         setReferences([])
+      }
+      if (
+        typeof record.async === 'boolean' ||
+        typeof record.stream === 'boolean'
+      ) {
+        userChangedDeliveryModeRef.current = true
       }
       setImageParams((prev) =>
         syncImageParamsFromJson(record, imageProfile, prev)
@@ -1414,7 +1555,15 @@ function MediaSession(
     setPrompt('')
     setVideoParams(createDefaultVideoParams(videoProfile))
     setVideoMedia([])
-    setImageParams(createDefaultImageParams(imageProfile))
+    userChangedDeliveryModeRef.current = false
+    setImageParams(
+      createDefaultImageParams(
+        imageProfile,
+        undefined,
+        current?.image_delivery_mode,
+        { useGeminiNative }
+      )
+    )
     setVoice('marin')
     setAudioFormat('mp3')
     setSpeed(1)
@@ -1426,29 +1575,98 @@ function MediaSession(
   }
 
   const handlePatchImageParams = (patch: Partial<ImageStudioParams>) => {
+    if ('stream' in patch || 'asyncTask' in patch) {
+      userChangedDeliveryModeRef.current = true
+    }
     setImageParams((prev) => ({ ...prev, ...patch }))
   }
 
   const appendRunRecord = (
     statusType: SessionRunRecord['status'],
-    summary: string
+    summary: string,
+    options?: {
+      id?: string
+      pixelMismatch?: SessionRunPixelMismatch
+    }
   ) => {
     const now = new Date()
     const timeLabel = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
     ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+    const recordId = options?.id ?? `run-${Date.now()}-${++runSeqRef.current}`
     setSessionRuns((prev) => [
       {
-        id: `run-${Date.now()}`,
+        id: recordId,
         mode: props.mode,
         model: activeModel.id,
         status: statusType,
         summary,
         timeLabel,
+        pixelMismatch: options?.pixelMismatch,
       },
       ...prev.slice(0, 5),
     ])
   }
+
+  const handleGeneratedImageLoad = (itemId: string, img: HTMLImageElement) => {
+    if (
+      generatedImageBatch?.isSvg ||
+      isSvgImageUrl(img.currentSrc || img.src)
+    ) {
+      return
+    }
+    const measured = formatPixelSizeFromDimensions(
+      img.naturalWidth,
+      img.naturalHeight
+    )
+    if (!measured) return
+    setGeneratedImages((prev) => {
+      let changed = false
+      const next = prev.map((item) => {
+        if (item.id !== itemId || item.measuredSize === measured) {
+          return item
+        }
+        changed = true
+        return { ...item, measuredSize: measured }
+      })
+      return changed ? next : prev
+    })
+  }
+
+  useEffect(() => {
+    if (!generatedImageBatch || generatedImages.length === 0) return
+    const evaluation = evaluateImageBatchPixelMismatch({
+      items: generatedImages,
+      selectedIndex: 0,
+      requestedPixelSize: generatedImageBatch.requestedPixelSize,
+      isLayerOutput: generatedImageBatch.isLayerOutput,
+    })
+    const formatted = formatImageRunRecord({
+      count: generatedImageBatch.count,
+      durationLabel: generatedImageBatch.durationLabel,
+      requestedSizeLabel: generatedImageBatch.requestedSizeLabel,
+      evaluation,
+      t,
+    })
+    setSessionRuns((prev) => {
+      let changed = false
+      const next = prev.map((run) => {
+        if (run.id !== generatedImageBatch.runId) return run
+        const sameSummary = run.summary === formatted.summary
+        const sameMismatch =
+          run.pixelMismatch?.requested === formatted.pixelMismatch?.requested &&
+          run.pixelMismatch?.returned === formatted.pixelMismatch?.returned
+        if (sameSummary && sameMismatch) return run
+        changed = true
+        return {
+          ...run,
+          summary: formatted.summary,
+          pixelMismatch: formatted.pixelMismatch,
+        }
+      })
+      return changed ? next : prev
+    })
+  }, [generatedImageBatch, generatedImages, t])
 
   const downloadCompletedVideo = async (options: {
     taskId: string
@@ -1679,6 +1897,7 @@ function MediaSession(
     setRunStatus('running')
     setPartialPreviewImage(null)
     setPartialPreviewCount(0)
+    setImageAsyncStatus(null)
     setErrorMessage(null)
     const runStartedAt = Date.now()
 
@@ -1772,10 +1991,130 @@ function MediaSession(
               extractErrorMessage(json, `请求失败（HTTP ${response.status}）`)
             )
           }
-          items = extractGeneratedImagesFromPayload(
-            json,
-            imageParams.outputFormat
-          )
+          const record =
+            json && typeof json === 'object'
+              ? (json as Record<string, unknown>)
+              : null
+          let rawTaskId = ''
+          if (typeof record?.task_id === 'string' && record.task_id.trim()) {
+            rawTaskId = record.task_id.trim()
+          } else if (typeof record?.id === 'string' && record.id.trim()) {
+            rawTaskId = record.id.trim()
+          }
+          const rawStatus =
+            typeof record?.status === 'string'
+              ? record.status.trim().toLowerCase()
+              : ''
+          const hasImmediateImages =
+            Array.isArray(record?.data) && record.data.length > 0
+          const isAsyncTaskAccepted =
+            Boolean(rawTaskId) &&
+            !hasImmediateImages &&
+            (activePayloadForSend.async === true ||
+              rawStatus === 'queued' ||
+              rawStatus === 'in_progress' ||
+              rawStatus === 'submitted' ||
+              rawStatus === 'running')
+          if (isAsyncTaskAccepted) {
+            const pollUrl =
+              typeof record?.poll_url === 'string' && record.poll_url.trim()
+                ? record.poll_url.trim()
+                : `/v1/images/tasks/${encodeURIComponent(rawTaskId)}`
+            let currentPollInterval =
+              typeof record?.poll_interval_ms === 'number' &&
+              Number.isFinite(record.poll_interval_ms) &&
+              record.poll_interval_ms > 0
+                ? Math.min(record.poll_interval_ms, 15_000)
+                : 2000
+            const parseAsyncProgress = (value: unknown): number | undefined => {
+              if (typeof value === 'number' && Number.isFinite(value)) {
+                return value
+              }
+              if (typeof value === 'string') {
+                const trimmed = value.trim()
+                if (/^\d+(\.\d+)?%?$/.test(trimmed)) {
+                  return Math.round(Number.parseFloat(trimmed.replace('%', '')))
+                }
+              }
+              return undefined
+            }
+            setImageAsyncStatus({
+              taskId: rawTaskId,
+              status: rawStatus || 'queued',
+              progress: parseAsyncProgress(record?.progress),
+            })
+            while (!request.signal.aborted) {
+              await sleepAbortable(currentPollInterval, request.signal)
+              if (request.signal.aborted) return
+              const pollResponse = await fetch(pollUrl, {
+                signal: request.signal,
+                redirect: 'error',
+                credentials: 'omit',
+                method: 'GET',
+                headers: {
+                  Authorization: authHeader,
+                },
+              })
+              const pollJson = await pollResponse.json().catch(() => null)
+              if (request.signal.aborted) return
+              if (!pollResponse.ok) {
+                throw new Error(
+                  extractErrorMessage(
+                    pollJson,
+                    `任务状态查询失败（HTTP ${pollResponse.status}）`
+                  )
+                )
+              }
+              const pollRecord =
+                pollJson && typeof pollJson === 'object'
+                  ? (pollJson as Record<string, unknown>)
+                  : null
+              const pollStatus =
+                typeof pollRecord?.status === 'string'
+                  ? pollRecord.status.trim().toLowerCase()
+                  : ''
+              const pollProgress = parseAsyncProgress(pollRecord?.progress)
+              if (
+                typeof pollRecord?.poll_interval_ms === 'number' &&
+                Number.isFinite(pollRecord.poll_interval_ms) &&
+                pollRecord.poll_interval_ms > 0
+              ) {
+                currentPollInterval = Math.min(
+                  pollRecord.poll_interval_ms,
+                  15_000
+                )
+              }
+              setImageAsyncStatus({
+                taskId: rawTaskId,
+                status: pollStatus || 'in_progress',
+                progress: pollProgress,
+              })
+              if (pollStatus === 'completed' || pollStatus === 'succeeded') {
+                items = extractGeneratedImagesFromPayload(
+                  pollJson,
+                  imageParams.outputFormat
+                )
+                break
+              }
+              if (pollStatus === 'failed' || pollStatus === 'error') {
+                const pollErrorObj =
+                  pollRecord?.error && typeof pollRecord.error === 'object'
+                    ? (pollRecord.error as Record<string, unknown>)
+                    : null
+                const failMessage =
+                  (typeof pollErrorObj?.message === 'string' &&
+                    pollErrorObj.message.trim()) ||
+                  extractErrorMessage(pollJson, t('Async image task failed.'))
+                throw new Error(failMessage)
+              }
+            }
+            if (request.signal.aborted) return
+          } else {
+            items = extractGeneratedImagesFromPayload(
+              json,
+              imageParams.outputFormat
+            )
+          }
         }
         if (items.length === 0) {
           if (sseErrorMessage) {
@@ -1787,33 +2126,48 @@ function MediaSession(
         setSelectedImageIndex(0)
         setPartialPreviewImage(null)
         setPartialPreviewCount(0)
+        setImageAsyncStatus(null)
         setRunStatus('done')
         const durationLabel = formatElapsedDuration(
           Date.now() - runStartedAt,
           'image'
         )
-        const activeSize = getActiveImageSize(imageProfile, imageParams)
-        let sizeLabel = activeSize
-        if (activeSize === 'auto' && imageProfile.isGeminiImage) {
-          sizeLabel = `${imageParams.sizeTier} · ${t('Auto')}`
-        } else if (imageProfile.isXaiImage) {
-          let ratioText = ''
-          if (imageProfile.sizeSpec.aspectRatios.length > 0) {
-            ratioText =
-              imageParams.aspectRatio === 'auto'
-                ? t('Auto')
-                : imageParams.aspectRatio
-          }
-          sizeLabel = [imageParams.sizeTier, ratioText]
-            .filter(Boolean)
-            .join(' · ')
-        }
-        appendRunRecord(
-          'done',
-          [`生成 ${items.length} 张图像`, sizeLabel, durationLabel]
-            .filter(Boolean)
-            .join(' · ')
-        )
+        const requestedSizeInfo = resolveRequestedImageSize({
+          payload: activePayloadForSend,
+          profile: imageProfile,
+          params: imageParams,
+          autoLabel: t('Auto'),
+        })
+        const batchIsLayerOutput = isLayerDecompositionOutput(items)
+        const batchEvaluation = evaluateImageBatchPixelMismatch({
+          items,
+          selectedIndex: 0,
+          requestedPixelSize: requestedSizeInfo.requestedPixelSize,
+          isLayerOutput: batchIsLayerOutput,
+        })
+        const runId = `run-${Date.now()}-${++runSeqRef.current}`
+        setGeneratedImageBatch({
+          runId,
+          requestedPixelSize: requestedSizeInfo.requestedPixelSize,
+          requestedSizeLabel: requestedSizeInfo.requestedLabel,
+          count: items.length,
+          durationLabel,
+          isLayerOutput: batchIsLayerOutput,
+          isSvg:
+            typeof activePayloadForSend.output_format === 'string' &&
+            activePayloadForSend.output_format.trim().toLowerCase() === 'svg',
+        })
+        const runRecordFields = formatImageRunRecord({
+          count: items.length,
+          durationLabel,
+          requestedSizeLabel: requestedSizeInfo.requestedLabel,
+          evaluation: batchEvaluation,
+          t,
+        })
+        appendRunRecord('done', runRecordFields.summary, {
+          id: runId,
+          pixelMismatch: runRecordFields.pixelMismatch,
+        })
         return
       }
 
@@ -1958,6 +2312,7 @@ function MediaSession(
       appendRunRecord('error', message)
     } finally {
       pendingRun.current = null
+      setImageAsyncStatus(null)
     }
   }
 
@@ -1967,6 +2322,7 @@ function MediaSession(
     pendingRun.current = null
     setPartialPreviewImage(null)
     setPartialPreviewCount(0)
+    setImageAsyncStatus(null)
     const hasExistingOutput =
       (mode === 'image' && generatedImages.length > 0) ||
       (mode === 'video' && Boolean(generatedVideoUrl || videoTaskInfo)) ||
@@ -1989,7 +2345,10 @@ function MediaSession(
   const stageStatusLabel = getStageStatusLabel(runStatus)
   const elapsedDisplay = formatElapsedDuration(runElapsedMs, mode)
   const expectedPartialImages =
-    mode === 'image' && imageProfile.supportsStream && imageParams.stream
+    mode === 'image' &&
+    imageProfile.supportsStream &&
+    imageParams.stream &&
+    !imageParams.asyncTask
       ? imageParams.partialImages
       : 0
   let stageRunningDescription = t('Generating image…')
@@ -1997,6 +2356,20 @@ function MediaSession(
     stageRunningDescription = t('Generating video…')
   } else if (layerDecompositionEnabled) {
     stageRunningDescription = t('Decomposing layers…')
+  } else if (mode === 'image' && imageAsyncStatus) {
+    if (imageAsyncStatus.status === 'queued') {
+      stageRunningDescription = t('Image task queued, waiting for generation…')
+    } else if (
+      typeof imageAsyncStatus.progress === 'number' &&
+      imageAsyncStatus.progress > 0
+    ) {
+      stageRunningDescription = t(
+        'Generating image asynchronously ({{progress}}%)…',
+        { progress: imageAsyncStatus.progress }
+      )
+    } else {
+      stageRunningDescription = t('Generating image asynchronously…')
+    }
   }
   if (partialPreviewCount > 0) {
     stageRunningDescription =
@@ -2088,10 +2461,37 @@ function MediaSession(
   const activeWaveBars = Math.round(audioProgress * AUDIO_WAVE_HEIGHTS.length)
   const activePreviewImage =
     generatedImages[selectedImageIndex] ?? generatedImages[0]
+  const activePreviewReturnedSize =
+    getReturnedImagePixelSize(activePreviewImage) ?? activePreviewImage?.size
   const isLayerOutput =
     mode === 'image' &&
     generatedImages.length > 0 &&
     isLayerDecompositionOutput(generatedImages)
+  const activeImagePixelEval = useMemo(
+    () =>
+      evaluateImageBatchPixelMismatch({
+        items: generatedImages,
+        selectedIndex: selectedImageIndex,
+        requestedPixelSize: generatedImageBatch?.requestedPixelSize,
+        isLayerOutput,
+      }),
+    [
+      generatedImageBatch?.requestedPixelSize,
+      generatedImages,
+      isLayerOutput,
+      selectedImageIndex,
+    ]
+  )
+  const showImagePixelMismatch =
+    mode === 'image' &&
+    runStatus !== 'running' &&
+    generatedImages.length > 0 &&
+    activeImagePixelEval.hasMismatch &&
+    Boolean(activeImagePixelEval.requestedPixelSize)
+  const mismatchReturnedDisplay =
+    activeImagePixelEval.activeMismatched && !isLayerOutput
+      ? activeImagePixelEval.activeReturnedPixelSize
+      : activeImagePixelEval.mismatchedReturnedPixelSizes.join(' / ')
   let stageIdleDescription =
     '调整左侧参数会同步更新规格、预估费用与请求体；提交后将使用所选密钥真实调用网关并写入日志。'
   if (videoTaskInfo) {
@@ -2365,6 +2765,7 @@ function MediaSession(
                 params={imageParams}
                 referenceCount={references.length}
                 useGeminiNative={useGeminiNative}
+                preferredDeliveryMode={current?.image_delivery_mode}
                 disabled={runStatus === 'running'}
                 onChange={handlePatchImageParams}
               />
@@ -2501,7 +2902,12 @@ function MediaSession(
               >
                 预览输出
               </span>
-              <span className='channel-status-pill'>
+              <span
+                className={cn(
+                  'channel-status-pill',
+                  showImagePixelMismatch && runStatus === 'done' && 'is-warn'
+                )}
+              >
                 <span
                   className={cn(
                     'dash-gs-dot',
@@ -2509,9 +2915,15 @@ function MediaSession(
                   )}
                 />
                 <span className='tabular-nums'>
-                  {runStatus === 'running'
-                    ? `${stageStatusLabel} · ${elapsedDisplay}`
-                    : stageStatusLabel}
+                  {(() => {
+                    if (runStatus === 'running') {
+                      return `${stageStatusLabel} · ${elapsedDisplay}`
+                    }
+                    if (showImagePixelMismatch && runStatus === 'done') {
+                      return t('Completed · Size mismatch')
+                    }
+                    return stageStatusLabel
+                  })()}
                 </span>
               </span>
             </div>
@@ -2783,6 +3195,17 @@ function MediaSession(
                       <p className='pg-stage-running-desc'>
                         {stageRunningDescription}
                       </p>
+                      {mode === 'image' && imageAsyncStatus && (
+                        <p
+                          className='pg-stage-running-desc tabular-nums'
+                          style={{ opacity: 0.78, fontSize: '12px' }}
+                        >
+                          {t('Task {{taskId}} · {{status}}', {
+                            taskId: imageAsyncStatus.taskId,
+                            status: imageAsyncStatus.status,
+                          })}
+                        </p>
+                      )}
                       {mode === 'video' &&
                         videoTaskInfo &&
                         videoTaskInfo.taskId !== 'submitted' && (
@@ -2814,6 +3237,12 @@ function MediaSession(
                     <img
                       src={activePreviewImage.url}
                       alt={activePreviewImage.label || effectivePrompt}
+                      onLoad={(event) =>
+                        handleGeneratedImageLoad(
+                          activePreviewImage.id,
+                          event.currentTarget
+                        )
+                      }
                       className='create-stage-art bg-black/80 object-contain'
                     />
                     <div
@@ -2830,8 +3259,8 @@ function MediaSession(
                         {activePreviewImage.label
                           ? ` · ${activePreviewImage.label}`
                           : ''}
-                        {activePreviewImage.size
-                          ? ` · ${activePreviewImage.size}`
+                        {activePreviewReturnedSize
+                          ? ` · ${activePreviewReturnedSize}`
                           : ''}
                       </span>
                       <a
@@ -2859,6 +3288,12 @@ function MediaSession(
                             <img
                               src={item.url}
                               alt={item.label || `#${idx + 1}`}
+                              onLoad={(event) =>
+                                handleGeneratedImageLoad(
+                                  item.id,
+                                  event.currentTarget
+                                )
+                              }
                             />
                             <span>{item.label || `#${idx + 1}`}</span>
                           </button>
@@ -3001,6 +3436,56 @@ function MediaSession(
             )
           })()}
 
+          {showImagePixelMismatch &&
+            activeImagePixelEval.requestedPixelSize &&
+            mismatchReturnedDisplay && (
+              <div
+                className='pg-stage-size-mismatch'
+                role='status'
+                aria-live='polite'
+                data-testid='pg-image-size-mismatch'
+              >
+                <span className='pg-stage-size-mismatch-title'>
+                  <AlertTriangle
+                    size={15}
+                    className='pg-stage-size-mismatch-icon'
+                    aria-hidden='true'
+                  />
+                  <span>
+                    {activeImagePixelEval.activeMismatched
+                      ? t('Returned pixel size does not match request')
+                      : t(
+                          'Some returned images do not match requested pixel size'
+                        )}
+                  </span>
+                </span>
+                <div className='pg-stage-size-mismatch-metrics tabular-nums'>
+                  <span className='pg-stage-size-mismatch-metric'>
+                    <span className='pg-stage-size-mismatch-label'>
+                      {t('Requested pixels')}
+                    </span>
+                    <code className='pg-stage-size-mismatch-value'>
+                      {activeImagePixelEval.requestedPixelSize}
+                    </code>
+                  </span>
+                  <span
+                    className='pg-stage-size-mismatch-sep'
+                    aria-hidden='true'
+                  >
+                    →
+                  </span>
+                  <span className='pg-stage-size-mismatch-metric'>
+                    <span className='pg-stage-size-mismatch-label'>
+                      {t('Returned pixels')}
+                    </span>
+                    <code className='pg-stage-size-mismatch-value is-returned'>
+                      {mismatchReturnedDisplay}
+                    </code>
+                  </span>
+                </div>
+              </div>
+            )}
+
           {mode === 'video' && (
             <VideoPollingGuide
               activeTaskId={
@@ -3037,34 +3522,56 @@ function MediaSession(
                 </Link>
               </div>
               <div
-                style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}
+                className='pg-session-run-list'
+                data-testid='pg-session-runs'
               >
                 {sessionRuns.map((run) => (
                   <div
                     key={run.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                      padding: '8px 10px',
-                      borderRadius: '10px',
-                      background: 'var(--bg-subtle)',
-                      fontSize: '12px',
-                    }}
+                    className={cn(
+                      'pg-session-run-item',
+                      run.pixelMismatch && 'is-mismatch'
+                    )}
+                    data-testid='pg-session-run-item'
                   >
-                    <span
-                      className='truncate'
-                      style={{ color: 'var(--ink-strong)' }}
-                    >
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>
-                        {run.model}
-                      </strong>{' '}
-                      · {run.summary}
-                    </span>
-                    <span className='pg-char-count shrink-0'>
-                      {run.timeLabel}
-                    </span>
+                    <div className='pg-session-run-row'>
+                      <span className='pg-session-run-main'>
+                        <span className='truncate'>
+                          <strong style={{ fontFamily: 'var(--font-mono)' }}>
+                            {run.model}
+                          </strong>{' '}
+                          · {run.summary}
+                        </span>
+                        {run.pixelMismatch && (
+                          <span className='pg-session-run-mismatch-badge'>
+                            {t('Pixel mismatch')}
+                          </span>
+                        )}
+                      </span>
+                      <span className='pg-char-count shrink-0'>
+                        {run.timeLabel}
+                      </span>
+                    </div>
+                    {run.pixelMismatch && (
+                      <div
+                        className='pg-session-run-mismatch-detail tabular-nums'
+                        data-testid='pg-session-run-mismatch'
+                      >
+                        <span>
+                          {t('Requested pixels')}{' '}
+                          <code className='pg-session-run-px'>
+                            {run.pixelMismatch.requested}
+                          </code>
+                        </span>
+                        <span aria-hidden='true'>·</span>
+                        <span>
+                          {t('Returned pixels')}{' '}
+                          <code className='pg-session-run-px is-returned'>
+                            {run.pixelMismatch.returned}
+                          </code>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

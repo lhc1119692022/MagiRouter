@@ -201,7 +201,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
+	errorLogRecorded := false
+	lastChannelID := 0
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		if c.Request != nil {
+			if reqErr := c.Request.Context().Err(); reqErr != nil {
+				newAPIError = requestContextDoneAPIError(reqErr)
+				recordRequestContextStopPolicy(c, lastChannelID, reqErr, newAPIError)
+				break
+			}
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -219,6 +228,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = channelErr
 			break
 		}
+		lastChannelID = channel.Id
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := relay.PrepareBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
@@ -304,10 +314,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			continue
 		}
 		disabled := processChannelErrorAndReportDisable(c, channelErrSnapshot, newAPIError, relayInfo)
+		errorLogRecorded = true
 		if service.ShouldEvictChannelAffinityOnFailure(c, newAPIError, disabled) {
 			service.ClearCurrentChannelAffinityCache(c)
 		}
 		break
+	}
+	if newAPIError != nil && !errorLogRecorded && (lastChannelID > 0 || len(c.GetStringSlice("use_channel")) > 0 || retryParam.GetRetry() > 0) {
+		service.RecordRequestPolicyTermination(c, newAPIError)
+		service.RecordRelayErrorLog(c, lastChannelID, newAPIError, relayInfo)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -372,6 +387,40 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true // 允许跨域
 	},
+}
+
+func requestContextDoneAPIError(ctxErr error) *types.NewAPIError {
+	if errors.Is(ctxErr, context.Canceled) {
+		return types.NewErrorWithStatusCode(
+			context.Canceled,
+			types.ErrorCodeClientDisconnected,
+			499,
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
+	return types.NewErrorWithStatusCode(
+		ctxErr,
+		types.ErrorCodeDoRequestFailed,
+		http.StatusRequestTimeout,
+		types.ErrOptionWithSkipRetry(),
+	)
+}
+
+func recordRequestContextStopPolicy(c *gin.Context, channelID int, ctxErr error, apiErr *types.NewAPIError) {
+	if c == nil || apiErr == nil {
+		return
+	}
+	decision := service.PolicyDecision{Action: "stop", Reason: "request_timeout", Source: "system"}
+	if errors.Is(ctxErr, context.Canceled) {
+		decision = service.PolicyDecision{Action: "stop", Reason: "client_disconnected", Source: "client"}
+	}
+	service.RequestPolicy(c).AddEvent(service.PolicyEvent{
+		ChannelID: channelID,
+		Status:    apiErr.StatusCode,
+		ErrorCode: string(apiErr.GetErrorCode()),
+		Decision:  decision,
+		Health:    "unchanged",
+	})
 }
 
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
@@ -717,6 +766,8 @@ func executeTaskSubmissionWith(
 		Retry:       common.GetPointer(0),
 	}
 
+	errorLogRecorded := false
+	lastChannelID := 0
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		relayInfo.RuntimeHeadersOverride = nil
@@ -748,6 +799,7 @@ func executeTaskSubmissionWith(
 				break
 			}
 		}
+		lastChannelID = channel.Id
 		diagnostics.attempt(retryParam.GetRetry()+1, channel, relayInfo.LockedChannel != nil)
 
 		service.AppendUsedChannel(c, channel.Id)
@@ -817,6 +869,7 @@ func executeTaskSubmissionWith(
 				service.HandleChannelError(c, channelErrSnapshot, taskAPIError)
 			} else {
 				disabled := processChannelErrorAndReportDisable(c, channelErrSnapshot, taskAPIError, relayInfo)
+				errorLogRecorded = true
 				if service.ShouldEvictChannelAffinityOnFailure(c, taskAPIError, disabled) {
 					service.ClearCurrentChannelAffinityCache(c)
 				}
@@ -825,12 +878,18 @@ func executeTaskSubmissionWith(
 			// A request plugin stopped the attempt; its error log shows what
 			// the plugins did.
 			service.RecordRelayErrorLog(c, channel.Id, taskReportError(taskErr), relayInfo)
+			errorLogRecorded = true
 		}
 
 		diagnostics.attemptFailed(retryParam.GetRetry()+1, channel, taskErr, willRetry)
 		if !willRetry {
 			break
 		}
+	}
+	if taskErr != nil && !errorLogRecorded && (lastChannelID > 0 || len(c.GetStringSlice("use_channel")) > 0 || retryParam.GetRetry() > 0) {
+		taskAPIError := taskSubmissionAPIError(taskErr)
+		service.RecordRequestPolicyTermination(c, taskAPIError)
+		service.RecordRelayErrorLog(c, lastChannelID, taskAPIError, relayInfo)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -1078,9 +1137,21 @@ func taskSubmissionAPIError(taskErr *taskdto.TaskError) *types.NewAPIError {
 func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int) service.PolicyDecision {
 	stop := service.PolicyDecision{Action: "stop", Source: "system"}
 	retry := service.PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "system"}
+	retryOrTimeBudgetStop := func() service.PolicyDecision {
+		if service.IsRetryTimeBudgetExceeded(c) {
+			return service.PolicyDecision{Action: "stop", Reason: "retry_time_budget_exhausted", Source: "global"}
+		}
+		return retry
+	}
 	switch {
 	case taskErr == nil:
 		stop.Reason = "request_completed"
+	case c != nil && c.Request != nil && c.Request.Context().Err() != nil:
+		if errors.Is(c.Request.Context().Err(), context.Canceled) {
+			stop.Reason, stop.Source = "client_disconnected", "client"
+		} else {
+			stop.Reason = "request_timeout"
+		}
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):
@@ -1095,14 +1166,14 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	case service.GetChannelConstraints(c).SuppressesRetry():
 		stop.Reason, stop.Source = "pinned_channel", "channel_constraint"
 	case taskErr.StatusCode == http.StatusTooManyRequests, taskErr.StatusCode == 307:
-		return retry
+		return retryOrTimeBudgetStop()
 	case taskErr.StatusCode/100 == 5:
 		// 超时不重试
 		if operation_setting.IsAlwaysSkipRetryStatusCode(taskErr.StatusCode) {
 			stop.Reason = "system_retry_exclusion"
 			break
 		}
-		return retry
+		return retryOrTimeBudgetStop()
 	case taskErr.StatusCode == http.StatusBadRequest, taskErr.StatusCode == 408:
 		// azure处理超时不重试
 		stop.Reason = "status_not_retryable"
@@ -1111,7 +1182,7 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	case taskErr.StatusCode/100 == 2:
 		stop.Reason = "system_retry_exclusion"
 	default:
-		return retry
+		return retryOrTimeBudgetStop()
 	}
 	return stop
 }

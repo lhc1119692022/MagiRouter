@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,8 +14,10 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
@@ -323,4 +326,125 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 			assert.Equal(t, wantHealth, events[1].Health, "the logged health matches the disable decision")
 		})
 	}
+}
+
+func TestDecideRelayRetryStopsOnClientCancelTimeoutAndTimeBudget(t *testing.T) {
+	previousMaxElapsed := common.RelayRetryMaxElapsed
+	common.RelayRetryMaxElapsed = 180
+	t.Cleanup(func() { common.RelayRetryMaxElapsed = previousMaxElapsed })
+
+	upstream502 := types.NewOpenAIError(errors.New("Upstream service temporarily unavailable"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+
+	t.Run("client canceled stops immediately", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		reqCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil).WithContext(reqCtx)
+
+		assert.Equal(t, PolicyDecision{Action: "stop", Reason: "client_disconnected", Source: "client"}, DecideRelayRetry(c, upstream502, 2))
+	})
+
+	t.Run("request deadline exceeded stops immediately", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		reqCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil).WithContext(reqCtx)
+
+		assert.Equal(t, PolicyDecision{Action: "stop", Reason: "request_timeout", Source: "system"}, DecideRelayRetry(c, upstream502, 2))
+	})
+
+	t.Run("elapsed time budget stops cascading slow retries", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil)
+		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-250*time.Second))
+
+		assert.Equal(t, PolicyDecision{Action: "stop", Reason: "retry_time_budget_exhausted", Source: "global"}, DecideRelayRetry(c, upstream502, 2))
+
+		// Fast failure well within budget still retries.
+		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-3*time.Second))
+		assert.Equal(t, PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}, DecideRelayRetry(c, upstream502, 2))
+	})
+
+	t.Run("zero time budget disables elapsed cap", func(t *testing.T) {
+		common.RelayRetryMaxElapsed = 0
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil)
+		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-500*time.Second))
+
+		assert.Equal(t, PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}, DecideRelayRetry(c, upstream502, 2))
+	})
+}
+
+func TestClientCanceledErrorNeverTriggersAutoDisable(t *testing.T) {
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	previousDisableCodes := operation_setting.AutomaticDisableStatusCodesToString()
+	common.AutomaticDisableChannelEnabled = true
+	require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString("500"))
+	t.Cleanup(func() {
+		common.AutomaticDisableChannelEnabled = previousAutoDisable
+		require.NoError(t, operation_setting.AutomaticDisableStatusCodesFromString(previousDisableCodes))
+	})
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil).WithContext(reqCtx)
+	c.Set("auto_ban", true)
+
+	canceledTransportErr := types.NewOpenAIError(context.Canceled, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+	channelErr := types.ChannelError{ChannelId: 102, ChannelType: 1, ChannelName: "test-ch", AutoBan: true}
+
+	disabled := HandleChannelErrorAndReportDisable(c, channelErr, canceledTransportErr)
+	assert.False(t, disabled, "client cancellation must never auto-disable a channel")
+
+	RecordPolicyFailure(c, 102, canceledTransportErr, DecideRelayRetry(c, canceledTransportErr, 2))
+	events := RequestPolicy(c).Events()
+	require.Len(t, events, 2)
+	assert.Equal(t, "unchanged", events[1].Health)
+	assert.Equal(t, PolicyDecision{Action: "stop", Reason: "client_disconnected", Source: "client"}, events[1].Decision)
+}
+
+func TestRecordRelayErrorLogPrefersResolvedAutoGroup(t *testing.T) {
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousRedisEnabled := common.RedisEnabled
+	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	previousErrorLogEnabled := constant.ErrorLogEnabled
+
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Log{}))
+	model.DB, model.LOG_DB = database, database
+	common.RedisEnabled = false
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	constant.ErrorLogEnabled = true
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.RedisEnabled = previousRedisEnabled
+		common.SetDatabaseTypes(previousMainType, previousLogType)
+		constant.ErrorLogEnabled = previousErrorLogEnabled
+		require.NoError(t, sqlDB.Close())
+	})
+
+	require.NoError(t, database.Create(&model.User{Id: 9, Username: "auto-user", Group: "default"}).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil)
+	c.Set("id", 9)
+	c.Set("username", "auto-user")
+	c.Set("token_name", "auto-token")
+	c.Set("token_id", 19)
+	c.Set("original_model", "gpt-image-2.5-sunburst")
+	c.Set("group", "auto")
+	common.SetContextKey(c, constant.ContextKeyAutoGroup, "测试")
+	common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now().Add(-time.Second))
+
+	relayInfo := &relaycommon.RelayInfo{UsingGroup: "测试"}
+	apiErr := types.NewOpenAIError(errors.New("Upstream service temporarily unavailable"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+	RecordRelayErrorLog(c, 102, apiErr, relayInfo)
+
+	var stored model.Log
+	require.NoError(t, database.First(&stored).Error)
+	assert.Equal(t, "测试", stored.Group, "error log must record the resolved group instead of raw 'auto'")
 }

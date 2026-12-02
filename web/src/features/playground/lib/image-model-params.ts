@@ -1,3 +1,7 @@
+import type { ImageDeliveryMode } from '@/features/pricing/types'
+
+export type { ImageDeliveryMode }
+
 export type ImageModelFamily =
   | 'seedream-5.5'
   | 'seedream-5.0-pro'
@@ -193,6 +197,7 @@ export interface ImageStudioParams {
   sequentialGeneration: ImageSequentialMode
   sequentialMaxImages: number
   stream: boolean
+  asyncTask: boolean
   partialImages: number
   frameCount: number
   frameDurationMs: number
@@ -1032,7 +1037,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     maxImageCount: 1,
     imageCountPresets: [],
     outputFormats: ['png', 'jpeg'],
-    defaultOutputFormat: 'jpeg',
+    defaultOutputFormat: 'png',
     supportsOutputCompression: false,
     backgroundOptions: ['opaque', 'transparent'],
     defaultBackground: 'opaque',
@@ -1082,7 +1087,7 @@ const PROFILES: Record<ImageModelFamily, ImageModelProfile> = {
     maxImageCount: 1,
     imageCountPresets: [],
     outputFormats: ['png', 'jpeg'],
-    defaultOutputFormat: 'jpeg',
+    defaultOutputFormat: 'png',
     supportsOutputCompression: false,
     backgroundOptions: ['opaque', 'transparent'],
     defaultBackground: 'opaque',
@@ -1904,7 +1909,9 @@ export function getGeminiImageEndpointPath(modelName: string): string {
 
 export function createDefaultImageParams(
   profile: ImageModelProfile,
-  preset?: ImagePresetSeed
+  preset?: ImagePresetSeed,
+  preferredDeliveryMode?: ImageDeliveryMode | 'auto',
+  options?: { useGeminiNative?: boolean }
 ): ImageStudioParams {
   const presetFormat =
     preset?.imageFormat && profile.outputFormats.includes(preset.imageFormat)
@@ -1977,6 +1984,27 @@ export function createDefaultImageParams(
     }
   }
 
+  const isGeminiNative = options?.useGeminiNative ?? profile.isGeminiImage
+  const canStream =
+    profile.supportsStream && presetFormat !== 'gif' && presetFormat !== 'svg'
+  const canAsync =
+    !isGeminiNative && presetFormat !== 'gif' && presetFormat !== 'svg'
+  let asyncTask = false
+  let stream = canStream
+
+  if (!isGeminiNative) {
+    if (preferredDeliveryMode === 'async' && canAsync) {
+      asyncTask = true
+      stream = false
+    } else if (preferredDeliveryMode === 'sync') {
+      asyncTask = false
+      stream = false
+    } else if (preferredDeliveryMode === 'stream') {
+      asyncTask = false
+      stream = canStream
+    }
+  }
+
   return {
     sizeMode,
     sizeTier,
@@ -2003,10 +2031,8 @@ export function createDefaultImageParams(
     layerTextRecognition: false,
     sequentialGeneration: 'disabled',
     sequentialMaxImages: 15,
-    stream:
-      profile.supportsStream &&
-      presetFormat !== 'gif' &&
-      presetFormat !== 'svg',
+    stream,
+    asyncTask,
     partialImages: 0,
     frameCount: 9,
     frameDurationMs: 200,
@@ -2285,6 +2311,7 @@ export function buildImageRequestPayload(options: {
       profile.supportsOutputCompression &&
       (effectiveFormat === 'jpeg' || effectiveFormat === 'webp')
     const canStream = profile.supportsStream && !isGif && !isSvg
+    const canAsync = !isGif && !isSvg
 
     const payload: Record<string, unknown> = {
       model,
@@ -2340,7 +2367,9 @@ export function buildImageRequestPayload(options: {
         : profile.defaultModeration
     }
 
-    if (canStream && params.stream) {
+    if (canAsync && params.asyncTask) {
+      payload.async = true
+    } else if (canStream && params.stream) {
       payload.stream = true
       if (profile.maxPartialImages > 0) {
         payload.partial_images = clampInteger(
@@ -2397,6 +2426,9 @@ export function buildImageRequestPayload(options: {
     if (profile.supportsResponseFormat) {
       payload.response_format = params.responseFormat
     }
+    if (params.asyncTask) {
+      payload.async = true
+    }
 
     return payload
   }
@@ -2417,6 +2449,7 @@ export function buildImageRequestPayload(options: {
           : profile.defaultStyle,
         n: 1,
         response_format: params.responseFormat,
+        ...(params.asyncTask ? { async: true } : {}),
       }
     }
     return {
@@ -2427,6 +2460,7 @@ export function buildImageRequestPayload(options: {
       n: params.imageCount,
       output_format: params.outputFormat,
       ...(imageField !== undefined ? { image: imageField } : {}),
+      ...(params.asyncTask ? { async: true } : {}),
     }
   }
 
@@ -2484,7 +2518,9 @@ export function buildImageRequestPayload(options: {
     }
   }
 
-  if (profile.supportsStream && !layerMode) {
+  if (!layerMode && params.asyncTask) {
+    payload.async = true
+  } else if (profile.supportsStream && !layerMode) {
     payload.stream = params.stream
   }
 
@@ -2990,8 +3026,19 @@ export function syncImageParamsFromJson(
     }
   }
 
+  if (typeof payload.async === 'boolean') {
+    next.asyncTask = payload.async
+    if (payload.async) {
+      next.stream = false
+    }
+  } else if (typeof payload.stream === 'boolean') {
+    next.asyncTask = false
+  }
+
   if (profile.supportsStream && typeof payload.stream === 'boolean') {
-    next.stream = payload.stream
+    if (!next.asyncTask) {
+      next.stream = payload.stream
+    }
   }
 
   if (
@@ -3044,4 +3091,202 @@ export function syncImageParamsFromJson(
   }
 
   return next
+}
+
+export interface RequestedImageSizeInfo {
+  requestedPixelSize?: string
+  requestedLabel: string
+}
+
+export interface ImageBatchPixelEvaluation {
+  requestedPixelSize?: string
+  returnedPixelSizes: string[]
+  activeReturnedPixelSize?: string
+  hasMismatch: boolean
+  activeMismatched: boolean
+  mismatchedReturnedPixelSizes: string[]
+}
+
+export function normalizePixelSize(raw?: string | null): string | null {
+  if (!raw) return null
+  const match = /^(\d+)\s*[xX×]\s*(\d+)$/.exec(raw.trim())
+  if (!match) return null
+  const width = Number(match[1])
+  const height = Number(match[2])
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null
+  }
+  return `${width}x${height}`
+}
+
+export function formatPixelSizeFromDimensions(
+  width: unknown,
+  height: unknown
+): string | undefined {
+  const numWidth = typeof width === 'number' ? width : Number(width)
+  const numHeight = typeof height === 'number' ? height : Number(height)
+  if (
+    !Number.isFinite(numWidth) ||
+    !Number.isFinite(numHeight) ||
+    numWidth <= 0 ||
+    numHeight <= 0
+  ) {
+    return undefined
+  }
+  return `${Math.round(numWidth)}x${Math.round(numHeight)}`
+}
+
+export function getReturnedImagePixelSize(
+  item?: { size?: string; measuredSize?: string } | null
+): string | undefined {
+  if (!item) return undefined
+  const measured = normalizePixelSize(item.measuredSize)
+  if (measured) return measured
+  return normalizePixelSize(item.size) ?? undefined
+}
+
+export function resolveRequestedImageSize(options: {
+  payload: Record<string, unknown>
+  profile: ImageModelProfile
+  params: ImageStudioParams
+  autoLabel: string
+}): RequestedImageSizeInfo {
+  const { payload, profile, params, autoLabel } = options
+
+  if (typeof payload.size === 'string' && payload.size.trim()) {
+    const rawSize = payload.size.trim()
+    const normalized = normalizePixelSize(rawSize)
+    if (normalized) {
+      return { requestedPixelSize: normalized, requestedLabel: normalized }
+    }
+    return { requestedLabel: rawSize }
+  }
+
+  const generationConfig =
+    payload.generationConfig &&
+    typeof payload.generationConfig === 'object' &&
+    !Array.isArray(payload.generationConfig)
+      ? (payload.generationConfig as Record<string, unknown>)
+      : null
+  const imageConfig =
+    generationConfig?.imageConfig &&
+    typeof generationConfig.imageConfig === 'object' &&
+    !Array.isArray(generationConfig.imageConfig)
+      ? (generationConfig.imageConfig as Record<string, unknown>)
+      : null
+  if (imageConfig) {
+    const imageSize =
+      typeof imageConfig.imageSize === 'string'
+        ? imageConfig.imageSize.trim()
+        : ''
+    const aspectRatio =
+      typeof imageConfig.aspectRatio === 'string'
+        ? imageConfig.aspectRatio.trim()
+        : ''
+    if (imageSize && aspectRatio && aspectRatio !== 'auto') {
+      const resolved = resolveSizeFromSpec(
+        profile.sizeSpec,
+        imageSize,
+        aspectRatio as ImageAspectRatio
+      )
+      const normalized = normalizePixelSize(resolved)
+      if (normalized) {
+        return { requestedPixelSize: normalized, requestedLabel: normalized }
+      }
+      return { requestedLabel: `${imageSize} · ${aspectRatio}` }
+    }
+    if (imageSize) {
+      return { requestedLabel: `${imageSize} · ${autoLabel}` }
+    }
+  }
+
+  if (profile.isXaiImage) {
+    const resolutionText =
+      typeof payload.resolution === 'string' && payload.resolution.trim()
+        ? payload.resolution.trim()
+        : params.sizeTier
+    let ratioText = ''
+    if (
+      typeof payload.aspect_ratio === 'string' &&
+      payload.aspect_ratio.trim()
+    ) {
+      ratioText = payload.aspect_ratio.trim()
+    } else if (profile.sizeSpec.aspectRatios.length > 0) {
+      ratioText = params.aspectRatio === 'auto' ? autoLabel : params.aspectRatio
+    }
+    return {
+      requestedLabel: [resolutionText, ratioText].filter(Boolean).join(' · '),
+    }
+  }
+
+  const activeSize = getActiveImageSize(profile, params)
+  if (activeSize === 'auto' && profile.isGeminiImage) {
+    return { requestedLabel: `${params.sizeTier} · ${autoLabel}` }
+  }
+  const normalized = normalizePixelSize(activeSize)
+  if (normalized) {
+    return { requestedPixelSize: normalized, requestedLabel: normalized }
+  }
+  return { requestedLabel: activeSize }
+}
+
+export function evaluateImageBatchPixelMismatch(options: {
+  items: readonly { size?: string; measuredSize?: string; zIndex?: number }[]
+  selectedIndex: number
+  requestedPixelSize?: string
+  isLayerOutput: boolean
+}): ImageBatchPixelEvaluation {
+  const normalizedRequested =
+    normalizePixelSize(options.requestedPixelSize) ?? undefined
+  const activeItem =
+    options.items[options.selectedIndex] ?? options.items[0] ?? null
+  const activeReturnedPixelSize = getReturnedImagePixelSize(activeItem)
+
+  const relevantItems = options.isLayerOutput
+    ? [
+        options.items.find((item) => item.zIndex === 0) ?? options.items[0],
+      ].filter((item): item is NonNullable<typeof item> => Boolean(item))
+    : options.items
+
+  const returnedPixelSizes: string[] = []
+  const mismatchedReturnedPixelSizes: string[] = []
+  for (const item of relevantItems) {
+    const returned = getReturnedImagePixelSize(item)
+    if (!returned) continue
+    if (!returnedPixelSizes.includes(returned)) {
+      returnedPixelSizes.push(returned)
+    }
+    if (
+      normalizedRequested &&
+      returned !== normalizedRequested &&
+      !mismatchedReturnedPixelSizes.includes(returned)
+    ) {
+      mismatchedReturnedPixelSizes.push(returned)
+    }
+  }
+
+  const hasMismatch = mismatchedReturnedPixelSizes.length > 0
+  const activeCheckTarget = options.isLayerOutput
+    ? relevantItems[0]
+    : activeItem
+  const activeTargetReturned = getReturnedImagePixelSize(activeCheckTarget)
+  const activeMismatched = Boolean(
+    normalizedRequested &&
+    activeTargetReturned &&
+    activeTargetReturned !== normalizedRequested
+  )
+
+  return {
+    requestedPixelSize: normalizedRequested,
+    returnedPixelSizes,
+    activeReturnedPixelSize,
+    hasMismatch,
+    activeMismatched,
+    mismatchedReturnedPixelSizes,
+  }
 }

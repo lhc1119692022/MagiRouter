@@ -14,6 +14,7 @@
   border-radius: 12px;
   background: var(--bg-elevated);
   border: 0;
+  cursor: pointer;
   box-shadow:
     inset 0 0 0 var(--hairline, 1px) var(--ring-color),
     var(--shadow-sm);
@@ -28,8 +29,27 @@
     var(--shadow-sm);
 }
 
+.keys-address-chip:hover:not(:has(.keys-address-latency-action:hover)) {
+  background: color-mix(in srgb, var(--ink-strong) 2.5%, var(--bg-elevated));
+}
+
+.keys-address-chip:hover:not(:has(.keys-address-latency-action:hover))
+  .keys-address-copy-btn {
+  background: color-mix(in srgb, var(--ink-strong) 8%, transparent);
+  color: var(--ink-strong);
+}
+
+.keys-address-latency-action:has(button:disabled) {
+  cursor: not-allowed;
+}
+
 :is(.dark, html[data-theme='dark']) .keys-address-chip {
   background: #161413;
+}
+
+:is(.dark, html[data-theme='dark'])
+  .keys-address-chip:hover:not(:has(.keys-address-latency-action:hover)) {
+  background: #1d1a18;
 }
 
 /* ── Unified Keys Card Shell (.keys-card) ── */

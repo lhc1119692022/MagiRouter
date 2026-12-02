@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -109,7 +116,9 @@ it('renders compact single-line endpoint chips without an outer label, marks the
       name: 'Copy API URL: https://asia.example.com/gateway/v1/',
     })
   )
-  expect(writeText).toHaveBeenCalledWith('https://asia.example.com/gateway/v1/')
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+    'https://asia.example.com/gateway/v1/'
+  )
   expect(
     await within(rows[1]).findByRole('button', { name: 'Copied' })
   ).toBeVisible()
@@ -135,6 +144,169 @@ it('renders compact single-line endpoint chips without an outer label, marks the
     })
   )
   expect(await within(rows[0]).findByText(/\d+ms/)).toBeVisible()
+  expect(writeText).toHaveBeenCalledTimes(1)
+})
+
+it('copies when clicking anywhere on an address chip panel without affecting sibling chips', async () => {
+  const user = userEvent.setup()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+  renderAddresses({
+    server_address: 'https://console.example.com',
+    api_info_enabled: true,
+    api_info: [
+      {
+        route: 'Global',
+        description: 'Worldwide access',
+        url: 'https://api.example.com/v1',
+        color: 'blue',
+      },
+      {
+        route: 'Asia',
+        description: 'Regional access',
+        url: 'https://asia.example.com/gateway/v1/',
+        color: 'green',
+      },
+    ],
+  })
+
+  const rows = within(
+    screen.getByRole('region', { name: 'API Addresses' })
+  ).getAllByRole('listitem')
+
+  await user.click(within(rows[0]).getByText('Global'))
+  expect(writeText).toHaveBeenLastCalledWith('https://api.example.com/v1')
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(
+    await within(rows[0]).findByRole('button', { name: 'Copied' })
+  ).toBeVisible()
+  expect(
+    within(rows[1]).getByRole('button', {
+      name: 'Copy API URL: https://asia.example.com/gateway/v1/',
+    })
+  ).toBeVisible()
+
+  await user.click(within(rows[0]).getByText('Default'))
+  expect(writeText).toHaveBeenCalledTimes(2)
+
+  await user.click(
+    within(rows[1]).getByText('https://asia.example.com/gateway/v1/')
+  )
+  expect(writeText).toHaveBeenLastCalledWith(
+    'https://asia.example.com/gateway/v1/'
+  )
+  expect(writeText).toHaveBeenCalledTimes(3)
+  expect(
+    await within(rows[1]).findByRole('button', { name: 'Copied' })
+  ).toBeVisible()
+
+  await user.click(rows[1])
+  expect(writeText).toHaveBeenLastCalledWith(
+    'https://asia.example.com/gateway/v1/'
+  )
+  expect(writeText).toHaveBeenCalledTimes(4)
+})
+
+it('keeps latency testing isolated from chip copy across idle, testing, and measured states', async () => {
+  let resolveProbe: ((value: Response) => void) | undefined
+  const fetchMock = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolveProbe = resolve
+      })
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const user = userEvent.setup()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+  renderAddresses({
+    api_info_enabled: true,
+    api_info: [
+      {
+        route: 'Global',
+        description: 'Worldwide access',
+        url: 'https://api.example.com/v1',
+        color: 'blue',
+      },
+    ],
+  })
+
+  const [row] = within(
+    screen.getByRole('region', { name: 'API Addresses' })
+  ).getAllByRole('listitem')
+  const latencyButton = within(row).getByRole('button', {
+    name: 'Test latency: https://api.example.com/v1',
+  })
+
+  await user.click(latencyButton)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(writeText).not.toHaveBeenCalled()
+  expect(latencyButton).toBeDisabled()
+
+  // Simulate clicking on the latency button slot while the disabled button has pointer-events-none.
+  if (latencyButton.parentElement) {
+    fireEvent.click(latencyButton.parentElement)
+  }
+  expect(writeText).not.toHaveBeenCalled()
+
+  await act(async () => {
+    resolveProbe?.(new Response(null, { status: 204 }))
+  })
+  expect(await within(row).findByText(/\d+ms/)).toBeVisible()
+
+  await user.click(
+    within(row).getByRole('button', {
+      name: /^Test latency: https:\/\/api\.example\.com\/v1 \(\d+ms\)$/,
+    })
+  )
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(writeText).not.toHaveBeenCalled()
+  expect(
+    within(row).getByRole('button', {
+      name: 'Copy API URL: https://api.example.com/v1',
+    })
+  ).toBeVisible()
+})
+
+it('skips chip copy when the user selects text inside the URL, while the copy button still copies', async () => {
+  const user = userEvent.setup()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+  renderAddresses({
+    api_info_enabled: true,
+    api_info: [
+      {
+        route: 'Global',
+        description: 'Worldwide access',
+        url: 'https://api.example.com/v1',
+        color: 'blue',
+      },
+    ],
+  })
+
+  const [row] = within(
+    screen.getByRole('region', { name: 'API Addresses' })
+  ).getAllByRole('listitem')
+  const urlCode = within(row).getByText('https://api.example.com/v1')
+  const textNode = urlCode.firstChild
+  expect(textNode).not.toBeNull()
+
+  const selectionSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+    isCollapsed: false,
+    anchorNode: textNode,
+    focusNode: textNode,
+    toString: () => 'api.example.com',
+  } as unknown as Selection)
+
+  fireEvent.click(urlCode)
+  expect(writeText).not.toHaveBeenCalled()
+
+  await user.click(
+    within(row).getByRole('button', {
+      name: 'Copy API URL: https://api.example.com/v1',
+    })
+  )
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+    'https://api.example.com/v1'
+  )
+  selectionSpy.mockRestore()
 })
 
 it('marks the endpoint matching server_address as default and shows failed status on probe error', async () => {

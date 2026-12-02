@@ -129,6 +129,61 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 }
 
+func TestCacheGetRandomSatisfiedChannelDoesNotResetRetryOnLastAutoGroup(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	common.RetryTimes = 1
+	const modelName = "auto-last-group-stop-model"
+	createChannelSelectAutoGroupsChannel(t, db, 2301, "vip", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2302, "default", modelName)
+	model.InitChannelCache()
+
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
+
+	retry := 0
+	param := &RetryParam{
+		Ctx:         ctx,
+		TokenGroup:  "auto",
+		ModelName:   modelName,
+		RequestPath: "/v1/chat/completions",
+		Retry:       &retry,
+	}
+
+	// Attempt 0 (vip, retry=0) -> stays in vip
+	ch, group, err := CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Equal(t, 2301, ch.Id)
+	assert.Equal(t, "vip", group)
+	assert.Equal(t, 0, param.GetRetry())
+
+	// Attempt 1 (vip, retry=1 == RetryTimes, next group exists) -> prepares switch to default (resets Retry=0)
+	param.IncreaseRetry()
+	ch, group, err = CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Equal(t, 2301, ch.Id)
+	assert.Equal(t, "vip", group)
+	assert.Equal(t, 0, param.GetRetry(), "should reset retry counter to enter next auto group")
+
+	// Attempt 2 (default, retry=0) -> stays in default
+	param.IncreaseRetry()
+	ch, group, err = CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Equal(t, 2302, ch.Id)
+	assert.Equal(t, "default", group)
+	assert.Equal(t, 0, param.GetRetry())
+
+	// Attempt 3 (default, retry=1 == RetryTimes, LAST group) -> must NOT reset Retry to 0
+	param.IncreaseRetry()
+	ch, group, err = CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Equal(t, 2302, ch.Id)
+	assert.Equal(t, "default", group)
+	assert.Equal(t, 1, param.GetRetry(), "last auto group must not reset retry budget into a nonexistent group")
+}
+
 func TestCacheGetRandomSatisfiedChannelFailsOverAutoGroupWhenPrimaryGroupDegraded(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	channelrouting.ResetForTest()

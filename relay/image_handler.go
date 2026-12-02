@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -74,46 +75,109 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		if newAPIError = requestplugin.PassThrough(c, info, storage); newAPIError != nil {
 			return newAPIError
 		}
-		if !strings.Contains(c.Request.Header.Get("Content-Type"), "multipart/form-data") {
-			counter, countsOwnMember := adaptor.(outboundImageCounter)
-			switch {
-			case countsOwnMember:
-				// The adaptor sends the count in its own member, which only
-				// it can read, so it reads the whole body.
-				var raw []byte
-				raw, err = storage.Bytes()
-				if err == nil {
-					err = common.Unmarshal(raw, &outbound)
+		if strings.Contains(strings.ToLower(c.Request.Header.Get("Content-Type")), "multipart/form-data") {
+			omitFields := []string{"async"}
+			if info.ChannelSetting.DisableImageStream {
+				omitFields = append(omitFields, "stream", "partial_images")
+			}
+			mf := c.Request.MultipartForm
+			needRebuild := info.ChannelSetting.DisableImageStream || (mf != nil && len(mf.Value["async"]) > 0)
+			if needRebuild {
+				if mf == nil {
+					form, parseErr := common.ParseMultipartFormReusable(c)
+					if parseErr != nil {
+						return types.NewErrorWithStatusCode(fmt.Errorf("failed to parse multipart form: %w", parseErr), types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+					}
+					c.Request.MultipartForm = form
+					c.Request.PostForm = url.Values(form.Value)
+					mf = form
+				} else if _, saved := c.Get("_original_multipart_ct"); !saved {
+					c.Set("_original_multipart_ct", c.Request.Header.Get("Content-Type"))
 				}
-				if err == nil {
-					outbound.N, err = counter.OutboundImageCount(raw)
+				rebuiltBody, contentType, rebuildErr := relaycommon.RebuildMultipartBodyExcludingFields(mf, omitFields...)
+				if rebuildErr != nil {
+					return types.NewError(rebuildErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 				}
-			case storage.IsDisk():
-				reader, readErr := storage.NewReader()
+				c.Request.Header.Set("Content-Type", contentType)
+				requestBody = bytes.NewReader(rebuiltBody)
+			} else {
+				if saved, ok := c.Get("_original_multipart_ct"); ok {
+					if savedCT, ok := saved.(string); ok && savedCT != "" {
+						c.Request.Header.Set("Content-Type", savedCT)
+					}
+				}
+				requestBody = common.NewReplayableBodyReader(storage)
+			}
+		} else {
+			stripKeys := []string{"async"}
+			if info.ChannelSetting.DisableImageStream {
+				stripKeys = append(stripKeys, "stream", "partial_images")
+			}
+			shouldStrip := false
+			if fields, fieldErr := common.ReadBodyJSONFields(storage, stripKeys...); fieldErr == nil {
+				for _, field := range fields {
+					if field.Exists() {
+						shouldStrip = true
+						break
+					}
+				}
+			}
+			if shouldStrip {
+				raw, readErr := storage.Bytes()
 				if readErr != nil {
 					return types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 				}
-				err = common.DecodeJsonBody(reader, &outbound)
-				_ = reader.Close()
-			default:
-				var raw []byte
-				raw, err = storage.Bytes()
-				if err == nil {
-					err = common.Unmarshal(raw, &outbound)
+				stripped, _, stripErr := relaycommon.StripTopLevelJSONFields(raw, stripKeys...)
+				if stripErr != nil {
+					return types.NewError(stripErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 				}
-			}
-			if err != nil {
-				return types.NewErrorWithStatusCode(fmt.Errorf("invalid image billing parameters: %w", err), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
-			validateQuantity = true
-			if common.DebugEnabled {
-				if raw, readErr := storage.Bytes(); readErr == nil {
-					logger.LogDebug(c, "image request body: %s", raw)
+				jsonData = stripped
+			} else {
+				counter, countsOwnMember := adaptor.(outboundImageCounter)
+				switch {
+				case countsOwnMember:
+					// The adaptor sends the count in its own member, which only
+					// it can read, so it reads the whole body.
+					var raw []byte
+					raw, err = storage.Bytes()
+					if err == nil {
+						err = common.Unmarshal(raw, &outbound)
+					}
+					if err == nil {
+						outbound.N, err = counter.OutboundImageCount(raw)
+					}
+				case storage.IsDisk():
+					reader, readErr := storage.NewReader()
+					if readErr != nil {
+						return types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+					}
+					err = common.DecodeJsonBody(reader, &outbound)
+					_ = reader.Close()
+				default:
+					var raw []byte
+					raw, err = storage.Bytes()
+					if err == nil {
+						err = common.Unmarshal(raw, &outbound)
+					}
 				}
+				if err != nil {
+					return types.NewErrorWithStatusCode(fmt.Errorf("invalid image billing parameters: %w", err), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+				}
+				validateQuantity = true
+				if common.DebugEnabled {
+					if raw, readErr := storage.Bytes(); readErr == nil {
+						logger.LogDebug(c, "image request body: %s", raw)
+					}
+				}
+				requestBody = common.NewReplayableBodyReader(storage)
 			}
 		}
-		requestBody = common.NewReplayableBodyReader(storage)
 	} else {
+		if info.ChannelSetting.DisableImageStream {
+			request.Stream = nil
+			request.PartialImages = nil
+		}
+		delete(request.Extra, "async")
 		convertedRequest, err := adaptor.ConvertImageRequest(c, info, *request)
 		if err != nil {
 			// An adaptor that already classified its rejection (status code

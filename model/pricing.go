@@ -36,6 +36,7 @@ type Pricing struct {
 	Description            string                               `json:"description,omitempty"`
 	Icon                   string                               `json:"icon,omitempty"`
 	Tags                   string                               `json:"tags,omitempty"`
+	ImageDeliveryMode      string                               `json:"image_delivery_mode,omitempty"`
 	VendorID               int                                  `json:"vendor_id,omitempty"`
 	CreatedTime            int64                                `json:"created_time,omitempty"`
 	QuotaType              int                                  `json:"quota_type"`
@@ -394,6 +395,7 @@ func updatePricing() {
 			pricing.Description = meta.Description
 			pricing.Icon = meta.Icon
 			pricing.Tags = meta.Tags
+			pricing.ImageDeliveryMode = meta.ImageDeliveryMode
 			pricing.VendorID = meta.VendorID
 			pricing.CreatedTime = meta.CreatedTime
 		}

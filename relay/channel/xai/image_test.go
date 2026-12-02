@@ -3,9 +3,11 @@ package xai
 import (
 	"bytes"
 	"encoding/base64"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -253,4 +255,60 @@ func TestConvertImageRequest_ValidationErrors(t *testing.T) {
 			require.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+}
+
+func TestXAIDoResponseStreamsImageJSONAsSSE(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	adaptor := &Adaptor{}
+
+	for _, relayMode := range []int{constant.RelayModeImagesGenerations, constant.RelayModeImagesEdits} {
+		t.Run("streaming wraps JSON response as SSE", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"created":1730000001,"data":[{"url":"https://cdn.example/xai.png","revised_prompt":"a glowing fox"}]}`)),
+			}
+			info := &relaycommon.RelayInfo{
+				RelayMode:   relayMode,
+				IsStream:    true,
+				ChannelMeta: &relaycommon.ChannelMeta{},
+			}
+
+			_, apiErr := adaptor.DoResponse(c, resp, info)
+			require.Nil(t, apiErr)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+			body := rec.Body.String()
+			require.Contains(t, body, "event: image_generation.completed")
+			require.Contains(t, body, `"url":"https://cdn.example/xai.png"`)
+			require.Contains(t, body, "data: [DONE]")
+		})
+	}
+
+	t.Run("non-streaming keeps JSON response", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+
+		resp := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"created":1730000001,"data":[{"url":"https://cdn.example/xai.png"}]}`)),
+		}
+		info := &relaycommon.RelayInfo{
+			RelayMode:   constant.RelayModeImagesGenerations,
+			IsStream:    false,
+			ChannelMeta: &relaycommon.ChannelMeta{},
+		}
+
+		_, apiErr := adaptor.DoResponse(c, resp, info)
+		require.Nil(t, apiErr)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), `"url":"https://cdn.example/xai.png"`)
+		require.NotContains(t, rec.Body.String(), "data: [DONE]")
+	})
 }

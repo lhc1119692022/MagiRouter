@@ -47,9 +47,10 @@ import (
 )
 
 type testResult struct {
-	context     *gin.Context
-	localErr    error
-	newAPIError *types.NewAPIError
+	context           *gin.Context
+	localErr          error
+	newAPIError       *types.NewAPIError
+	upstreamAttempted bool
 }
 
 func baseModelNameForProtocol(modelName string) string {
@@ -568,9 +569,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
 		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			context:           c,
+			localErr:          err,
+			newAPIError:       types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			upstreamAttempted: true,
 		}
 	}
 	var httpResp *http.Response
@@ -589,42 +591,47 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				err,
 			))
 			return testResult{
-				context:     c,
-				localErr:    err,
-				newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
+				context:           c,
+				localErr:          err,
+				newAPIError:       types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
+				upstreamAttempted: true,
 			}
 		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
 	if respErr != nil {
 		return testResult{
-			context:     c,
-			localErr:    respErr,
-			newAPIError: respErr,
+			context:           c,
+			localErr:          respErr,
+			newAPIError:       respErr,
+			upstreamAttempted: true,
 		}
 	}
 	usage, usageErr := coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
 	if usageErr != nil {
 		return testResult{
-			context:     c,
-			localErr:    usageErr,
-			newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			context:           c,
+			localErr:          usageErr,
+			newAPIError:       types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			upstreamAttempted: true,
 		}
 	}
 	result := w.Result()
 	respBody, err := readTestResponseBody(result.Body, isStream)
 	if err != nil {
 		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
+			context:           c,
+			localErr:          err,
+			newAPIError:       types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError),
+			upstreamAttempted: true,
 		}
 	}
 	if bodyErr := validateTestResponseBody(respBody, isStream); bodyErr != nil {
 		return testResult{
-			context:     c,
-			localErr:    bodyErr,
-			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			context:           c,
+			localErr:          bodyErr,
+			newAPIError:       types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+			upstreamAttempted: true,
 		}
 	}
 	info.SetEstimatePromptTokens(usage.PromptTokens)
@@ -649,9 +656,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	})
 	common.SysLog(common.LogText("testing channel #%d, response: \n%s", channel.Id, string(respBody)))
 	return testResult{
-		context:     c,
-		localErr:    nil,
-		newAPIError: nil,
+		context:           c,
+		localErr:          nil,
+		newAPIError:       nil,
+		upstreamAttempted: true,
 	}
 }
 
@@ -1227,15 +1235,109 @@ func TestChannel(c *gin.Context) {
 // channelTestSummary records the outcome of one channel test cycle so the
 // system task can persist a per-run result for history.
 type channelTestSummary struct {
-	Tested    int `json:"tested"`
-	Succeeded int `json:"succeeded"`
-	Failed    int `json:"failed"`
-	Disabled  int `json:"disabled"`
-	Enabled   int `json:"enabled"`
+	Tested             int `json:"tested"`
+	Succeeded          int `json:"succeeded"`
+	Failed             int `json:"failed"`
+	Disabled           int `json:"disabled"`
+	Enabled            int `json:"enabled"`
+	PartialModelFailed int `json:"partial_model_failed,omitempty"`
+}
+
+type channelModelProbeOutcome struct {
+	model            string
+	result           testResult
+	milliseconds     int64
+	newAPIError      *types.NewAPIError
+	shouldBanChannel bool
 }
 
 func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, disableThreshold int64) channelTestSummary {
 	return testChannelForHealthCheckWithOptions(ctx, channel, testUserID, allowDisable, recordRecoveryBackoff, disableThreshold, false, nil)
+}
+
+func probeChannelModelForHealthCheck(
+	ctx context.Context,
+	channel *model.Channel,
+	testUserID int,
+	modelName string,
+	isChannelEnabled bool,
+	allowDisable bool,
+	disableThreshold int64,
+) channelModelProbeOutcome {
+	tik := time.Now()
+	result := testChannel(ctx, channel, testUserID, modelName, "", shouldUseStreamForAutomaticChannelTest(channel, modelName))
+	milliseconds := time.Since(tik).Milliseconds()
+	shouldBanChannel := false
+	newAPIError := result.newAPIError
+	if newAPIError != nil {
+		shouldBanChannel = service.ShouldDisableChannel(result.newAPIError)
+	}
+	if isChannelEnabled && allowDisable && common.AutomaticDisableChannelEnabled && !shouldBanChannel {
+		if milliseconds > disableThreshold {
+			err := errors.New(i18n.Translate("", i18n.MsgChannelResponseTimeExceeded, map[string]any{
+				"Seconds":   fmt.Sprintf("%.2f", float64(milliseconds)/1000.0),
+				"Threshold": fmt.Sprintf("%.2f", float64(disableThreshold)/1000.0),
+			}))
+			newAPIError = types.NewOpenAIError(err, types.ErrorCodeChannelResponseTimeExceeded, http.StatusRequestTimeout)
+			shouldBanChannel = true
+		}
+	}
+	return channelModelProbeOutcome{
+		model:            modelName,
+		result:           result,
+		milliseconds:     milliseconds,
+		newAPIError:      newAPIError,
+		shouldBanChannel: shouldBanChannel,
+	}
+}
+
+func recordPartialModelProbeFailureLogs(channel *model.Channel, testUserID int, failed []channelModelProbeOutcome, succeededCount int) {
+	if channel == nil || len(failed) == 0 {
+		return
+	}
+	total := len(failed) + succeededCount
+	failedSummaries := make([]string, 0, len(failed))
+	for _, item := range failed {
+		reason := "unknown error"
+		if item.newAPIError != nil {
+			upstreamURLs := common.UpstreamAddresses(item.result.context)
+			reason = common.LocalLogPreview(item.newAPIError.MaskSensitiveErrorWithStatusCode(upstreamURLs...))
+		}
+		failedSummaries = append(failedSummaries, fmt.Sprintf("%s (%s)", item.model, reason))
+		if constant.ErrorLogEnabled && item.result.context != nil && model.LOG_DB != nil && item.newAPIError != nil {
+			upstreamURLs := common.UpstreamAddresses(item.result.context)
+			masked := item.newAPIError.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
+			content := fmt.Sprintf("Model test partial failure (%d/%d models ok): %s", succeededCount, total, masked)
+			other := model.NewLogOther()
+			other.SetPublic("status_code", item.newAPIError.StatusCode)
+			other.SetPublic("error_code", string(item.newAPIError.GetErrorCode()))
+			other.SetAdmin("partial_model_failure", true)
+			other.SetAdmin("succeeded_models", succeededCount)
+			other.SetAdmin("failed_models", len(failed))
+			userGroup := item.result.context.GetString("group")
+			model.RecordErrorLog(
+				item.result.context,
+				testUserID,
+				channel.Id,
+				item.model,
+				"Model test",
+				content,
+				0,
+				int(item.milliseconds/1000),
+				shouldUseStreamForAutomaticChannelTest(channel, item.model),
+				userGroup,
+				other,
+			)
+		}
+	}
+	common.SysError(common.LogText(
+		"channel #%d (%s) partial model probe failure: %d/%d models ok, failed=[%s]; keeping channel enabled",
+		channel.Id,
+		channel.Name,
+		succeededCount,
+		total,
+		strings.Join(failedSummaries, "; "),
+	))
 }
 
 func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Channel, testUserID int, allowDisable bool, recordRecoveryBackoff bool, disableThreshold int64, automaticOnly bool, capabilityHints map[string]model.ModelCapabilityHint) channelTestSummary {
@@ -1267,68 +1369,172 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 	}
 	defer releaseChannelHealthCheckSlot(channel.Id, chosenModel)
 	tik := time.Now()
-	result := testChannel(ctx, channel, testUserID, chosenModel, "", shouldUseStreamForAutomaticChannelTest(channel, chosenModel))
-	milliseconds := time.Since(tik).Milliseconds()
+	first := probeChannelModelForHealthCheck(ctx, channel, testUserID, chosenModel, isChannelEnabled, allowDisable, disableThreshold)
 	if ctx.Err() != nil {
 		return summary
 	}
 
 	summary.Tested++
 
-	shouldBanChannel := false
-	newAPIError := result.newAPIError
-	if newAPIError != nil {
-		shouldBanChannel = service.ShouldDisableChannel(result.newAPIError)
-	}
-
-	if isChannelEnabled && allowDisable && common.AutomaticDisableChannelEnabled && !shouldBanChannel {
-		if milliseconds > disableThreshold {
-			// The reason is stored with the channel and sent in the disable
-			// notice; no request states a language here.
-			err := errors.New(i18n.Translate("", i18n.MsgChannelResponseTimeExceeded, map[string]any{
-				"Seconds":   fmt.Sprintf("%.2f", float64(milliseconds)/1000.0),
-				"Threshold": fmt.Sprintf("%.2f", float64(disableThreshold)/1000.0),
-			}))
-			newAPIError = types.NewOpenAIError(err, types.ErrorCodeChannelResponseTimeExceeded, http.StatusRequestTimeout)
-			shouldBanChannel = true
-		}
-	}
-
-	if newAPIError == nil {
+	if first.newAPIError == nil {
 		summary.Succeeded++
 		resetKey := ""
 		if channel.ChannelInfo.IsMultiKey {
-			resetKey = common.GetContextKeyString(result.context, constant.ContextKeyChannelKey)
+			resetKey = common.GetContextKeyString(first.result.context, constant.ContextKeyChannelKey)
 		}
 		service.ResetChannelFailureCount(channel.Id, resetKey)
 		channelrouting.ClearSoftDemotion(channel.Id)
-	} else {
-		summary.Failed++
+		if first.result.localErr == nil && first.result.upstreamAttempted {
+			groups := channel.GetGroups()
+			perfmetrics.RecordChannelProbe(groups, perfmetrics.ProbeSample{
+				Timestamp: time.Now().Unix(),
+				Model:     first.model,
+				Success:   true,
+				LatencyMs: first.milliseconds,
+			})
+			if automaticOnly && isChannelEnabled {
+				perfmetrics.RecordConnectivityProbe(groups, first.model, true, first.milliseconds)
+			}
+		}
+		if first.result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(nil, channel.Status) {
+			service.EnableChannel(channel.Id, common.GetContextKeyString(first.result.context, constant.ContextKeyChannelKey), channel.Name)
+			summary.Enabled++
+		}
+		recordedMs := first.milliseconds
+		if channel.ResponseTime > 0 {
+			recordedMs = int64(math.Round(0.5*float64(first.milliseconds) + 0.5*float64(channel.ResponseTime)))
+		}
+		channel.UpdateResponseTime(recordedMs)
+		return summary
 	}
 
-	if result.localErr == nil && (isChannelEnabled || newAPIError == nil) {
-		perfmetrics.RecordChannelProbe(channel.GetGroups(), perfmetrics.ProbeSample{
+	// The initially selected model failed. Probe all remaining eligible models
+	// on this channel to distinguish an isolated model error from a channel-wide
+	// outage before taking any disable or backoff action.
+	failedOutcomes := []channelModelProbeOutcome{first}
+	succeededOutcomes := make([]channelModelProbeOutcome, 0)
+	fallbackModels := collectChannelFallbackTestModels(
+		channel,
+		chosenModel,
+		monitorSetting.ChannelTestExcludeModels,
+		automaticOnly,
+		capabilityHints,
+	)
+	for _, fallbackModel := range fallbackModels {
+		if ctx.Err() != nil {
+			return summary
+		}
+		if common.RequestInterval > 0 {
+			select {
+			case <-ctx.Done():
+				return summary
+			case <-time.After(common.RequestInterval):
+			}
+		}
+		outcome := probeChannelModelForHealthCheck(ctx, channel, testUserID, fallbackModel, isChannelEnabled, allowDisable, disableThreshold)
+		if ctx.Err() != nil {
+			return summary
+		}
+		if outcome.newAPIError == nil && outcome.result.localErr == nil {
+			succeededOutcomes = append(succeededOutcomes, outcome)
+		} else {
+			failedOutcomes = append(failedOutcomes, outcome)
+		}
+	}
+
+	if len(succeededOutcomes) > 0 {
+		summary.Succeeded++
+		summary.PartialModelFailed++
+		primarySuccess := succeededOutcomes[0]
+		resetKey := ""
+		if channel.ChannelInfo.IsMultiKey {
+			resetKey = common.GetContextKeyString(primarySuccess.result.context, constant.ContextKeyChannelKey)
+		}
+		service.ResetChannelFailureCount(channel.Id, resetKey)
+		channelrouting.ClearSoftDemotion(channel.Id)
+
+		groups := channel.GetGroups()
+		nowUnix := time.Now().Unix()
+		if isChannelEnabled {
+			for _, item := range failedOutcomes {
+				if !item.result.upstreamAttempted {
+					continue
+				}
+				perfmetrics.RecordChannelProbe(groups, perfmetrics.ProbeSample{
+					Timestamp: nowUnix,
+					Model:     item.model,
+					Success:   false,
+					LatencyMs: item.milliseconds,
+				})
+				if automaticOnly {
+					perfmetrics.RecordConnectivityProbe(groups, item.model, false, item.milliseconds)
+				}
+			}
+		}
+		var totalSuccessMs int64
+		for _, item := range succeededOutcomes {
+			totalSuccessMs += item.milliseconds
+			if item.result.localErr == nil && item.result.upstreamAttempted {
+				perfmetrics.RecordChannelProbe(groups, perfmetrics.ProbeSample{
+					Timestamp: nowUnix,
+					Model:     item.model,
+					Success:   true,
+					LatencyMs: item.milliseconds,
+				})
+				if automaticOnly && isChannelEnabled {
+					perfmetrics.RecordConnectivityProbe(groups, item.model, true, item.milliseconds)
+				}
+			}
+		}
+		if primarySuccess.result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(nil, channel.Status) {
+			service.EnableChannel(channel.Id, resetKey, channel.Name)
+			summary.Enabled++
+		}
+		avgMs := totalSuccessMs / int64(len(succeededOutcomes))
+		recordedMs := avgMs
+		if channel.ResponseTime > 0 {
+			recordedMs = int64(math.Round(0.5*float64(avgMs) + 0.5*float64(channel.ResponseTime)))
+		}
+		channel.UpdateResponseTime(recordedMs)
+		recordPartialModelProbeFailureLogs(channel, testUserID, failedOutcomes, len(succeededOutcomes))
+		return summary
+	}
+
+	summary.Failed++
+	representative := first
+	if !representative.shouldBanChannel {
+		for _, item := range failedOutcomes[1:] {
+			if item.shouldBanChannel {
+				representative = item
+				break
+			}
+		}
+	}
+
+	if representative.result.upstreamAttempted && isChannelEnabled {
+		groups := channel.GetGroups()
+		perfmetrics.RecordChannelProbe(groups, perfmetrics.ProbeSample{
 			Timestamp: time.Now().Unix(),
-			Model:     chosenModel,
-			Success:   newAPIError == nil,
-			LatencyMs: milliseconds,
+			Model:     representative.model,
+			Success:   false,
+			LatencyMs: representative.milliseconds,
 		})
+		if automaticOnly {
+			perfmetrics.RecordConnectivityProbe(groups, representative.model, false, representative.milliseconds)
+		}
 	}
 
-	if allowDisable && isChannelEnabled && newAPIError != nil && channel.GetAutoBan() {
-		channelErr := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan())
-		if shouldBanChannel {
-			processChannelError(result.context, channelErr, newAPIError, nil)
+	if allowDisable && isChannelEnabled && representative.newAPIError != nil && channel.GetAutoBan() {
+		channelErr := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(representative.result.context, constant.ContextKeyChannelKey), channel.GetAutoBan())
+		if representative.shouldBanChannel {
+			processChannelError(representative.result.context, channelErr, representative.newAPIError, nil)
 			summary.Disabled++
-		} else if service.HandleChannelErrorAndReportDisable(result.context, channelErr, newAPIError) {
+		} else if service.HandleChannelErrorAndReportDisable(representative.result.context, channelErr, representative.newAPIError) {
 			summary.Disabled++
 		}
 	}
 
-	if result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(newAPIError, channel.Status) {
-		service.EnableChannel(channel.Id, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.Name)
-		summary.Enabled++
-	} else if recordRecoveryBackoff && channel.Status == common.ChannelStatusAutoDisabled && newAPIError != nil {
+	if recordRecoveryBackoff && channel.Status == common.ChannelStatusAutoDisabled && representative.newAPIError != nil {
 		nextFailCount := int(otherInfoInt64(channel.GetOtherInfo(), model.ChannelOtherInfoRecoveryFailCount)) + 1
 		delaySeconds := computeRecoveryBackoffDelaySeconds(nextFailCount, monitorSetting.AutoTestChannelMinutes, monitorSetting.RecoveryBackoffMaxMinutes)
 		if delaySeconds > 0 {
@@ -1338,15 +1544,7 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 		}
 	}
 
-	if newAPIError == nil {
-		recordedMs := milliseconds
-		if channel.ResponseTime > 0 {
-			recordedMs = int64(math.Round(0.5*float64(milliseconds) + 0.5*float64(channel.ResponseTime)))
-		}
-		channel.UpdateResponseTime(recordedMs)
-	} else {
-		channel.UpdateTestTimeOnly()
-	}
+	channel.UpdateTestTimeOnly()
 	return summary
 }
 
@@ -1509,6 +1707,7 @@ func runChannelTestWorkers(
 		summary.Failed += result.Failed
 		summary.Disabled += result.Disabled
 		summary.Enabled += result.Enabled
+		summary.PartialModelFailed += result.PartialModelFailed
 		processed++
 		if report != nil && ctx.Err() == nil {
 			report(processed, total)
@@ -1638,6 +1837,9 @@ func selectChannelsForAutomaticTestWithPassiveFallback(channels []*model.Channel
 			continue
 		}
 		lastVerified := max(channel.TestTime, perfmetrics.GetChannelLastTrafficTime(channel.Id))
+		if lastVerified <= 0 && channel.CreatedTime > 0 {
+			lastVerified = channel.CreatedTime
+		}
 		if lastVerified <= 0 || nowUnix-lastVerified >= fallbackSeconds {
 			selected = append(selected, channel)
 		}
@@ -1727,9 +1929,9 @@ func isModelEligibleForAutomaticChannelTest(modelName string, customKeywords []s
 	return perfmetrics.IsTextCapabilityModel(trimmed, hint.Tags, hint.Endpoints)
 }
 
-func selectAutomaticChannelTestModel(channel *model.Channel, strategy string, excludeRaw string, hints map[string]model.ModelCapabilityHint) (string, bool) {
+func collectAutomaticChannelTestModels(channel *model.Channel, excludeRaw string, hints map[string]model.ModelCapabilityHint) []string {
 	if channel == nil {
-		return "", false
+		return nil
 	}
 	customExcludes := operation_setting.ParseChannelTestExcludeKeywords(excludeRaw)
 	rawModels := channel.GetModels()
@@ -1744,6 +1946,48 @@ func selectAutomaticChannelTestModel(channel *model.Channel, strategy string, ex
 		}
 		candidates = append(candidates, candidate)
 	}
+	return candidates
+}
+
+func collectChannelFallbackTestModels(channel *model.Channel, failedModel string, excludeRaw string, automaticOnly bool, hints map[string]model.ModelCapabilityHint) []string {
+	if channel == nil {
+		return nil
+	}
+	var candidates []string
+	if automaticOnly {
+		candidates = collectAutomaticChannelTestModels(channel, excludeRaw, hints)
+	} else {
+		customExcludes := operation_setting.ParseChannelTestExcludeKeywords(excludeRaw)
+		rawModels := channel.GetModels()
+		candidates = make([]string, 0, len(rawModels))
+		for _, raw := range rawModels {
+			candidate := strings.TrimSpace(raw)
+			if candidate == "" || slices.Contains(candidates, candidate) {
+				continue
+			}
+			if shouldExcludeFromRandomChannelTest(candidate, customExcludes) {
+				continue
+			}
+			candidates = append(candidates, candidate)
+		}
+	}
+	trimmedFailed := strings.TrimSpace(failedModel)
+	remaining := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == trimmedFailed {
+			continue
+		}
+		remaining = append(remaining, candidate)
+	}
+	return remaining
+}
+
+func selectAutomaticChannelTestModel(channel *model.Channel, strategy string, excludeRaw string, hints map[string]model.ModelCapabilityHint) (string, bool) {
+	if channel == nil {
+		return "", false
+	}
+	customExcludes := operation_setting.ParseChannelTestExcludeKeywords(excludeRaw)
+	candidates := collectAutomaticChannelTestModels(channel, excludeRaw, hints)
 	if operation_setting.NormalizeChannelTestModelStrategy(strategy) == operation_setting.ChannelTestModelStrategyRandom {
 		if len(candidates) > 0 {
 			return candidates[rand.IntN(len(candidates))], true

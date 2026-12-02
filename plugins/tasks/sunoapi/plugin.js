@@ -9,7 +9,7 @@ export const meta = {
     en: "SunoAPI project music and lyrics generation",
     zh: "SunoAPI 项目 音乐与歌词生成",
   },
-  version: "1.1.0",
+  version: "1.2.0",
   author: { name: "QuantumNous" },
   channelTypes: [36],
   models: ["suno_music", "suno_lyrics"],
@@ -39,7 +39,51 @@ export const meta = {
 };
 
 function trimmed(value) {
-  return String(value || "").trim();
+  return String(value === undefined || value === null ? "" : value).trim();
+}
+
+function isCustomSunoModel(model) {
+  const normalized = trimmed(model).toLowerCase();
+  return Boolean(normalized) && normalized !== "suno_music" && normalized !== "suno_lyrics";
+}
+
+function isSuccessCode(code) {
+  return code === "success" || code === 0 || code === "0" || code === 200 || code === "200" || code === true;
+}
+
+function normalizeStatus(status) {
+  const raw = trimmed(status).toUpperCase();
+  if (raw === "FIRST_SUCCESS" || raw === "STREAMING" || raw === "PROCESSING" || raw === "RUNNING") {
+    return "IN_PROGRESS";
+  }
+  if (raw === "COMPLETE" || raw === "COMPLETED" || raw === "SUCCEEDED") {
+    return "SUCCESS";
+  }
+  if (raw === "FAILED" || raw === "ERROR") {
+    return "FAILURE";
+  }
+  return raw;
+}
+
+function normalizeSongList(value) {
+  let current = value;
+  if (current && typeof current === "object" && !Array.isArray(current) && current.data && typeof current.data === "object" && current.data.task_id && Object.prototype.hasOwnProperty.call(current.data, "data")) {
+    current = current.data.data;
+  }
+  if (Array.isArray(current)) return current;
+  if (!current || typeof current !== "object") return [];
+  if (Array.isArray(current.clips)) return current.clips;
+  if (current.clips && typeof current.clips === "object") {
+    return Object.keys(current.clips).map(function (key) {
+      const entry = current.clips[key];
+      if (entry && typeof entry === "object" && !trimmed(entry.id)) {
+        return Object.assign({ id: key }, entry);
+      }
+      return entry;
+    });
+  }
+  if (Array.isArray(current.data)) return current.data;
+  return [current];
 }
 
 function responsesText(req) {
@@ -79,9 +123,11 @@ function decodeNativeSubmit(ctx) {
   if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");
   const action = actionName(ctx);
   if (action !== "MUSIC" && action !== "LYRICS") throw new Error("invalid_action");
+  const body = ctx.body.value && typeof ctx.body.value === "object" && !Array.isArray(ctx.body.value) ? ctx.body.value : {};
+  const explicitModel = trimmed(body.model);
   return {
     kind: "submit",
-    model: action === "MUSIC" ? "suno_music" : "suno_lyrics",
+    model: explicitModel || (action === "MUSIC" ? "suno_music" : "suno_lyrics"),
     action: action,
     requestBody: ctx.body.value,
   };
@@ -95,8 +141,31 @@ function decodeNativeBatch(ctx) {
 
 function validateAndNormalize(ctx) {
   const body = Object.assign({}, ctx.requestBody || {});
-  if (body.make_instrumental === undefined) body.make_instrumental = false;
   const action = actionName(ctx);
+  const upstreamModel = trimmed(ctx.upstreamModel || ctx.model || body.model);
+  if (isCustomSunoModel(upstreamModel)) {
+    body.model = upstreamModel;
+    if (action === "MUSIC") {
+      if (body.instrumental === undefined) {
+        if (body.make_instrumental !== undefined) {
+          body.instrumental = Boolean(body.make_instrumental);
+          delete body.make_instrumental;
+        } else {
+          body.instrumental = false;
+        }
+      }
+      if (!trimmed(body.prompt) && trimmed(body.gpt_description_prompt)) {
+        body.prompt = trimmed(body.gpt_description_prompt);
+      }
+      return { action: action, pathAction: "music", body: body };
+    }
+    if (action === "LYRICS") {
+      if (!trimmed(body.prompt)) throw new Error("prompt_empty");
+      return { action: action, pathAction: "lyrics", body: body };
+    }
+    throw new Error("invalid_action");
+  }
+  if (body.make_instrumental === undefined) body.make_instrumental = false;
   if (action === "MUSIC") {
     if (!body.mv) body.mv = "chirp-v3-0";
   } else if (action === "LYRICS") {
@@ -104,7 +173,7 @@ function validateAndNormalize(ctx) {
   } else {
     throw new Error("invalid_action");
   }
-  return { action: action, body: body };
+  return { action: action, pathAction: action, body: body };
 }
 
 export function buildSubmitRequest(ctx) {
@@ -114,7 +183,7 @@ export function buildSubmitRequest(ctx) {
   if (typeof incoming["Content-Type"] === "string" && incoming["Content-Type"]) headers["Content-Type"] = incoming["Content-Type"];
   if (typeof incoming.Accept === "string" && incoming.Accept) headers.Accept = incoming.Accept;
   return {
-    url: ctx.baseUrl + "/suno/submit/" + normalized.action,
+    url: ctx.baseUrl + "/suno/submit/" + normalized.pathAction,
     method: "POST",
     headers: headers,
     body: normalized.body,
@@ -124,13 +193,21 @@ export function buildSubmitRequest(ctx) {
 
 export function parseSubmitResponse(ctx, resp) {
   const body = resp.body || {};
-  if (body.code !== "success") throw new Error(String(body.message || ""));
-  if (!body.data) throw new Error("task_id is empty");
+  if (Object.prototype.hasOwnProperty.call(body, "code") && !isSuccessCode(body.code)) {
+    throw new Error(String(body.message || body.code || ""));
+  }
+  const taskId =
+    typeof body.data === "string"
+      ? trimmed(body.data)
+      : body.data && typeof body.data === "object"
+        ? trimmed(body.data.task_id || body.data.id)
+        : trimmed(body.task_id || body.id);
+  if (!taskId) throw new Error("task_id is empty");
   // The native create presenter runs after persistence, so retaining the
   // acknowledgement message is required to preserve Suno's submit envelope.
   // The first pre-poll status view therefore contains this temporary message;
   // the first provider poll replaces task.data with the normal Suno payload.
-  return { taskId: body.data, taskData: { message: String(body.message || "") } };
+  return { taskId: taskId, taskData: { message: String(body.message || "") } };
 }
 
 export function extractUsage(ctx) {
@@ -141,12 +218,25 @@ export function extractUsage(ctx) {
 }
 
 export function buildBatchQueryRequest(ctx, tasks) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  if (list.length === 1) {
+    const first = list[0] || {};
+    const firstModel = trimmed(first.upstreamModel || first.model || ctx.upstreamModel || ctx.model);
+    const firstId = trimmed(first.taskId || ctx.taskId);
+    if (isCustomSunoModel(firstModel) && firstId) {
+      return {
+        url: ctx.baseUrl + "/suno/fetch/" + encodeURIComponent(firstId),
+        method: "GET",
+        headers: { Authorization: "Bearer " + ctx.apiKey },
+      };
+    }
+  }
   return {
     url: ctx.baseUrl + "/suno/fetch",
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + ctx.apiKey },
     body: {
-      ids: (tasks || []).map(function (task) {
+      ids: list.map(function (task) {
         return task.taskId;
       }),
     },
@@ -156,17 +246,44 @@ export function buildBatchQueryRequest(ctx, tasks) {
 // Required v1 per-task hooks remain defined for contract compatibility. Suno's
 // host polling path uses the batch hooks below.
 export function buildQueryRequest(ctx) {
+  const model = trimmed(ctx.upstreamModel || ctx.model);
+  const taskId = trimmed(ctx.taskId);
+  if (isCustomSunoModel(model) && taskId) {
+    return {
+      url: ctx.baseUrl + "/suno/fetch/" + encodeURIComponent(taskId),
+      method: "GET",
+      headers: { Authorization: "Bearer " + ctx.apiKey },
+    };
+  }
   return buildBatchQueryRequest(ctx, [ctx]);
 }
 
 export function parseBatchResult(ctx, body) {
-  if (body.code !== "success") throw new Error(String(body.message || ""));
-  return (body.data || []).map(function (item) {
+  if (body && Object.prototype.hasOwnProperty.call(body, "code") && !isSuccessCode(body.code)) {
+    throw new Error(String(body.message || body.code || ""));
+  }
+  const rawData = body && body.data !== undefined ? body.data : body;
+  const items = Array.isArray(rawData) ? rawData : rawData && typeof rawData === "object" ? [rawData] : [];
+  const fallbackTaskId =
+    items.length === 1
+      ? trimmed(
+          ctx && ctx.taskId
+            ? ctx.taskId
+            : ctx && Array.isArray(ctx.tasks) && ctx.tasks.length === 1
+              ? ctx.tasks[0].taskId
+              : ""
+        )
+      : "";
+  return items.map(function (item) {
+    if (!item || typeof item !== "object") {
+      return { taskId: "", action: "", status: "UNKNOWN", reason: "", submitTime: 0, startTime: 0, finishTime: 0, data: null };
+    }
     return {
-      taskId: item.task_id || "",
+      taskId: trimmed(item.task_id || item.id || fallbackTaskId),
       action: item.action || "",
-      status: item.status || "",
-      reason: item.fail_reason || "",
+      status: normalizeStatus(item.status),
+      progress: trimmed(item.progress || ""),
+      reason: item.fail_reason || item.reason || "",
       submitTime: item.submit_time || 0,
       startTime: item.start_time || 0,
       finishTime: item.finish_time || 0,
@@ -176,21 +293,25 @@ export function parseBatchResult(ctx, body) {
 }
 
 export function parseTaskResult(ctx, body) {
-  const results = parseBatchResult(ctx, { code: 200, data: [body] });
+  const envelope = body && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "code") ? body : { code: "success", data: [body] };
+  const results = parseBatchResult(ctx, envelope);
   return results.length ? results[0] : { status: "UNKNOWN" };
 }
 
 function artifactData(ctx) {
-  const data = (ctx && ctx.data) || [];
-  if (data.data && typeof data.data === "object" && data.data.task_id && Object.prototype.hasOwnProperty.call(data.data, "data")) {
-    const nested = data.data.data;
-    return Array.isArray(nested) ? nested : nested && typeof nested === "object" ? [nested] : [];
-  }
-  return Array.isArray(data) ? data : data && typeof data === "object" ? [data] : [];
+  return normalizeSongList(ctx && ctx.data);
 }
 
 function artifactKey(type, song) {
   return type + "-" + utils.hmacSHA256(String(song.id), "new-api:suno:artifact-key");
+}
+
+function songAudioUrl(song) {
+  return trimmed(song && (song.audio_url || song.result_url));
+}
+
+function songCoverUrl(song) {
+  return trimmed(song && (song.image_url || song.image_large_url));
 }
 
 export function listArtifacts(task) {
@@ -198,10 +319,10 @@ export function listArtifacts(task) {
   const artifacts = [];
   for (const song of artifactData(task)) {
     if (!song || !String(song.id || "").trim()) continue;
-    if (String(song.audio_url || "").trim()) {
+    if (songAudioUrl(song)) {
       artifacts.push({ key: artifactKey("audio", song), type: "audio", mimeType: "audio/mpeg" });
     }
-    if (String(song.image_url || "").trim()) {
+    if (songCoverUrl(song)) {
       artifacts.push({ key: artifactKey("cover", song), type: "image" });
     }
   }
@@ -215,17 +336,17 @@ export function buildContentRequest(ctx) {
   });
   if (!song) throw new Error("artifact_not_found");
   let url = "";
-  if (artifactKey("audio", song) === ctx.artifactKey) url = String(song.audio_url || "").trim();
-  if (artifactKey("cover", song) === ctx.artifactKey) url = String(song.image_url || "").trim();
+  if (artifactKey("audio", song) === ctx.artifactKey) url = songAudioUrl(song);
+  if (artifactKey("cover", song) === ctx.artifactKey) url = songCoverUrl(song);
   if (!url) throw new Error("artifact_not_found");
   return { url: url, method: ctx.clientRequest.method, credentialless: true };
 }
 
 export function extractUsageOnComplete(task, taskResult, body) {
-  const values = Array.isArray(body) ? body : body && typeof body === "object" ? [body] : [];
+  const values = normalizeSongList(body);
   if (values.length === 0) return {};
   const music = values.some(function (item) {
-    return item && (trimmed(item.audio_url) || trimmed(item.video_url));
+    return item && (songAudioUrl(item) || trimmed(item.video_url));
   });
   return { clips: values.length, action: music ? "music" : "lyrics" };
 }

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,6 +24,14 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
 	}
+	if c != nil && c.Request != nil {
+		if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.Canceled) {
+				return PolicyDecision{Action: "stop", Reason: "client_disconnected", Source: "client"}
+			}
+			return PolicyDecision{Action: "stop", Reason: "request_timeout", Source: "system"}
+		}
+	}
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		source := RequestPolicy(c).SessionModeSource
 		if source == "" {
@@ -33,6 +43,9 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
 	if types.IsChannelError(err) {
+		if IsRetryTimeBudgetExceeded(c) {
+			return PolicyDecision{Action: "stop", Reason: "retry_time_budget_exhausted", Source: "global"}
+		}
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
 	}
 	if types.IsSkipRetryError(err) {
@@ -46,15 +59,46 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
 	if code < 100 || code > 599 {
+		if IsRetryTimeBudgetExceeded(c) {
+			return PolicyDecision{Action: "stop", Reason: "retry_time_budget_exhausted", Source: "global"}
+		}
 		return PolicyDecision{Action: "retry", Reason: "unrecognized_status", Source: "system"}
 	}
 	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
 	if operation_setting.ShouldRetryByStatusCode(code) {
+		if IsRetryTimeBudgetExceeded(c) {
+			return PolicyDecision{Action: "stop", Reason: "retry_time_budget_exhausted", Source: "global"}
+		}
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
 	}
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}
+}
+
+func relayRequestElapsed(c *gin.Context) time.Duration {
+	if c == nil {
+		return 0
+	}
+	if startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime); !startTime.IsZero() {
+		return time.Since(startTime)
+	}
+	if value, ok := c.Get(requestPolicyContextKey); ok {
+		if state, ok := value.(*RequestPolicyState); ok && state != nil && !state.StartedAt.IsZero() {
+			return time.Since(state.StartedAt)
+		}
+	}
+	return 0
+}
+
+// IsRetryTimeBudgetExceeded reports whether the request has already spent at
+// least common.RelayRetryMaxElapsed seconds, preventing slow upstream failures
+// from cascading into multi-minute retry loops.
+func IsRetryTimeBudgetExceeded(c *gin.Context) bool {
+	if common.RelayRetryMaxElapsed <= 0 {
+		return false
+	}
+	return relayRequestElapsed(c) >= time.Duration(common.RelayRetryMaxElapsed)*time.Second
 }
 
 func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
@@ -78,6 +122,9 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 	if !channelError.AutoBan || !common.AutomaticDisableChannelEnabled {
 		return false
 	}
+	if isClientRequestCanceled(c, err) {
+		return false
+	}
 	if ShouldDisableChannel(err) {
 		resetKey := ""
 		if channelError.IsMultiKey {
@@ -92,9 +139,6 @@ func HandleChannelErrorAndReportDisable(c *gin.Context, channelError types.Chann
 			DisableChannel(channelError, reason)
 		})
 		return true
-	}
-	if isClientRequestCanceled(c, err) {
-		return false
 	}
 	threshold := operation_setting.GetMonitorSetting().ConsecutiveFailureDisableThreshold
 	if threshold > 0 && isConsecutiveDisableEligibleErrorForContext(c, err) {
@@ -141,7 +185,16 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	tokenName := c.GetString("token_name")
 	modelName := c.GetString("original_model")
 	tokenId := c.GetInt("token_id")
-	userGroup := c.GetString("group")
+	userGroup := ""
+	if relayInfo != nil && relayInfo.UsingGroup != "" {
+		userGroup = relayInfo.UsingGroup
+	}
+	if userGroup == "" {
+		userGroup = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+	}
+	if userGroup == "" {
+		userGroup = c.GetString("group")
+	}
 	other := model.NewLogOther()
 	if c.Request != nil && c.Request.URL != nil {
 		other.SetPublic("request_path", c.Request.URL.Path)

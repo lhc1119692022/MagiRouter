@@ -1836,3 +1836,53 @@ func TestEvaluateTaskCompletionUsage_FixedVideoSecondsAndParamRules(t *testing.T
 	assert.Equal(t, 3_000_000, result.ActualQuotaAfterGroup)
 	assert.Equal(t, "video", result.MatchedTier)
 }
+
+func TestWaitPendingBillingRefundsDrainsAsyncRefundBeforeBatchFlush(t *testing.T) {
+	truncate(t)
+
+	const (
+		userID       = 601
+		tokenID      = 601
+		initialQuota = 8_000
+		tokenRemain  = 4_000
+		preConsumed  = 1_500
+	)
+
+	prevBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() {
+		model.FlushBatchUpdate()
+		common.BatchUpdateEnabled = prevBatch
+	})
+
+	seedUser(t, userID, initialQuota-preConsumed)
+	seedToken(t, tokenID, userID, "sk-batch-refund", tokenRemain-preConsumed)
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", tokenID).Update("used_quota", preConsumed).Error)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations?async=true", nil)
+
+	session := &BillingSession{
+		relayInfo: &relaycommon.RelayInfo{
+			UserId:   userID,
+			TokenId:  tokenID,
+			TokenKey: "sk-batch-refund",
+		},
+		funding:          &WalletFunding{userId: userID, consumed: preConsumed},
+		preConsumedQuota: preConsumed,
+		tokenConsumed:    preConsumed,
+	}
+
+	session.Refund(ctx)
+	require.NoError(t, WaitPendingBillingRefunds(context.Background()))
+
+	// With batch updates enabled, DB is still un-flushed until FlushBatchUpdate runs.
+	assert.Equal(t, initialQuota-preConsumed, getUserQuota(t, userID))
+
+	model.FlushBatchUpdate()
+
+	assert.Equal(t, initialQuota, getUserQuota(t, userID))
+	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, 0, getTokenUsedQuota(t, tokenID))
+}

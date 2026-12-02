@@ -328,3 +328,27 @@ it('applies docs_config overrides for hidden chapters, custom markdown articles,
   expect(document.body).toHaveTextContent('resolution=1080p')
   expect(document.body).toHaveTextContent('special-video-v2')
 })
+
+it('documents lossless PNG default, minimal sync, stream keepalive, and async poll_url in image generation docs', async () => {
+  await showDocs('task-media-ops', async () => [
+    {
+      id: 1,
+      model_name: 'gpt-image-2.5',
+      supported_endpoint_types: ['image-generation'],
+    },
+  ])
+
+  expect(
+    await screen.findByRole('heading', {
+      level: 1,
+      name: '图像生成、编辑与交付模式',
+    })
+  ).toBeVisible()
+  expect(document.body).toHaveTextContent(
+    'https://api.magirouter.com/v1/images/generations'
+  )
+  expect(document.body).toHaveTextContent('无损 PNG')
+  expect(document.body).toHaveTextContent('"stream": true')
+  expect(document.body).toHaveTextContent('"async": true')
+  expect(document.body).toHaveTextContent('poll_url')
+})

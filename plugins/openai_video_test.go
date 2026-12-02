@@ -128,4 +128,93 @@ func TestOpenAIVideoPluginPassthroughAndCompletion(t *testing.T) {
 		assert.Equal(t, "https://newapi.prompt-hubs.com/v1/videos/up_task_99/content", contentReq.URL)
 		assert.Equal(t, "Bearer sk-upstream", contentReq.Headers["Authorization"])
 	})
+
+	t.Run("handles Taco multimodal reference fields and external metadata.url credentialless download", func(t *testing.T) {
+		rawDesc, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://taco-hk.com",
+			"apiKey":        "sk-taco-test",
+			"model":         "taco-2.0-per-second",
+			"upstreamModel": "taco-2.0-per-second",
+			"upstream":      map[string]any{"kind": "new_api"},
+			"requestBody": map[string]any{
+				"model":           "taco-2.0-per-second",
+				"prompt":          "cinematic ocean shot",
+				"duration":        30,
+				"resolution":      "2K",
+				"aspect_ratio":    "16:9",
+				"generateAudio":   true,
+				"first_frame_url": "https://cdn.example.com/first.jpg",
+				"last_frame_url":  "https://cdn.example.com/last.jpg",
+				"images":          []any{"https://cdn.example.com/ref1.jpg"},
+				"videos":          []any{"https://cdn.example.com/ref1.mp4"},
+				"audios":          []any{"https://cdn.example.com/ref1.mp3"},
+			},
+		})
+		require.NoError(t, err)
+		desc, ok := rawDesc.(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "https://taco-hk.com/v1/videos", desc["url"])
+		assert.Equal(t, "image_to_video", desc["action"])
+		bodyMap, ok := desc["body"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "taco-2.0-per-second", bodyMap["model"])
+		assert.EqualValues(t, 30, bodyMap["duration"])
+		assert.Equal(t, "2K", bodyMap["resolution"])
+		assert.Equal(t, "16:9", bodyMap["aspect_ratio"])
+		assert.Equal(t, true, bodyMap["generateAudio"])
+		assert.Equal(t, "https://cdn.example.com/first.jpg", bodyMap["first_frame_url"])
+		assert.Equal(t, "https://cdn.example.com/last.jpg", bodyMap["last_frame_url"])
+
+		adaptor := jspluginadaptor.New(plugin)
+		adaptor.Init(&relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType:    constant.ChannelTypeNewAPI,
+				ChannelBaseUrl: "https://taco-hk.com",
+				ApiKey:         "sk-taco-test",
+			},
+		})
+		task := &model.Task{
+			TaskID:     "task_taco_public_1",
+			Status:     model.TaskStatusInProgress,
+			Properties: model.Properties{OriginModelName: "taco-2.0-per-second", UpstreamModelName: "taco-2.0-per-second"},
+			PrivateData: model.TaskPrivateData{
+				UpstreamTaskID: "task_taco_up_1",
+			},
+		}
+		upstreamBody := []byte(`{
+			"id": "task_taco_up_1",
+			"object": "video",
+			"model": "taco-2.0",
+			"status": "completed",
+			"progress": 100,
+			"duration": 30,
+			"resolution": "2K",
+			"metadata": {
+				"url": "https://asset.ai666.live/videos/task_taco_up_1-result-1.mp4",
+				"urls": ["https://asset.ai666.live/videos/task_taco_up_1-result-1.mp4"]
+			}
+		}`)
+		result, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, upstreamBody)
+		require.NoError(t, err)
+		assert.Equal(t, "SUCCESS", result.Status)
+		assert.Equal(t, "https://asset.ai666.live/videos/task_taco_up_1-result-1.mp4", result.Url)
+		assert.Equal(t, float64(30), result.UsageFacts["seconds"])
+		assert.Equal(t, "2k", result.UsageFacts["resolution"])
+
+		task.Status = model.TaskStatusSuccess
+		task.Progress = "100%"
+		task.Data = upstreamBody
+		renderedBytes, err := adaptor.ConvertToOpenAIVideo(task)
+		require.NoError(t, err)
+		var rendered map[string]any
+		require.NoError(t, common.Unmarshal(renderedBytes, &rendered))
+		assert.NotContains(t, rendered, "metadata")
+
+		contentReq, err := adaptor.BuildContentRequest(t.Context(), task, "video", relaychannel.TaskArtifactClientRequest{Method: http.MethodHead})
+		require.NoError(t, err)
+		assert.Equal(t, "https://asset.ai666.live/videos/task_taco_up_1-result-1.mp4", contentReq.URL)
+		assert.Equal(t, http.MethodHead, contentReq.Method)
+		assert.Empty(t, contentReq.Headers)
+		assert.True(t, contentReq.Credentialless)
+	})
 }

@@ -840,4 +840,156 @@ describe('video-model-params profiles', () => {
       requiresAuth: true,
     })
   })
+
+  it('supports taco-2.0-per-second with 10 images/videos/audios, 30s duration, and upstream wire schema', () => {
+    const profile = resolveVideoModelProfile('taco-2.0-per-second')
+    expect(profile.family).toBe('taco-2.0')
+    expect(profile.protocol).toBe('taco')
+    expect(profile.modes).toEqual(['t2v', 'i2v', 'ref2v'])
+    expect(profile.minDuration).toBe(1)
+    expect(profile.maxDuration).toBe(30)
+    expect(profile.mediaCaps).toEqual({
+      firstFrame: 1,
+      lastFrame: 1,
+      refImages: 10,
+      refVideos: 10,
+      refAudios: 10,
+    })
+
+    const refParams = createDefaultVideoParams(profile)
+    refParams.videoTask = 'ref2v'
+    refParams.duration = 30
+    refParams.resolution = '1080p'
+    refParams.aspectRatio = '9:16'
+    refParams.nativeAudio = false
+    refParams.seed = '0'
+
+    const media = [
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        id: `img-${idx}`,
+        role: 'reference_image' as const,
+        url: `https://cdn.example.com/img-${idx}.png`,
+      })),
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        id: `vid-${idx}`,
+        role: 'reference_video' as const,
+        url: `https://cdn.example.com/vid-${idx}.mp4`,
+      })),
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        id: `aud-${idx}`,
+        role: 'reference_audio' as const,
+        url: `https://cdn.example.com/aud-${idx}.mp3`,
+      })),
+    ]
+
+    const refPayload = buildVideoRequestPayload({
+      model: 'taco-2.0-per-second',
+      prompt: 'A dog running through cherry blossoms',
+      profile,
+      params: refParams,
+      media,
+    })
+    expect(refPayload).toEqual({
+      model: 'taco-2.0-per-second',
+      prompt: 'A dog running through cherry blossoms',
+      resolution: '1080p',
+      aspect_ratio: '9:16',
+      duration: 30,
+      generateAudio: false,
+      seed: 0,
+      images: Array.from(
+        { length: 10 },
+        (_, idx) => `https://cdn.example.com/img-${idx}.png`
+      ),
+      videos: Array.from(
+        { length: 10 },
+        (_, idx) => `https://cdn.example.com/vid-${idx}.mp4`
+      ),
+      audios: Array.from(
+        { length: 10 },
+        (_, idx) => `https://cdn.example.com/aud-${idx}.mp3`
+      ),
+    })
+    expect('seconds' in refPayload).toBe(false)
+    expect('reference_images' in refPayload).toBe(false)
+    expect('reference_videos' in refPayload).toBe(false)
+    expect('reference_audios' in refPayload).toBe(false)
+
+    const i2vParams = createDefaultVideoParams(profile)
+    i2vParams.videoTask = 'i2v'
+    const i2vPayload = buildVideoRequestPayload({
+      model: 'taco-2.0-per-second',
+      prompt: 'Smooth transition',
+      profile,
+      params: i2vParams,
+      media: [
+        {
+          id: 'ff',
+          role: 'first_frame',
+          url: 'https://cdn.example.com/first.jpg',
+        },
+        {
+          id: 'lf',
+          role: 'last_frame',
+          url: 'https://cdn.example.com/last.jpg',
+        },
+      ],
+    })
+    expect(i2vPayload).toMatchObject({
+      first_frame_url: 'https://cdn.example.com/first.jpg',
+      last_frame_url: 'https://cdn.example.com/last.jpg',
+      aspect_ratio: '16:9',
+      duration: 5,
+      generateAudio: true,
+    })
+
+    expect(
+      validateVideoParams({
+        profile,
+        params: refParams,
+        prompt: 'hello',
+        media: [
+          {
+            id: 'bad-vid',
+            role: 'reference_video',
+            url: 'data:video/mp4;base64,AA==',
+          },
+        ],
+      }).valid
+    ).toBe(false)
+
+    const synced = syncVideoParamsFromJson(
+      refPayload,
+      profile,
+      createDefaultVideoParams(profile)
+    )
+    expect(synced.videoTask).toBe('ref2v')
+    expect(synced.duration).toBe(30)
+    expect(synced.aspectRatio).toBe('9:16')
+    expect(synced.nativeAudio).toBe(false)
+    expect(synced.seed).toBe('0')
+    expect(
+      extractVideoMediaFromPayload(refPayload, profile).filter(
+        (item) => item.role === 'reference_video'
+      )
+    ).toHaveLength(10)
+    expect(
+      extractVideoMediaFromPayload(refPayload, profile).filter(
+        (item) => item.role === 'reference_audio'
+      )
+    ).toHaveLength(10)
+
+    const completed = parseVideoTaskStatusResponse({
+      id: 'task_taco_1',
+      status: 'completed',
+      progress: 100,
+      metadata: {
+        url: 'https://asset.ai666.live/videos/task_taco_1.mp4',
+      },
+    })
+    expect(completed.state).toBe('completed')
+    expect(completed.resultUrl).toBe(
+      'https://asset.ai666.live/videos/task_taco_1.mp4'
+    )
+  })
 })

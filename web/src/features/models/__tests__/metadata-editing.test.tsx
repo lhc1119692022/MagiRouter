@@ -895,4 +895,60 @@ describe('metadata editing', () => {
     expect(screen.getByLabelText('最大时长（秒，留空不限）')).toHaveValue(30)
     client.clear()
   })
+
+  it('edits and persists image_delivery_mode in model metadata drawer and form helpers', async () => {
+    expect(
+      transformModelToFormDefaults({ ...model, image_delivery_mode: 'async' })
+        .image_delivery_mode
+    ).toBe('async')
+    expect(
+      transformFormDataToModelPayload(
+        transformModelToFormDefaults({
+          ...model,
+          image_delivery_mode: 'stream',
+        })
+      ).image_delivery_mode
+    ).toBe('stream')
+
+    let saved: Model = { ...model, image_delivery_mode: '' }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url === '/api/models/7' ? saved : { items: [] },
+      },
+    }))
+    const put = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
+      saved = { ...saved, ...(data as Partial<Model>) }
+      return { data: { success: true, data: saved } }
+    })
+    const client = renderModelActions(saved, 10)
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const deliverySelect = await screen.findByRole('combobox', {
+      name: 'Image delivery mode (Playground & Canvas)',
+    })
+    await user.click(deliverySelect)
+    await user.click(
+      await screen.findByRole('option', {
+        name: 'Async task (submit & poll)',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(saved.image_delivery_mode).toBe('async')
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const reopenedSelect = await screen.findByRole('combobox', {
+      name: 'Image delivery mode (Playground & Canvas)',
+    })
+    await user.click(reopenedSelect)
+    await user.click(
+      await screen.findByRole('option', { name: 'Auto (model default)' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    expect(saved.image_delivery_mode).toBe('')
+    client.clear()
+  })
 })

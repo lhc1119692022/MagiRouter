@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -56,9 +57,22 @@ func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Hea
 		// websocket
 	} else {
 		req.Set("Content-Type", c.Request.Header.Get("Content-Type"))
-		req.Set("Accept", c.Request.Header.Get("Accept"))
-		if info.IsStream && c.Request.Header.Get("Accept") == "" {
-			req.Set("Accept", "text/event-stream")
+		accept := c.Request.Header.Get("Accept")
+		disableImageStream := info != nil && info.ChannelMeta != nil && info.ChannelSetting.DisableImageStream &&
+			(info.RelayMode == constant.RelayModeImagesGenerations || info.RelayMode == constant.RelayModeImagesEdits)
+		if disableImageStream {
+			if strings.Contains(strings.ToLower(accept), "text/event-stream") {
+				req.Set("Accept", "application/json")
+			} else if accept != "" {
+				req.Set("Accept", accept)
+			} else {
+				req.Del("Accept")
+			}
+		} else {
+			req.Set("Accept", accept)
+			if info.IsStream && accept == "" {
+				req.Set("Accept", "text/event-stream")
+			}
 		}
 	}
 }
@@ -374,13 +388,29 @@ func signUpstreamRequest(adaptor any, c *gin.Context, info *common.RelayInfo, me
 	return nil
 }
 
+func upstreamRequestContext(c *gin.Context, info *common.RelayInfo) context.Context {
+	if c == nil || c.Request == nil {
+		return context.Background()
+	}
+	// Streaming requests already abort on client disconnect once headers arrive;
+	// binding the request context also aborts while waiting for upstream headers.
+	// Async image workers use a server-owned deadline context (not a client socket),
+	// so binding it enforces the task timeout. Synchronous non-streaming requests
+	// stay detached so completed upstream work can still be accounted for and
+	// recovered (e.g. disconnected image recovery).
+	if (info != nil && info.IsStream) || common2.GetContextKeyString(c, appconstant.ContextKeyAsyncImageTaskId) != "" {
+		return c.Request.Context()
+	}
+	return context.Background()
+}
+
 func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
 	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
-	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
+	req, err := http.NewRequestWithContext(upstreamRequestContext(c, info), c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
@@ -411,7 +441,7 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
 	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
-	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
+	req, err := http.NewRequestWithContext(upstreamRequestContext(c, info), c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
@@ -569,6 +599,15 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	resp, err := relayClient.Do(req)
 	if err != nil {
+		if c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+			logger.LogWarn(c, common2.LogText("client disconnected while waiting for upstream response"))
+			return nil, types.NewErrorWithStatusCode(
+				context.Canceled,
+				types.ErrorCodeClientDisconnected,
+				499,
+				types.ErrOptionWithSkipRetry(),
+			)
+		}
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.
 		reason := err.Error()
@@ -577,6 +616,13 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			reason = fmt.Sprintf("%s %s: %v", urlErr.Op, req.URL.Host, urlErr.Err)
 		}
 		logger.LogError(c, common2.LogText("do request failed: %s", reason))
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, types.NewErrorWithStatusCode(
+				fmt.Errorf("upstream error: %w", context.DeadlineExceeded),
+				types.ErrorCodeDoRequestFailed,
+				http.StatusGatewayTimeout,
+			)
+		}
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
 	if resp == nil {

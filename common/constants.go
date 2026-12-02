@@ -185,6 +185,7 @@ var RelayHTTP2PingTimeout int     // seconds to wait for a PING acknowledgement
 // ResponseHeaderTimeout only bounds the wait for the response headers; once the
 // headers arrive, streaming is unaffected.
 var RelayResponseHeaderTimeout int // unit is second
+var RelayRetryMaxElapsed = 180     // max total seconds elapsed before stopping further relay retries; 0 disables
 var RelayMaxIdleConns int
 var RelayMaxIdleConnsPerHost int
 

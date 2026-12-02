@@ -27,6 +27,8 @@ export type PricingVendor = {
   description?: string
 }
 
+export type ImageDeliveryMode = '' | 'stream' | 'sync' | 'async'
+
 export type BillingUsageUnit = 'second' | 'count' | 'token' | 'credit'
 
 export type BillingUsageFieldSchema = {
@@ -94,6 +96,8 @@ export type PricingModel = {
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
   billing_expr?: string
+  /** Recommended default image delivery mode in Playground & Canvas */
+  image_delivery_mode?: ImageDeliveryMode
   /** Per-group billing expression overrides visible to the current viewer */
   group_billing_exprs?: Record<string, string>
   /** Task-plugin usage facts and their billing units. */

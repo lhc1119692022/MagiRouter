@@ -1,18 +1,29 @@
 package controller
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -73,6 +84,302 @@ func TestIsAsyncImageRequest(t *testing.T) {
 			assert.Equal(t, tc.want, IsAsyncImageRequest(ctx))
 		})
 	}
+
+	t.Run("json body async true and false keep body replayable", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+			want bool
+		}{
+			{name: "json async true", body: `{"model":"gpt-image-1","prompt":"cat","async":true}`, want: true},
+			{name: "json async false", body: `{"model":"gpt-image-1","prompt":"cat","async":false}`, want: false},
+			{name: "json async string ignored", body: `{"model":"gpt-image-1","prompt":"cat","async":"true"}`, want: false},
+			{name: "json array ignored", body: `[{"async":true}]`, want: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(tc.body))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+				assert.Equal(t, tc.want, IsAsyncImageRequest(ctx))
+
+				storage, err := common.GetBodyStorage(ctx)
+				require.NoError(t, err)
+				storedBytes, err := storage.Bytes()
+				require.NoError(t, err)
+				assert.Equal(t, tc.body, string(storedBytes))
+
+				directBytes, err := io.ReadAll(ctx.Request.Body)
+				require.NoError(t, err)
+				assert.Equal(t, tc.body, string(directBytes))
+			})
+		}
+	})
+
+	t.Run("disk-backed json body async check stays safe and replayable", func(t *testing.T) {
+		previous := common.GetDiskCacheConfig()
+		common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, ThresholdMB: 0, MaxSizeMB: 16, Path: t.TempDir()})
+		t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+
+		for _, tc := range []struct {
+			name string
+			body string
+			want bool
+		}{
+			{name: "disk true", body: `{"model":"gpt-image-1","prompt":"disk cat","async":true}`, want: true},
+			{name: "disk false", body: `{"model":"gpt-image-1","prompt":"disk cat","async":false}`, want: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(tc.body))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+				assert.Equal(t, tc.want, IsAsyncImageRequest(ctx))
+
+				storage, err := common.GetBodyStorage(ctx)
+				require.NoError(t, err)
+				assert.True(t, storage.IsDisk())
+				raw, err := storage.Bytes()
+				require.NoError(t, err)
+				assert.Equal(t, tc.body, string(raw))
+			})
+		}
+	})
+
+	t.Run("multipart form async field stays reusable", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			async string
+			want  bool
+		}{
+			{name: "multipart true", async: "true", want: true},
+			{name: "multipart 1", async: "1", want: true},
+			{name: "multipart false", async: "false", want: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var buf bytes.Buffer
+				writer := multipart.NewWriter(&buf)
+				require.NoError(t, writer.WriteField("model", "gpt-image-1"))
+				require.NoError(t, writer.WriteField("prompt", "edit me"))
+				require.NoError(t, writer.WriteField("async", tc.async))
+				part, err := writer.CreateFormFile("image", "in.png")
+				require.NoError(t, err)
+				_, err = part.Write([]byte("png-data"))
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(buf.Bytes()))
+				ctx.Request.Header.Set("Content-Type", writer.FormDataContentType())
+				t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+				assert.Equal(t, tc.want, IsAsyncImageRequest(ctx))
+
+				form, err := common.ParseMultipartFormReusable(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, "edit me", form.Value["prompt"][0])
+				require.Len(t, form.File["image"], 1)
+			})
+		}
+	})
+}
+
+func TestSnapshotAsyncImageRequestSanitizesPayload(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("json snapshot strips async, stream, partial_images and sse accept header", func(t *testing.T) {
+		raw := `{"model":"gpt-image-1","prompt":"sunset","async":true,"stream":true,"partial_images":2,"size":"1024x1024"}`
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations?async=true&keep=1", strings.NewReader(raw))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Request.Header.Set("Accept", "text/event-stream")
+		ctx.Request.Header.Set("X-Async", "true")
+		ctx.Set(common.KeyRequestBody, []byte(raw))
+		ctx.Set("custom_key", "kept")
+
+		snap, err := snapshotAsyncImageRequest(ctx, []byte(raw))
+		require.NoError(t, err)
+		assert.Equal(t, "/v1/images/generations?keep=1", snap.rawURL)
+		assert.Equal(t, "application/json", snap.headers.Get("Accept"))
+		assert.Empty(t, snap.headers.Get("X-Async"))
+		assert.Equal(t, `{"model":"gpt-image-1","prompt":"sunset","size":"1024x1024"}`, string(snap.body))
+		assert.NotContains(t, snap.keys, common.KeyRequestBody)
+		assert.Equal(t, "kept", snap.keys["custom_key"])
+	})
+
+	t.Run("multipart snapshot strips async, stream, partial_images and stays parseable in background context", func(t *testing.T) {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		require.NoError(t, writer.WriteField("model", "gpt-image-1"))
+		require.NoError(t, writer.WriteField("prompt", "recolor sky"))
+		require.NoError(t, writer.WriteField("async", "true"))
+		require.NoError(t, writer.WriteField("stream", "true"))
+		require.NoError(t, writer.WriteField("partial_images", "3"))
+		part, err := writer.CreateFormFile("image", "sky.png")
+		require.NoError(t, err)
+		_, err = part.Write([]byte("sky-bytes"))
+		require.NoError(t, err)
+		maskPart, err := writer.CreateFormFile("mask", "mask.png")
+		require.NoError(t, err)
+		_, err = maskPart.Write([]byte("mask-bytes"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits?async=1", bytes.NewReader(buf.Bytes()))
+		ctx.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+		form, err := common.ParseMultipartFormReusable(ctx)
+		require.NoError(t, err)
+		ctx.Request.MultipartForm = form
+
+		snap, err := snapshotAsyncImageRequest(ctx, buf.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, "/v1/images/edits", snap.rawURL)
+		assert.NotContains(t, snap.keys, "_original_multipart_ct")
+
+		bgCtx, _ := newAsyncImageBackgroundContext(context.Background(), snap, "img_mp_test")
+		t.Cleanup(func() { common.CleanupBodyStorage(bgCtx) })
+		replayedForm, err := common.ParseMultipartFormReusable(bgCtx)
+		require.NoError(t, err)
+		assert.Empty(t, replayedForm.Value["async"])
+		assert.Empty(t, replayedForm.Value["stream"])
+		assert.Empty(t, replayedForm.Value["partial_images"])
+		assert.Equal(t, []string{"recolor sky"}, replayedForm.Value["prompt"])
+		require.Len(t, replayedForm.File["image"], 1)
+		require.Len(t, replayedForm.File["mask"], 1)
+		f, err := replayedForm.File["image"][0].Open()
+		require.NoError(t, err)
+		b, err := io.ReadAll(f)
+		require.NoError(t, err)
+		_ = f.Close()
+		assert.Equal(t, "sky-bytes", string(b))
+	})
+}
+
+func TestRelayAsyncImageSubmitReturnsPollURLAndStripsUpstreamFlags(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service.InitHttpClient()
+	setupAsyncImageTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.UserSubscription{}, &model.Channel{}, &model.Ability{}, &model.Token{}, &model.Option{}, &model.Log{}, &model.QuotaData{}))
+
+	oldLogDB := model.LOG_DB
+	oldLogConsume := common.LogConsumeEnabled
+	oldMemoryCache := common.MemoryCacheEnabled
+	oldRedisEnabled := common.RedisEnabled
+	oldModelPrices := ratio_setting.ModelPrice2JSONString()
+	model.LOG_DB = model.DB
+	common.LogConsumeEnabled = false
+	common.MemoryCacheEnabled = true
+	common.RedisEnabled = false
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-1":0.04}`))
+	t.Cleanup(func() {
+		model.LOG_DB = oldLogDB
+		common.LogConsumeEnabled = oldLogConsume
+		common.MemoryCacheEnabled = oldMemoryCache
+		common.RedisEnabled = oldRedisEnabled
+		_ = ratio_setting.UpdateModelPriceByJSONString(oldModelPrices)
+	})
+
+	var upstreamBody []byte
+	var upstreamPath string
+	var upstreamAccept string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		upstreamBody, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		upstreamPath = r.URL.RequestURI()
+		upstreamAccept = r.Header.Get("Accept")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"created":1730000200,"data":[{"url":"https://cdn.example/async-done.png"}]}`)
+	}))
+	defer server.Close()
+
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:       6,
+		Username: "async-user",
+		Status:   common.UserStatusEnabled,
+		Quota:    10_000_000,
+		Group:    "default",
+	}).Error)
+	channel := &model.Channel{
+		Id:      42,
+		Type:    constant.ChannelTypeOpenAI,
+		Key:     "test-upstream-key",
+		BaseURL: &server.URL,
+		Status:  common.ChannelStatusEnabled,
+		Name:    "openai-passthrough-async",
+		Models:  "gpt-image-1",
+		Group:   "default",
+	}
+	channel.SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true})
+	require.NoError(t, model.DB.Create(channel).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{
+		Group:     "default",
+		Model:     "gpt-image-1",
+		ChannelId: 42,
+		Enabled:   true,
+	}).Error)
+	model.InitChannelCache()
+
+	raw := `{"model":"gpt-image-1","prompt":"neon city","async":true,"stream":true,"partial_images":2,"size":"1024x1024"}`
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(raw))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Request.Header.Set("Accept", "text/event-stream")
+	ctx.Set("id", 6)
+	ctx.Set("group", "default")
+	ctx.Set("token_group", "default")
+	ctx.Set("token_unlimited_quota", true)
+	ctx.Set("channel_id", 42)
+	ctx.Set("channel_type", constant.ChannelTypeOpenAI)
+	ctx.Set("channel_name", channel.Name)
+	ctx.Set("channel_key", channel.Key)
+	ctx.Set("base_url", server.URL)
+	ctx.Set("channel_setting", channel.GetSetting())
+	ctx.Set("original_model", "gpt-image-1")
+	t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+	require.True(t, IsAsyncImageRequest(ctx))
+	RelayAsyncImage(ctx)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var submitResp struct {
+		ID             string `json:"id"`
+		TaskID         string `json:"task_id"`
+		Status         string `json:"status"`
+		Model          string `json:"model"`
+		CreatedAt      int64  `json:"created_at"`
+		PollURL        string `json:"poll_url"`
+		PollIntervalMs int    `json:"poll_interval_ms"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &submitResp))
+	assert.NotEmpty(t, submitResp.ID)
+	assert.Equal(t, submitResp.ID, submitResp.TaskID)
+	assert.Equal(t, "queued", submitResp.Status)
+	assert.Equal(t, "gpt-image-1", submitResp.Model)
+	assert.Positive(t, submitResp.CreatedAt)
+	assert.Equal(t, "/v1/images/tasks/"+submitResp.TaskID, submitResp.PollURL)
+	assert.Equal(t, 2000, submitResp.PollIntervalMs)
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, ShutdownAsyncImageTasks(waitCtx))
+
+	assert.Equal(t, "/v1/images/generations", upstreamPath)
+	assert.Equal(t, "application/json", upstreamAccept)
+	assert.False(t, ojson.GetBytes(upstreamBody, "async").Exists(), string(upstreamBody))
+	assert.False(t, ojson.GetBytes(upstreamBody, "stream").Exists(), string(upstreamBody))
+	assert.False(t, ojson.GetBytes(upstreamBody, "partial_images").Exists(), string(upstreamBody))
+	assert.Equal(t, "1024x1024", ojson.GetBytes(upstreamBody, "size").String())
+
+	var stored model.Task
+	require.NoError(t, model.DB.Where("task_id = ?", submitResp.TaskID).First(&stored).Error)
+	assert.EqualValues(t, model.TaskStatusSuccess, stored.Status)
 }
 
 func TestRecoveredImageTaskLifecycle_Base64AndURL(t *testing.T) {
@@ -262,4 +569,95 @@ func TestRecoveredImageTaskLifecycle_Base64AndURL(t *testing.T) {
 		assert.Contains(t, fRec.Body.String(), `"status":"failed"`)
 		assert.Contains(t, fRec.Body.String(), "upstream rate limit exceeded")
 	})
+}
+
+func TestShutdownAsyncImageTasksWaitsAndCancelsOnDeadline(t *testing.T) {
+	t.Run("waits for active worker to complete naturally before deadline", func(t *testing.T) {
+		taskCtx, cancel := context.WithCancelCause(context.Background())
+		asyncImageTasksMu.Lock()
+		asyncImageTaskCancels["img_natural_finish"] = cancel
+		asyncImageTasksMu.Unlock()
+		asyncImageTasksWG.Add(1)
+
+		finishedNaturally := false
+		go func() {
+			defer func() {
+				asyncImageTasksMu.Lock()
+				delete(asyncImageTaskCancels, "img_natural_finish")
+				asyncImageTasksMu.Unlock()
+				cancel(nil)
+				asyncImageTasksWG.Done()
+			}()
+			time.Sleep(40 * time.Millisecond)
+			finishedNaturally = taskCtx.Err() == nil
+		}()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Second)
+		defer shutdownCancel()
+		require.NoError(t, ShutdownAsyncImageTasks(shutdownCtx))
+		assert.True(t, finishedNaturally)
+	})
+
+	t.Run("cancels remaining worker with shutdown cause when deadline elapses", func(t *testing.T) {
+		taskCtx, cancel := context.WithCancelCause(context.Background())
+		asyncImageTasksMu.Lock()
+		asyncImageTaskCancels["img_shutdown_cancel"] = cancel
+		asyncImageTasksMu.Unlock()
+		asyncImageTasksWG.Add(1)
+
+		var observedCause error
+		go func() {
+			defer func() {
+				asyncImageTasksMu.Lock()
+				delete(asyncImageTaskCancels, "img_shutdown_cancel")
+				asyncImageTasksMu.Unlock()
+				cancel(nil)
+				asyncImageTasksWG.Done()
+			}()
+			<-taskCtx.Done()
+			observedCause = context.Cause(taskCtx)
+		}()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer shutdownCancel()
+		err := ShutdownAsyncImageTasks(shutdownCtx)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.ErrorIs(t, observedCause, errAsyncImageServerShutdown)
+	})
+}
+
+func TestFailAsyncOpenAIImageTaskOnServerShutdownClearsQuotaAndUsesInterruptedReason(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupAsyncImageTestDB(t)
+
+	task := &model.Task{
+		TaskID:   "img_shutdown_fail",
+		Platform: constant.TaskPlatformOpenAIImage,
+		UserId:   6,
+		Quota:    1_500,
+		Status:   model.TaskStatusInProgress,
+		Progress: "10%",
+	}
+	require.NoError(t, task.Insert())
+
+	taskCtx, cancel := context.WithCancelCause(context.Background())
+	cancel(errAsyncImageServerShutdown)
+
+	recorder := httptest.NewRecorder()
+	bgCtx, _ := gin.CreateTestContext(recorder)
+	bgCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations?async=true", nil).WithContext(taskCtx)
+
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          6,
+		OriginModelName: "gpt-image-2.5-sunburst",
+	}
+	apiErr := types.NewErrorWithStatusCode(errors.New("server shutting down"), types.ErrorCodeBadResponse, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+
+	failAsyncOpenAIImageTask(bgCtx, task, relayInfo, apiErr)
+
+	var stored model.Task
+	require.NoError(t, model.DB.Where("task_id = ?", task.TaskID).First(&stored).Error)
+	assert.EqualValues(t, model.TaskStatusFailure, stored.Status)
+	assert.Equal(t, service.AsyncImageInterruptedReason, stored.FailReason)
+	assert.Zero(t, stored.Quota)
 }

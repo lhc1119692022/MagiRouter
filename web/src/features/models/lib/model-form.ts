@@ -31,8 +31,17 @@ import {
   getConfiguredVideoConstraints,
 } from '@/lib/video-model-constraints'
 
-import type { Model } from '../types'
+import type { ImageDeliveryMode, Model } from '../types'
 import { parseModelTags as parseTagsFromUtils } from './model-utils'
+
+export function normalizeImageDeliveryMode(
+  value: string | undefined | null
+): ImageDeliveryMode {
+  if (value === 'stream' || value === 'sync' || value === 'async') {
+    return value
+  }
+  return ''
+}
 
 const videoConstraintsSchema = z
   .object({
@@ -112,6 +121,7 @@ export const modelFormSchema = z
     name_rule: z.number().min(0).max(3).default(0),
     status: z.boolean().default(true),
     sync_official: z.boolean().default(true),
+    image_delivery_mode: z.enum(['', 'stream', 'sync', 'async']).default(''),
     enable_groups: z.array(z.string()).default([]),
     quota_types: z.array(z.number()).default([]),
   })
@@ -161,6 +171,7 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   name_rule: 0,
   status: true,
   sync_official: true,
+  image_delivery_mode: '',
   enable_groups: [],
   quota_types: [],
 }
@@ -204,6 +215,7 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     name_rule: model.name_rule || 0,
     status: model.status === 1,
     sync_official: model.sync_official === 1,
+    image_delivery_mode: normalizeImageDeliveryMode(model.image_delivery_mode),
     enable_groups: model.enable_groups || [],
     quota_types: model.quota_types || [],
   }
@@ -255,6 +267,9 @@ export function transformFormDataToModelPayload(
     name_rule: formData.name_rule,
     status: formData.status ? 1 : 0,
     sync_official: formData.sync_official ? 1 : 0,
+    image_delivery_mode: normalizeImageDeliveryMode(
+      formData.image_delivery_mode
+    ),
     enable_groups: formData.enable_groups,
     quota_types: formData.quota_types,
   }

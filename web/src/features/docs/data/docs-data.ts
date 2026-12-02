@@ -372,7 +372,7 @@ export function buildStaticDocs(
                 '图像生成',
                 '/v1/images/generations · /v1/images/edits',
                 '按张或分辨率分档',
-                '同步返回 URL / Base64',
+                '同步直出 / SSE 流式保活 / 异步轮询（默认无损 PNG）',
               ],
               [
                 '视频生成',
@@ -657,33 +657,79 @@ export function buildStaticDocs(
     {
       id: 'task-media-ops',
       group: '任务环节',
-      title: '生成、编辑与下载',
+      title: '图像生成、编辑与交付模式',
       summary:
-        '覆盖文生图、多参考图编辑、蒙版局部重绘与视频成片拉取的标准工作流。',
+        '统一通过 /v1/images/generations 默认输出无损 PNG，支持 2 字段最简同步、流式保活（stream: true）与极简异步轮询（async: true），并覆盖多图编辑与视频拉取。',
       urlLabel: 'Media Endpoints',
       urlValue: `${v1}/images/generations`,
       endpoints: [
         { method: 'POST', path: '/v1/images/generations' },
         { method: 'POST', path: '/v1/images/edits' },
+        { method: 'GET', path: '/v1/images/tasks/{task_id}' },
         { method: 'GET', path: '/v1/videos/{task_id}/content' },
       ],
       sections: [
         {
           id: 'tmo-lifecycle',
-          title: '1. 生成、编辑与产物下载分工',
+          title: '1. 推荐入口与默认无损 PNG 输出',
           paragraphs: [
-            '文生图统一调用 /v1/images/generations；带参考图或蒙版重绘使用 multipart/form-data 请求 /v1/images/edits；异步视频完成后请及时拉取文件并持久化保存。',
+            `推荐统一使用 https://api.magirouter.com/v1/images/generations（当前环境入口：${v1}/images/generations）进行文生图；带参考图或蒙版重绘调用 /v1/images/edits；异步视频成片完成后通过 /v1/videos/{task_id}/content 及时拉取并持久化保存。`,
+            '图像生成默认返回无损 PNG 格式，无需额外传递格式参数即可获得高保真输出；仅在需要减小体积或透明通道自定义时按需显式指定 output_format。',
           ],
+        },
+        {
+          id: 'tmo-sync',
+          title: '2. 最简同步调用（仅需 2 个字段）',
+          paragraphs: [
+            '标准同步调用只需传入 model 和 prompt 两个必填字段即可出图，响应直接返回 data 数组（包含图片 URL 或 Base64 数据），兼容所有 OpenAI Images SDK。',
+          ],
+        },
+        {
+          id: 'tmo-stream',
+          title: '3. 流式保活模式（加 "stream": true）',
+          paragraphs: [
+            '在请求体中仅需增加 "stream": true 即可启用 SSE 流式保活。网关会在生成耗时较长时持续下发保活心跳，防止中间代理或 CDN 断连超时，并在生成完成后推送最终图像事件。',
+          ],
+        },
+        {
+          id: 'tmo-async',
+          title: '4. 极简异步模式（加 "async": true + 轮询 poll_url）',
+          paragraphs: [
+            '在 /v1/images/generations 或 /v1/images/edits 请求体中仅需增加 "async": true，网关会立刻返回 task_id、status 与 poll_url（例如 /v1/images/tasks/{task_id}）以及建议轮询间隔 poll_interval_ms。随后携带相同的 Authorization 请求头轮询 GET poll_url，待 status 变为 completed 后即可从 data 中取出无损图像结果。',
+          ],
+          table: {
+            headers: ['调用模式', '额外字段', '返回方式', '适用场景'],
+            rows: [
+              [
+                '最简同步',
+                '无需额外字段（仅 model + prompt）',
+                '直接返回 JSON data',
+                '脚本调试、低耗时快速出图',
+              ],
+              [
+                '流式保活',
+                '"stream": true',
+                'SSE 心跳保活 + 最终图像事件',
+                '同步等待但避免网关/代理长连接超时',
+              ],
+              [
+                '极简异步',
+                '"async": true',
+                '立即返回 poll_url，GET 轮询取 data',
+                '高分辨率、批量或超长耗时生产任务',
+              ],
+            ],
+          },
         },
       ],
       snippets: {
-        curl: `curl ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${models.image}","prompt":"极简陶瓷香薰瓶产品摄影，自然窗光","size":"1024x1024"}'`,
-        python: `img = client.images.generate(\n    model="${models.image}",\n    prompt="极简陶瓷香薰瓶产品摄影，自然窗光",\n    size="1024x1024",\n)\nprint(img.data[0].url)`,
-        node: `const img = await client.images.generate({\n  model: '${models.image}',\n  prompt: '极简陶瓷香薰瓶产品摄影，自然窗光',\n  size: '1024x1024',\n})\nconsole.log(img.data[0].url)`,
-        json: `{\n  "model": "${models.image}",\n  "prompt": "极简陶瓷香薰瓶产品摄影，自然窗光",\n  "size": "1024x1024"\n}`,
+        curl: `# 1. 最简 2 字段同步调用（默认无损 PNG）\ncurl ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${models.image}","prompt":"极简陶瓷香薰瓶产品摄影，自然窗光"}'\n\n# 2. 流式保活（仅加 "stream": true）\ncurl -N ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${models.image}","prompt":"极简陶瓷香薰瓶产品摄影，自然窗光","stream":true}'\n\n# 3. 极简异步（仅加 "async": true，随后轮询返回的 poll_url）\ncurl ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${models.image}","prompt":"极简陶瓷香薰瓶产品摄影，自然窗光","async":true}'`,
+        python: `import os, time, requests\n\napi_key = os.environ["MAGIROUTER_API_KEY"]\nheaders = {"Authorization": f"Bearer {api_key}"}\n\n# 1. 最简 2 字段同步调用（默认无损 PNG）\nres = requests.post(\n    "${v1}/images/generations",\n    headers=headers,\n    json={"model": "${models.image}", "prompt": "极简陶瓷香薰瓶产品摄影，自然窗光"},\n).json()\nprint(res["data"][0]["url"])\n\n# 2. 流式保活：仅需增加 "stream": True\n# requests.post("${v1}/images/generations", headers=headers, json={"model": "${models.image}", "prompt": "...", "stream": True}, stream=True)\n\n# 3. 极简异步：仅需增加 "async": True，并轮询 poll_url\ntask = requests.post(\n    "${v1}/images/generations",\n    headers=headers,\n    json={"model": "${models.image}", "prompt": "极简陶瓷香薰瓶产品摄影，自然窗光", "async": True},\n).json()\npoll_url = task["poll_url"] if task["poll_url"].startswith("http") else f"${root}{task['poll_url']}"\nwhile True:\n    time.sleep(task.get("poll_interval_ms", 2000) / 1000)\n    status = requests.get(poll_url, headers=headers).json()\n    if status["status"] == "completed":\n        print(status["data"][0]["url"])\n        break`,
+        node: `const headers = {\n  Authorization: \`Bearer \${process.env.MAGIROUTER_API_KEY}\`,\n  'Content-Type': 'application/json',\n}\n\n// 1. 最简 2 字段同步调用（默认无损 PNG）\nconst syncRes = await fetch('${v1}/images/generations', {\n  method: 'POST',\n  headers,\n  body: JSON.stringify({ model: '${models.image}', prompt: '极简陶瓷香薰瓶产品摄影，自然窗光' }),\n}).then((r) => r.json())\nconsole.log(syncRes.data[0].url)\n\n// 2. 流式保活：请求体加 stream: true\n// 3. 极简异步：请求体加 async: true，按返回的 poll_url 轮询\nconst task = await fetch('${v1}/images/generations', {\n  method: 'POST',\n  headers,\n  body: JSON.stringify({ model: '${models.image}', prompt: '极简陶瓷香薰瓶产品摄影，自然窗光', async: true }),\n}).then((r) => r.json())\nconst pollUrl = task.poll_url.startsWith('http') ? task.poll_url : \`${root}\${task.poll_url}\`\nconst result = await fetch(pollUrl, { headers }).then((r) => r.json())\nconsole.log(result.status, result.data)`,
+        json: `{\n  "model": "${models.image}",\n  "prompt": "极简陶瓷香薰瓶产品摄影，自然窗光"\n}`,
       },
-      responseTitle: 'Response · Image Output',
-      responseJson: `{\n  "created": 1794816200,\n  "data": [{ "url": "https://cdn.magirouter.com/media/img_01j9ceramic.png" }]\n}`,
+      responseTitle: 'Response · Sync PNG / Async Task',
+      responseJson: `{\n  "task_id": "img_01j9ceramic",\n  "status": "queued",\n  "poll_url": "/v1/images/tasks/img_01j9ceramic",\n  "poll_interval_ms": 2000,\n  "data": [{ "url": "https://cdn.magirouter.com/media/img_01j9ceramic.png" }]\n}`,
     },
     {
       id: 'task-model-discovery',
@@ -1134,7 +1180,7 @@ function buildModelCurlSnippet(
   modelId: string
 ): string {
   if (cap === 'image') {
-    return `curl ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${modelId}",\n    "prompt": "极简黑白摄影风格，柔光静物构图",\n    "size": "1024x1024"\n  }'`
+    return `curl ${v1}/images/generations \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${modelId}",\n    "prompt": "极简黑白摄影风格，柔光静物构图"\n  }'`
   }
   if (cap === 'video') {
     return `curl ${v1}/videos \\\n  -H "Authorization: Bearer $MAGIROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "${modelId}",\n    "prompt": "清晨咖啡馆窗边，蒸汽缓缓升起，慢推镜头",\n    "seconds": "5"\n  }'`
@@ -1154,7 +1200,7 @@ function buildModelPythonSnippet(
   modelId: string
 ): string {
   if (cap === 'image') {
-    return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(base_url="${v1}", api_key=os.environ["MAGIROUTER_API_KEY"])\nres = client.images.generate(model="${modelId}", prompt="极简黑白摄影风格，柔光静物构图", size="1024x1024")\nprint(res.data[0].url)`
+    return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(base_url="${v1}", api_key=os.environ["MAGIROUTER_API_KEY"])\nres = client.images.generate(model="${modelId}", prompt="极简黑白摄影风格，柔光静物构图")\nprint(res.data[0].url)`
   }
   if (cap === 'video') {
     return `import os, requests\n\nres = requests.post(\n    "${v1}/videos",\n    headers={"Authorization": f"Bearer {os.environ['MAGIROUTER_API_KEY']}"},\n    json={"model": "${modelId}", "prompt": "清晨咖啡馆窗边，蒸汽缓缓升起，慢推镜头", "seconds": "5"},\n)\nprint(res.json())`
@@ -1167,7 +1213,7 @@ function buildModelPythonSnippet(
 
 function buildModelJsonSnippet(cap: DocsModality, modelId: string): string {
   if (cap === 'image') {
-    return `{\n  "model": "${modelId}",\n  "prompt": "极简黑白摄影风格，柔光静物构图",\n  "size": "1024x1024"\n}`
+    return `{\n  "model": "${modelId}",\n  "prompt": "极简黑白摄影风格，柔光静物构图"\n}`
   }
   if (cap === 'video') {
     return `{\n  "model": "${modelId}",\n  "prompt": "清晨咖啡馆窗边，蒸汽缓缓升起",\n  "seconds": "5"\n}`

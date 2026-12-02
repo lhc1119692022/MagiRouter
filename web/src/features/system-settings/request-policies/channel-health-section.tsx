@@ -88,7 +88,7 @@ const MAX_CHANNEL_TEST_IDLE_MINUTES = 1440
 const DEFAULT_CHANNEL_TEST_IDLE_MINUTES = 15
 const MIN_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 0
 const MAX_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 1440
-const DEFAULT_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 120
+const DEFAULT_CHANNEL_TEST_PASSIVE_FALLBACK_MINUTES = 60
 const MIN_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 0
 const MAX_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 1440
 const DEFAULT_CHANNEL_NOTIFY_COOLDOWN_MINUTES = 1440
@@ -251,18 +251,6 @@ const createChannelHealthSchema = (
             MAX_PROMPT_INJECTION_EXCLUDE_GROUPS_LEN,
             t('Excluded injection groups cannot exceed 4000 characters')
           ),
-        llm_probe_enabled: z.boolean(),
-        llm_probe_interval_minutes: z.coerce
-          .number()
-          .int(t('Enter a positive integer'))
-          .min(
-            60,
-            t('Availability interval must be between 60 and 10080 minutes')
-          )
-          .max(
-            10080,
-            t('Availability interval must be between 60 and 10080 minutes')
-          ),
         llm_quality_enabled: z.boolean(),
         llm_quality_frequency: z.literal('every_3_days'),
         llm_quality_sample_percent: z.coerce
@@ -270,28 +258,6 @@ const createChannelHealthSchema = (
           .int(t('Enter a positive integer'))
           .min(1, t('Quality sample rate must be between 1 and 100'))
           .max(100, t('Quality sample rate must be between 1 and 100')),
-        llm_probe_alert_mail_enabled: z.boolean(),
-        llm_probe_alert_failure_threshold: z.coerce
-          .number()
-          .int(t('Enter a positive integer'))
-          .min(1, t('Unavailable model threshold must be between 1 and 100'))
-          .max(100, t('Unavailable model threshold must be between 1 and 100')),
-        llm_probe_alert_consecutive_failures: z.coerce
-          .number()
-          .int(t('Enter a positive integer'))
-          .min(1, t('Consecutive failure threshold must be between 1 and 20'))
-          .max(20, t('Consecutive failure threshold must be between 1 and 20')),
-        llm_probe_alert_failure_cooldown_minutes: z.coerce
-          .number()
-          .int(t('Enter a non-negative integer'))
-          .min(
-            0,
-            t('Failure alert cooldown must be between 0 and 10080 minutes')
-          )
-          .max(
-            10080,
-            t('Failure alert cooldown must be between 0 and 10080 minutes')
-          ),
         llm_quality_report_email_enabled: z.boolean(),
         llm_quality_suites: z
           .string()
@@ -346,15 +312,9 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_notify_cooldown_minutes': number
   'monitor_setting.channel_notify_grace_minutes': number
   'monitor_setting.prompt_injection_exclude_groups': string
-  'monitor_setting.llm_probe_enabled': boolean
-  'monitor_setting.llm_probe_interval_minutes': number
   'monitor_setting.llm_quality_enabled': boolean
   'monitor_setting.llm_quality_frequency': QualityFrequency
   'monitor_setting.llm_quality_sample_percent': number
-  'monitor_setting.llm_probe_alert_mail_enabled': boolean
-  'monitor_setting.llm_probe_alert_failure_threshold': number
-  'monitor_setting.llm_probe_alert_consecutive_failures': number
-  'monitor_setting.llm_probe_alert_failure_cooldown_minutes': number
   'monitor_setting.llm_quality_report_email_enabled': boolean
   'monitor_setting.llm_quality_suites': string
 }
@@ -417,9 +377,6 @@ const buildFormDefaults = (
       DEFAULT_CHANNEL_NOTIFY_GRACE_MINUTES,
     prompt_injection_exclude_groups:
       defaults['monitor_setting.prompt_injection_exclude_groups'] ?? '',
-    llm_probe_enabled: defaults['monitor_setting.llm_probe_enabled'] ?? true,
-    llm_probe_interval_minutes:
-      defaults['monitor_setting.llm_probe_interval_minutes'] ?? 60,
     llm_quality_enabled:
       defaults['monitor_setting.llm_quality_enabled'] ?? false,
     llm_quality_frequency: normalizeQualityFrequency(
@@ -427,15 +384,6 @@ const buildFormDefaults = (
     ),
     llm_quality_sample_percent:
       defaults['monitor_setting.llm_quality_sample_percent'] ?? 10,
-    llm_probe_alert_mail_enabled:
-      defaults['monitor_setting.llm_probe_alert_mail_enabled'] ?? true,
-    llm_probe_alert_failure_threshold:
-      defaults['monitor_setting.llm_probe_alert_failure_threshold'] ?? 1,
-    llm_probe_alert_consecutive_failures:
-      defaults['monitor_setting.llm_probe_alert_consecutive_failures'] ?? 2,
-    llm_probe_alert_failure_cooldown_minutes:
-      defaults['monitor_setting.llm_probe_alert_failure_cooldown_minutes'] ??
-      240,
     llm_quality_report_email_enabled:
       defaults['monitor_setting.llm_quality_report_email_enabled'] ?? false,
     llm_quality_suites:
@@ -493,10 +441,6 @@ const normalizeDefaults = (
   'monitor_setting.prompt_injection_exclude_groups': normalizeExcludedGroupList(
     defaults['monitor_setting.prompt_injection_exclude_groups'] ?? ''
   ),
-  'monitor_setting.llm_probe_enabled':
-    defaults['monitor_setting.llm_probe_enabled'] ?? true,
-  'monitor_setting.llm_probe_interval_minutes':
-    defaults['monitor_setting.llm_probe_interval_minutes'] ?? 60,
   'monitor_setting.llm_quality_enabled':
     defaults['monitor_setting.llm_quality_enabled'] ?? false,
   'monitor_setting.llm_quality_frequency': normalizeQualityFrequency(
@@ -504,14 +448,6 @@ const normalizeDefaults = (
   ),
   'monitor_setting.llm_quality_sample_percent':
     defaults['monitor_setting.llm_quality_sample_percent'] ?? 10,
-  'monitor_setting.llm_probe_alert_mail_enabled':
-    defaults['monitor_setting.llm_probe_alert_mail_enabled'] ?? true,
-  'monitor_setting.llm_probe_alert_failure_threshold':
-    defaults['monitor_setting.llm_probe_alert_failure_threshold'] ?? 1,
-  'monitor_setting.llm_probe_alert_consecutive_failures':
-    defaults['monitor_setting.llm_probe_alert_consecutive_failures'] ?? 2,
-  'monitor_setting.llm_probe_alert_failure_cooldown_minutes':
-    defaults['monitor_setting.llm_probe_alert_failure_cooldown_minutes'] ?? 240,
   'monitor_setting.llm_quality_report_email_enabled':
     defaults['monitor_setting.llm_quality_report_email_enabled'] ?? false,
   'monitor_setting.llm_quality_suites': parseQualitySuites(
@@ -560,23 +496,12 @@ const normalizeFormValues = (
   'monitor_setting.prompt_injection_exclude_groups': normalizeExcludedGroupList(
     values.monitor_setting.prompt_injection_exclude_groups
   ),
-  'monitor_setting.llm_probe_enabled': values.monitor_setting.llm_probe_enabled,
-  'monitor_setting.llm_probe_interval_minutes':
-    values.monitor_setting.llm_probe_interval_minutes,
   'monitor_setting.llm_quality_enabled':
     values.monitor_setting.llm_quality_enabled,
   'monitor_setting.llm_quality_frequency':
     values.monitor_setting.llm_quality_frequency,
   'monitor_setting.llm_quality_sample_percent':
     values.monitor_setting.llm_quality_sample_percent,
-  'monitor_setting.llm_probe_alert_mail_enabled':
-    values.monitor_setting.llm_probe_alert_mail_enabled,
-  'monitor_setting.llm_probe_alert_failure_threshold':
-    values.monitor_setting.llm_probe_alert_failure_threshold,
-  'monitor_setting.llm_probe_alert_consecutive_failures':
-    values.monitor_setting.llm_probe_alert_consecutive_failures,
-  'monitor_setting.llm_probe_alert_failure_cooldown_minutes':
-    values.monitor_setting.llm_probe_alert_failure_cooldown_minutes,
   'monitor_setting.llm_quality_report_email_enabled':
     values.monitor_setting.llm_quality_report_email_enabled,
   'monitor_setting.llm_quality_suites': parseQualitySuites(
@@ -1322,56 +1247,6 @@ export function ChannelHealthSection({
             <SettingsFormGrid>
               <FormField
                 control={form.control}
-                name='monitor_setting.llm_probe_enabled'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>{t('Enable availability checks')}</FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Run a short response check for enabled model routes. This checks availability only; quality analysis runs separately.'
-                        )}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='monitor_setting.llm_probe_interval_minutes'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Availability interval (minutes)')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={60}
-                        max={10080}
-                        step={60}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Run availability checks no more often than this interval (60-10080 minutes).'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
                 name='monitor_setting.llm_quality_enabled'
                 render={({ field }) => (
                   <SettingsSwitchItem>
@@ -1419,118 +1294,6 @@ export function ChannelHealthSection({
                   </FormItem>
                 )}
               />
-            </SettingsFormGrid>
-
-            <h4 className='pt-2 text-sm font-medium'>
-              {t('Model inspection email alerts')}
-            </h4>
-            <SettingsFormGrid>
-              <FormField
-                control={form.control}
-                name='monitor_setting.llm_probe_alert_mail_enabled'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>
-                        {t('Email persistent availability failures')}
-                      </FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Only email after the configured number of consecutive failed checks.'
-                        )}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='monitor_setting.llm_probe_alert_failure_threshold'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Unavailable model email threshold')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        max={100}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Send an email only when at least this many models are unavailable in every enabled group.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='monitor_setting.llm_probe_alert_consecutive_failures'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Consecutive failed checks before email')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        max={20}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Filter brief outages before sending an availability email.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='monitor_setting.llm_probe_alert_failure_cooldown_minutes'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Availability email cooldown (minutes)')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        max={10080}
-                        step={60}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Minimum time between reminders for the same unavailable model. Set to 0 to send only once until recovery.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
               <FormField
                 control={form.control}
                 name='monitor_setting.llm_quality_report_email_enabled'

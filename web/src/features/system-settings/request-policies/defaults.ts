@@ -45,15 +45,9 @@ export type HealthSettings = {
   'monitor_setting.channel_notify_cooldown_minutes': number
   'monitor_setting.channel_notify_grace_minutes': number
   'monitor_setting.prompt_injection_exclude_groups': string
-  'monitor_setting.llm_probe_enabled': boolean
-  'monitor_setting.llm_probe_interval_minutes': number
   'monitor_setting.llm_quality_enabled': boolean
   'monitor_setting.llm_quality_frequency': 'every_3_days'
   'monitor_setting.llm_quality_sample_percent': number
-  'monitor_setting.llm_probe_alert_mail_enabled': boolean
-  'monitor_setting.llm_probe_alert_failure_threshold': number
-  'monitor_setting.llm_probe_alert_consecutive_failures': number
-  'monitor_setting.llm_probe_alert_failure_cooldown_minutes': number
   'monitor_setting.llm_quality_report_email_enabled': boolean
   'monitor_setting.llm_quality_suites': string
 }
@@ -78,21 +72,15 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_test_sample_percent': 100,
   'monitor_setting.channel_test_exclude_models': '',
   'monitor_setting.channel_test_idle_minutes': 15,
-  'monitor_setting.channel_test_passive_fallback_minutes': 120,
+  'monitor_setting.channel_test_passive_fallback_minutes': 60,
   'monitor_setting.channel_notify_only_critical': true,
   'monitor_setting.channel_notify_on_enable': false,
   'monitor_setting.channel_notify_cooldown_minutes': 1440,
   'monitor_setting.channel_notify_grace_minutes': 20,
   'monitor_setting.prompt_injection_exclude_groups': '',
-  'monitor_setting.llm_probe_enabled': true,
-  'monitor_setting.llm_probe_interval_minutes': 60,
   'monitor_setting.llm_quality_enabled': false,
   'monitor_setting.llm_quality_frequency': 'every_3_days',
   'monitor_setting.llm_quality_sample_percent': 10,
-  'monitor_setting.llm_probe_alert_mail_enabled': true,
-  'monitor_setting.llm_probe_alert_failure_threshold': 1,
-  'monitor_setting.llm_probe_alert_consecutive_failures': 2,
-  'monitor_setting.llm_probe_alert_failure_cooldown_minutes': 240,
   'monitor_setting.llm_quality_report_email_enabled': false,
   'monitor_setting.llm_quality_suites':
     'short,long,agent,group_routing,config_health',

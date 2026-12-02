@@ -467,6 +467,35 @@ func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	return tasks
 }
 
+func GetUnfinishedTasksByPlatform(platform constant.TaskPlatform, limit int) []*Task {
+	var tasks []*Task
+	query := DB.Where("platform = ?", platform).
+		Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
+		Order("id")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if err := query.Find(&tasks).Error; err != nil {
+		return nil
+	}
+	return tasks
+}
+
+func GetTimedOutUnfinishedTasksByPlatform(platform constant.TaskPlatform, cutoffUnix int64, limit int) []*Task {
+	var tasks []*Task
+	query := DB.Where("platform = ?", platform).
+		Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
+		Where("submit_time < ?", cutoffUnix).
+		Order("submit_time")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if err := query.Find(&tasks).Error; err != nil {
+		return nil
+	}
+	return tasks
+}
+
 func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
 	var err error

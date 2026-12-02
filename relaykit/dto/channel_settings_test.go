@@ -752,3 +752,17 @@ func TestChannelOtherSettingsValidateToolLossPolicy(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool_loss_policy")
 }
+
+func TestChannelSettingsDisableImageStreamJSON(t *testing.T) {
+	encodedFalse, err := json.Marshal(ChannelSettings{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(encodedFalse), "disable_image_stream")
+
+	encodedTrue, err := json.Marshal(ChannelSettings{DisableImageStream: true})
+	require.NoError(t, err)
+	assert.Contains(t, string(encodedTrue), `"disable_image_stream":true`)
+
+	var decoded ChannelSettings
+	require.NoError(t, json.Unmarshal([]byte(`{"disable_image_stream":true}`), &decoded))
+	assert.True(t, decoded.DisableImageStream)
+}

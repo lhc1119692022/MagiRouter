@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, Copy } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,9 @@ interface CopyButtonProps {
   size?: 'default' | 'sm' | 'lg' | 'icon'
   tooltip?: string
   successTooltip?: string
+  copied?: boolean
+  onCopy?: (value: string) => void
+  onClick?: MouseEventHandler<HTMLButtonElement>
   'aria-label'?: string
 }
 
@@ -50,22 +53,36 @@ export function CopyButton({
   size = 'icon',
   tooltip,
   successTooltip,
+  copied,
+  onCopy,
+  onClick,
   'aria-label': ariaLabel,
 }: CopyButtonProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const isCopied = copiedText === value
+  const isCopied = copied ?? copiedText === value
   const resolvedTooltip = tooltip ?? t('Copy to clipboard')
   const resolvedSuccessTooltip = successTooltip ?? t('Copied!')
   const resolvedAriaLabel = ariaLabel ?? resolvedTooltip
   const copiedAriaLabel = t('Copied')
 
+  const handleClick: MouseEventHandler<HTMLButtonElement> = (event) => {
+    onClick?.(event)
+    if (event.defaultPrevented) return
+    if (onCopy) {
+      onCopy(value)
+      return
+    }
+    void copyToClipboard(value)
+  }
+
   const button = (
     <Button
+      type='button'
       variant={variant}
       size={size}
       className={cn('shrink-0', className)}
-      onClick={() => copyToClipboard(value)}
+      onClick={handleClick}
       aria-label={isCopied ? copiedAriaLabel : resolvedAriaLabel}
     >
       {isCopied ? (

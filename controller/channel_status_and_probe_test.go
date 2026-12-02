@@ -476,14 +476,16 @@ func TestSelectChannelsForAutomaticTestWithPassiveFallback(t *testing.T) {
 		{Id: 204, Status: common.ChannelStatusEnabled, TestTime: 0},            // never tested & no traffic -> fallback probe
 		{Id: 205, Status: common.ChannelStatusAutoDisabled, TestTime: now - 10*60},
 		{Id: 206, Status: common.ChannelStatusManuallyDisabled, TestTime: 0},
+		{Id: 207, Status: common.ChannelStatusEnabled, CreatedTime: now - 30*60, TestTime: 0}, // created 30m ago -> wait full 60m before first probe
+		{Id: 208, Status: common.ChannelStatusEnabled, CreatedTime: now - 65*60, TestTime: 0}, // created 65m ago -> due for first probe
 	}
 
-	selected := selectChannelsForAutomaticTestWithPassiveFallback(channels, operation_setting.ChannelTestModePassiveRecovery, 120, now)
+	selected := selectChannelsForAutomaticTestWithPassiveFallback(channels, operation_setting.ChannelTestModePassiveRecovery, 60, now)
 	ids := make([]int, 0, len(selected))
 	for _, ch := range selected {
 		ids = append(ids, ch.Id)
 	}
-	assert.Equal(t, []int{203, 204, 205}, ids)
+	assert.Equal(t, []int{203, 204, 205, 208}, ids)
 
 	// passiveFallbackMinutes = 0 preserves pure passive recovery (auto-disabled only)
 	purePassive := selectChannelsForAutomaticTestWithPassiveFallback(channels, operation_setting.ChannelTestModePassiveRecovery, 0, now)

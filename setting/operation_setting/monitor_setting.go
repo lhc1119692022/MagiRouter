@@ -59,7 +59,7 @@ const (
 	MinChannelTestIdleMinutes     = 0
 	MaxChannelTestIdleMinutes     = 1440
 
-	DefaultChannelTestPassiveFallbackMinutes = 120
+	DefaultChannelTestPassiveFallbackMinutes = 60
 	MinChannelTestPassiveFallbackMinutes     = 0
 	MaxChannelTestPassiveFallbackMinutes     = 1440
 
@@ -117,7 +117,7 @@ var monitorSetting = MonitorSetting{
 	ChannelNotifyCooldownMinutes:       DefaultChannelNotifyCooldownMinutes,
 	ChannelNotifyGraceMinutes:          DefaultChannelNotifyGraceMinutes,
 	PromptInjectionExcludeGroups:       "",
-	LLMProbeEnabled:                     true,
+	LLMProbeEnabled:                     false,
 	LLMProbeIntervalMinutes:             DefaultLLMProbeIntervalMinutes,
 	LLMQualityEnabled:                   false,
 	LLMQualityFrequency:                 DefaultLLMQualityFrequency,
