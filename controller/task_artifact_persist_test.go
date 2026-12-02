@@ -1,0 +1,236 @@
+package controller
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func startMockMediaRelayOSS(t *testing.T) (*httptest.Server, func() map[string][]byte) {
+	t.Helper()
+	var (
+		mu      sync.Mutex
+		objects = map[string][]byte{}
+		mimes   = map[string]string{}
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		switch r.Method {
+		case http.MethodPut:
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			mu.Lock()
+			objects[key] = body
+			mimes[key] = r.Header.Get("Content-Type")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet, http.MethodHead:
+			mu.Lock()
+			data, ok := objects[key]
+			mimeType := mimes[key]
+			mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", mimeType)
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write(data)
+			}
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	target := operation_setting.GetMediaRelaySetting()
+	old := *target
+	common.OptionMapRWMutex.Lock()
+	*target = operation_setting.MediaRelaySetting{
+		Enabled:         true,
+		Provider:        operation_setting.MediaRelayProviderS3,
+		Endpoint:        server.URL,
+		Region:          "oss-cn-hongkong",
+		Bucket:          "magirouter-media-hk",
+		PublicBaseURL:   "https://media-oss.magirouter.com",
+		KeyPrefix:       "magicanva/media",
+		AccessKeyId:     "ak-test",
+		AccessKeySecret: "sk-test",
+		ForcePathStyle:  true,
+		RetentionDays:   3,
+		MaxFileSizeMB:   200,
+	}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		*target = old
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	snapshot := func() map[string][]byte {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make(map[string][]byte, len(objects))
+		for k, v := range objects {
+			out[k] = append([]byte(nil), v...)
+		}
+		return out
+	}
+	return server, snapshot
+}
+
+func TestPersistLegacyVideoTaskArtifactToOSSAndServeAfterUpstreamExpires(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	allowPrivateTaskMediaTest(t)
+	_, snapshotObjects := startMockMediaRelayOSS(t)
+
+	var upstreamExpired atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upstreamExpired.Load() {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("mp4-video-payload"))
+	}))
+	defer upstream.Close()
+
+	task.Action = constant.TaskActionTextToVideo
+	task.PrivateData.ResultURL = upstream.URL + "/temp-video.mp4"
+	require.NoError(t, model.DB.Save(task).Error)
+
+	persistTaskArtifactsNow(t.Context(), task)
+
+	reloaded, exists, err := model.GetByTaskId(task.UserId, task.TaskID)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Contains(t, reloaded.PrivateData.StoredArtifacts, "video")
+	stored := reloaded.PrivateData.StoredArtifacts["video"]
+	assert.True(t, strings.HasPrefix(stored.PublicURL, "https://media-oss.magirouter.com/magicanva/media/task-artifacts/"))
+	assert.Equal(t, stored.PublicURL, reloaded.GetResultURL())
+	assert.Len(t, snapshotObjects(), 1)
+
+	// Even after upstream temporary link expires (HTTP 410), VideoProxy and
+	// TaskArtifactContent both serve the persisted bytes from OSS.
+	upstreamExpired.Store(true)
+
+	gin.SetMode(gin.TestMode)
+	videoRec := httptest.NewRecorder()
+	videoCtx, _ := gin.CreateTestContext(videoRec)
+	videoCtx.Set("id", task.UserId)
+	videoCtx.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+	videoCtx.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/"+task.TaskID+"/content", nil)
+	VideoProxy(videoCtx)
+	assert.Equal(t, http.StatusOK, videoRec.Code)
+	assert.Equal(t, "mp4-video-payload", videoRec.Body.String())
+
+	artRec := httptest.NewRecorder()
+	artCtx, _ := gin.CreateTestContext(artRec)
+	artCtx.Set(middleware.TaskArtifactAccessContextKey, true)
+	artCtx.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: "video"}}
+	artCtx.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/"+task.TaskID+"/artifacts/video/content", nil)
+	TaskArtifactContent(artCtx)
+	assert.Equal(t, http.StatusOK, artRec.Code)
+	assert.Equal(t, "mp4-video-payload", artRec.Body.String())
+}
+
+func TestPersistAsyncOpenAIImageTaskArtifactsToOSSAndRetrieve(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	allowPrivateTaskMediaTest(t)
+	t.Setenv("IMAGE_ARTIFACT_DIR", t.TempDir())
+	_, snapshotObjects := startMockMediaRelayOSS(t)
+
+	var upstreamExpired atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upstreamExpired.Load() {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("upstream-png-bytes"))
+	}))
+	defer upstream.Close()
+
+	task.Platform = constant.TaskPlatformOpenAIImage
+	b64Payload := base64.StdEncoding.EncodeToString([]byte("b64-png-bytes"))
+	responseJSON, err := json.Marshal(map[string]any{
+		"created": 1796000000,
+		"data": []map[string]any{
+			{"b64_json": b64Payload},
+			{"url": upstream.URL + "/img2.png"},
+		},
+	})
+	require.NoError(t, err)
+
+	extracted, err := service.ExtractOpenAIImageArtifacts(task.TaskID, responseJSON)
+	require.NoError(t, err)
+	require.Len(t, extracted.Images, 2)
+	require.NotEmpty(t, extracted.Images[0].LocalFile)
+
+	changed := persistOpenAIImageTaskArtifacts(t.Context(), task, extracted)
+	require.True(t, changed)
+	assert.Empty(t, extracted.Images[0].LocalFile, "local file should be replaced once persisted to OSS")
+	assert.True(t, strings.HasPrefix(extracted.Images[0].URL, "https://media-oss.magirouter.com/magicanva/media/task-artifacts/"))
+	assert.True(t, strings.HasPrefix(extracted.Images[1].URL, "https://media-oss.magirouter.com/magicanva/media/task-artifacts/"))
+	assert.Len(t, snapshotObjects(), 2)
+
+	task.SetData(extracted)
+	require.NoError(t, model.DB.Save(task).Error)
+
+	// Upstream disappears; both URL and b64_json retrieval still succeed via OSS.
+	upstreamExpired.Store(true)
+
+	gin.SetMode(gin.TestMode)
+	urlRec := httptest.NewRecorder()
+	urlCtx, _ := gin.CreateTestContext(urlRec)
+	urlCtx.Set("id", task.UserId)
+	urlCtx.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+	urlCtx.Request = httptest.NewRequest(http.MethodGet, "/v1/images/tasks/"+task.TaskID, nil)
+	GetOpenAIImageTask(urlCtx)
+	require.Equal(t, http.StatusOK, urlRec.Code)
+	var urlResp struct {
+		Data []struct {
+			URL string `json:"url"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(urlRec.Body.Bytes(), &urlResp))
+	require.Len(t, urlResp.Data, 2)
+	assert.Equal(t, extracted.Images[0].URL, urlResp.Data[0].URL)
+	assert.Equal(t, extracted.Images[1].URL, urlResp.Data[1].URL)
+
+	b64Rec := httptest.NewRecorder()
+	b64Ctx, _ := gin.CreateTestContext(b64Rec)
+	b64Ctx.Set("id", task.UserId)
+	b64Ctx.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+	b64Ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/images/tasks/"+task.TaskID+"?response_format=b64_json", nil)
+	GetOpenAIImageTask(b64Ctx)
+	require.Equal(t, http.StatusOK, b64Rec.Code)
+	var b64Resp struct {
+		Data []struct {
+			B64JSON string `json:"b64_json"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(b64Rec.Body.Bytes(), &b64Resp))
+	require.Len(t, b64Resp.Data, 2)
+	assert.Equal(t, b64Payload, b64Resp.Data[0].B64JSON)
+	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("upstream-png-bytes")), b64Resp.Data[1].B64JSON)
+}

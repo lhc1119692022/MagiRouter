@@ -476,7 +476,7 @@ it.each([
     } else if (studio.mode === 'video') {
       await user.click(screen.getByRole('button', { name: '添加参考素材' }))
       await user.type(
-        screen.getByPlaceholderText('粘贴图片 / 视频链接后回车'),
+        screen.getByPlaceholderText('粘贴图片链接后回车'),
         'https://private.example.test/reference.png{Enter}'
       )
     }

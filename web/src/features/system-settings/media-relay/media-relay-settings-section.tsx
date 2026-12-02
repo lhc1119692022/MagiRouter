@@ -699,7 +699,7 @@ export function MediaRelaySettingsSection() {
               </p>
               <p>
                 {t(
-                  '1. CORS: allow your MagiCanva origin with methods PUT, GET, HEAD and header Content-Type.'
+                  '1. CORS: allow your MagiCanva and main-site origins with methods PUT, GET, HEAD and header Content-Type.'
                 )}
               </p>
               <p>
@@ -723,10 +723,11 @@ export function MediaRelaySettingsSection() {
               <span>
                 {t('Daily Transfer Traffic & Temporary Global Boost')}
               </span>
+              <Badge variant='secondary'>{t('Unlimited')}</Badge>
             </CardTitle>
             <CardDescription>
               {t(
-                'Quotas below represent daily cloud transfer traffic (MB/day, reset at 00:00 Asia/Shanghai), not permanent cloud storage space.'
+                'Daily upload traffic caps are currently disabled (unlimited uploads). Usage statistics and per-file size limits still apply.'
               )}
             </CardDescription>
           </CardHeader>

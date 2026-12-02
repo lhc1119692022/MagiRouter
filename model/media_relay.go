@@ -78,6 +78,7 @@ func (MediaRelayObject) TableName() string {
 // MediaTrafficQuotaSummary 汇总用户当日云端中转流量使用与有效配额明细
 type MediaTrafficQuotaSummary struct {
 	Enabled              bool   `json:"enabled"`
+	Unlimited            bool   `json:"unlimited"`
 	Provider             string `json:"provider"`
 	Region               string `json:"region"`
 	TrafficDate          string `json:"traffic_date"`
@@ -144,14 +145,9 @@ func computeMediaTrafficSummary(
 		}
 	}
 
-	effectiveBytes := baseBytes + groupBonusBytes + globalBonusBytes + userBonusBytes
-	remainingBytes := effectiveBytes - usage.UsedBytes
-	if remainingBytes < 0 {
-		remainingBytes = 0
-	}
-
 	return MediaTrafficQuotaSummary{
 		Enabled:              cfg.IsReady(),
+		Unlimited:            true,
 		Provider:             cfg.Provider,
 		Region:               cfg.Region,
 		TrafficDate:          dateKey,
@@ -169,8 +165,8 @@ func computeMediaTrafficSummary(
 		UserBonusBytes:       userBonusBytes,
 		UserBonusExpiresAt:   userBonusExpiresAt,
 		UserBonusNote:        userBonusNote,
-		EffectiveDailyBytes:  effectiveBytes,
-		RemainingBytes:       remainingBytes,
+		EffectiveDailyBytes:  0,
+		RemainingBytes:       0,
 	}
 }
 
@@ -238,7 +234,7 @@ func FindReusableMediaRelayObject(userId int, sha256Hex string, sizeBytes int64,
 	return &existing, nil
 }
 
-// ReserveUserMediaDailyTraffic 原子校验并扣减用户当日中转流量配额，同时登记待上传对象
+// ReserveUserMediaDailyTraffic 记录用户当日云端中转用量并登记待上传对象（不限制每日上传流量）
 func ReserveUserMediaDailyTraffic(
 	userId int,
 	sizeBytes int64,
@@ -258,11 +254,6 @@ func ReserveUserMediaDailyTraffic(
 		if err != nil {
 			return err
 		}
-		preUsage, err := loadUserDailyTrafficTx(tx, userId, dateKey)
-		if err != nil {
-			return err
-		}
-		effective := computeMediaTrafficSummary(cfg, group, preUsage, override, now).EffectiveDailyBytes
 
 		seed := MediaDailyTraffic{
 			UserId:      userId,
@@ -279,7 +270,7 @@ func ReserveUserMediaDailyTraffic(
 		}
 
 		updateRes := tx.Model(&MediaDailyTraffic{}).
-			Where("user_id = ? AND traffic_date = ? AND used_bytes + ? <= ?", userId, dateKey, sizeBytes, effective).
+			Where("user_id = ? AND traffic_date = ?", userId, dateKey).
 			Updates(map[string]any{
 				"used_bytes":   gorm.Expr("used_bytes + ?", sizeBytes),
 				"upload_count": gorm.Expr("upload_count + 1"),
@@ -287,11 +278,6 @@ func ReserveUserMediaDailyTraffic(
 			})
 		if updateRes.Error != nil {
 			return updateRes.Error
-		}
-		if updateRes.RowsAffected == 0 {
-			latestUsage, _ := loadUserDailyTrafficTx(tx, userId, dateKey)
-			summary = computeMediaTrafficSummary(cfg, group, latestUsage, override, now)
-			return ErrMediaDailyTrafficExceeded
 		}
 
 		obj.UserId = userId

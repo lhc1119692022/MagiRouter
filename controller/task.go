@@ -99,11 +99,18 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 		return
 	}
 	items := make([]taskArtifactResponse, 0, len(artifacts))
+	artifactStore := service.GetTaskArtifactStore()
 	for _, artifact := range artifacts {
-		contentURL, buildErr := service.BuildTaskArtifactContentURL(task.TaskID, artifact.Key)
-		if buildErr != nil {
-			writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_url_error", "Failed to build artifact content URL")
-			return
+		var contentURL string
+		if ref, resolveErr := artifactStore.Resolve(task, artifact.Key); resolveErr == nil && ref != nil && strings.TrimSpace(ref.PublicURL) != "" {
+			contentURL = ref.PublicURL
+		} else {
+			var buildErr error
+			contentURL, buildErr = service.BuildTaskArtifactContentURL(task.TaskID, artifact.Key)
+			if buildErr != nil {
+				writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_url_error", "Failed to build artifact content URL")
+				return
+			}
 		}
 		items = append(items, taskArtifactResponse{
 			Key:        artifact.Key,
@@ -117,10 +124,16 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 		response["legacy_audio_clips"] = legacySunoAudioClips(task.Data)
 	}
 	if legacyVideoAvailable(task) {
-		legacyContentURL, buildErr := service.BuildTaskArtifactContentURL(task.TaskID, "video")
-		if buildErr != nil {
-			writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_url_error", "Failed to build artifact content URL")
-			return
+		var legacyContentURL string
+		if ref, resolveErr := artifactStore.Resolve(task, "video"); resolveErr == nil && ref != nil && strings.TrimSpace(ref.PublicURL) != "" {
+			legacyContentURL = ref.PublicURL
+		} else {
+			var buildErr error
+			legacyContentURL, buildErr = service.BuildTaskArtifactContentURL(task.TaskID, "video")
+			if buildErr != nil {
+				writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_url_error", "Failed to build artifact content URL")
+				return
+			}
 		}
 		response["legacy_content_url"] = legacyContentURL
 	}
@@ -361,6 +374,14 @@ func TaskArtifactContent(c *gin.Context) {
 			writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 			return
 		}
+		artifactStore := service.GetTaskArtifactStore()
+		if ref, resolveErr := artifactStore.Resolve(task, "video"); resolveErr == nil && ref != nil {
+			if serveErr := artifactStore.Serve(c, task, ref); serveErr == nil || c.Writer.Written() {
+				return
+			} else {
+				logger.LogWarn(c.Request.Context(), fmt.Sprintf("Failed to serve stored legacy artifact for task %s, falling back to upstream: %v", task.TaskID, serveErr))
+			}
+		}
 		descriptor := &relaychannel.TaskContentRequest{
 			URL:            task.GetResultURL(),
 			Method:         c.Request.Method,
@@ -389,8 +410,11 @@ func TaskArtifactContent(c *gin.Context) {
 	}
 	artifactStore := service.GetTaskArtifactStore()
 	if ref, resolveErr := artifactStore.Resolve(task, artifactKey); resolveErr == nil && ref != nil {
-		_ = artifactStore.Serve(c, task, ref)
-		return
+		if serveErr := artifactStore.Serve(c, task, ref); serveErr == nil || c.Writer.Written() {
+			return
+		} else {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("Failed to serve stored artifact %s for task %s, falling back to upstream: %v", artifactKey, task.TaskID, serveErr))
+		}
 	}
 
 	if task.Platform == constant.TaskPlatformOpenAIImage {

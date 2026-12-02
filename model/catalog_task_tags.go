@@ -280,7 +280,7 @@ func isVideoConstraintDeclarationValue(body string) bool {
 		case "r":
 			for part := range strings.SplitSeq(value, "+") {
 				switch strings.ToLower(part) {
-				case "480p", "720p", "1080p", "4k":
+				case "360p", "480p", "512p", "540p", "720p", "768p", "1080p", "2k", "4k":
 				default:
 					return false
 				}
@@ -289,7 +289,7 @@ func isVideoConstraintDeclarationValue(body string) bool {
 		case "a":
 			for part := range strings.SplitSeq(value, "+") {
 				switch part {
-				case "16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive":
+				case "16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9", "adaptive":
 				default:
 					return false
 				}

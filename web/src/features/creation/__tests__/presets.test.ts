@@ -62,4 +62,26 @@ it('requires both a supported operation and an actual compatible endpoint; never
     supported_endpoint_types: ['gemini'],
   } as PricingModel
   expect(supportsStudioTask(geminiChatOnly, 'image', 'generate')).toBe(false)
+
+  const unifiedVideoModel = {
+    model_name: 'veo-3.1-generate-preview',
+    supported_endpoint_types: ['openai-video'],
+  } as PricingModel
+  expect(supportsStudioTask(unifiedVideoModel, 'video', 't2v')).toBe(true)
+  expect(supportsStudioTask(unifiedVideoModel, 'video', 'i2v')).toBe(true)
+  expect(supportsStudioTask(unifiedVideoModel, 'video', 'ref2v')).toBe(true)
+  expect(
+    supportsStudioTask(
+      { ...unifiedVideoModel, input_modalities: ['text'] },
+      'video',
+      'i2v'
+    )
+  ).toBe(false)
+  expect(
+    supportsStudioTask(
+      { ...unifiedVideoModel, tags: '@mr:vcap:v1=m:t2v' },
+      'video',
+      'i2v'
+    )
+  ).toBe(false)
 })

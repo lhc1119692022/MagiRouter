@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -141,6 +143,21 @@ type TaskPrivateData struct {
 	// RequestPlugins is set when a request plugin instance may report the
 	// task: the task reports once, at its final state.
 	RequestPlugins *TaskRequestPlugins `json:"request_plugins,omitempty"`
+	// StoredArtifacts records generated artifacts persisted to the configured
+	// object storage bucket (e.g. Aliyun Hong Kong OSS), keyed by artifact key.
+	StoredArtifacts map[string]*StoredTaskArtifact `json:"stored_artifacts,omitempty"`
+}
+
+// StoredTaskArtifact records metadata for a task artifact persisted to object storage.
+type StoredTaskArtifact struct {
+	Backend   string `json:"backend,omitempty"`
+	Bucket    string `json:"bucket,omitempty"`
+	ObjectKey string `json:"object_key,omitempty"`
+	PublicURL string `json:"public_url,omitempty"`
+	MimeType  string `json:"mime_type,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	StoredAt  int64  `json:"stored_at,omitempty"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
 }
 
 // TaskRequestPlugins is what the report of a task needs from its
@@ -221,6 +238,43 @@ func (t *Task) GetResultURL() string {
 	return t.FailReason
 }
 
+// SaveTaskStoredArtifacts merges persisted object-storage artifact references into
+// the task's private_data JSON without overwriting unrelated task columns.
+func SaveTaskStoredArtifacts(taskID string, artifacts map[string]*StoredTaskArtifact, updateResultURL string) error {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || (len(artifacts) == 0 && strings.TrimSpace(updateResultURL) == "") {
+		return nil
+	}
+	nowUnix := time.Now().Unix()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var row Task
+		if err := tx.Select("id", "private_data").Where("task_id = ?", taskID).First(&row).Error; err != nil {
+			return err
+		}
+		if len(artifacts) > 0 {
+			if row.PrivateData.StoredArtifacts == nil {
+				row.PrivateData.StoredArtifacts = make(map[string]*StoredTaskArtifact, len(artifacts))
+			}
+			for key, artifact := range artifacts {
+				if strings.TrimSpace(key) == "" || artifact == nil {
+					continue
+				}
+				copied := *artifact
+				row.PrivateData.StoredArtifacts[key] = &copied
+			}
+		}
+		if cleanedURL := strings.TrimSpace(updateResultURL); cleanedURL != "" {
+			row.PrivateData.ResultURL = cleanedURL
+		}
+		return tx.Model(&Task{}).
+			Where("id = ?", row.ID).
+			Updates(map[string]any{
+				"private_data": row.PrivateData,
+				"updated_at":   nowUnix,
+			}).Error
+	})
+}
+
 // GenerateTaskID 生成对外暴露的 task_xxxx 格式 ID
 func GenerateTaskID() string {
 	key, _ := common.GenerateRandomCharsKey(32)
@@ -245,7 +299,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
-		!p.ResultDiscarded && p.RequestPlugins == nil {
+		!p.ResultDiscarded && p.RequestPlugins == nil && len(p.StoredArtifacts) == 0 {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。

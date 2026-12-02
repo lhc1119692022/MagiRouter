@@ -1,0 +1,263 @@
+import { api } from '@/lib/api'
+
+import type { VideoMediaRole } from './video-model-params'
+
+interface MediaPresignResponse {
+  success?: boolean
+  message?: string
+  code?: string
+  max_file_size_bytes?: number
+  data?: {
+    reused?: boolean
+    object_id?: number
+    upload_url?: string
+    upload_method?: string
+    upload_headers?: Record<string, string>
+    public_url?: string
+  }
+}
+
+interface MediaCompleteResponse {
+  success?: boolean
+  message?: string
+  data?: {
+    public_url?: string
+  }
+}
+
+export interface VideoRoleSlotOption {
+  role: VideoMediaRole
+  count: number
+  max: number
+  blocked?: boolean
+}
+
+export interface UploadedVideoReferenceMedia {
+  url: string
+  fileName: string
+  reused: boolean
+}
+
+export class VideoMediaUploadError extends Error {
+  readonly code?: string
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'VideoMediaUploadError'
+    this.code = code
+  }
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
+const VIDEO_EXT_RE = /\.(mp4|mov|webm|m4v|avi|mkv)$/i
+const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|ogg|flac|opus)$/i
+
+export function acceptForVideoMediaRole(role: VideoMediaRole): string {
+  if (role === 'reference_video') return 'video/*'
+  if (role === 'reference_audio') return 'audio/*'
+  return 'image/*'
+}
+
+export function acceptForAvailableVideoRoles(
+  slots: readonly VideoRoleSlotOption[],
+  imageAccept = 'image/*'
+): string {
+  const accepts = new Set<string>()
+  for (const slot of slots) {
+    if (slot.max <= 0 || slot.count >= slot.max || slot.blocked) continue
+    if (slot.role === 'reference_video') {
+      accepts.add('video/*')
+    } else if (slot.role === 'reference_audio') {
+      accepts.add('audio/*')
+    } else {
+      accepts.add(imageAccept)
+    }
+  }
+  return [...accepts].join(',')
+}
+
+export function matchesVideoMediaRole(
+  file: Pick<File, 'type' | 'name'>,
+  role: VideoMediaRole
+): boolean {
+  const mime = (file.type || '').trim().toLowerCase()
+  const name = (file.name || '').trim()
+  if (role === 'reference_video') {
+    return mime.startsWith('video/') || (!mime && VIDEO_EXT_RE.test(name))
+  }
+  if (role === 'reference_audio') {
+    return mime.startsWith('audio/') || (!mime && AUDIO_EXT_RE.test(name))
+  }
+  return mime.startsWith('image/') || (!mime && IMAGE_EXT_RE.test(name))
+}
+
+export function resolveVideoMediaRoleForFile(
+  file: Pick<File, 'type' | 'name'>,
+  selectedRole: VideoMediaRole,
+  slots: readonly VideoRoleSlotOption[]
+): VideoMediaRole | null {
+  const available = slots.filter(
+    (slot) => slot.max > 0 && slot.count < slot.max && !slot.blocked
+  )
+  const preferred = available.find((slot) => slot.role === selectedRole)
+  if (preferred && matchesVideoMediaRole(file, preferred.role)) {
+    return preferred.role
+  }
+  const matched = available.find((slot) =>
+    matchesVideoMediaRole(file, slot.role)
+  )
+  return matched ? matched.role : null
+}
+
+async function computeFileSha256Hex(file: File): Promise<string> {
+  if (
+    typeof globalThis.crypto === 'undefined' ||
+    !globalThis.crypto.subtle ||
+    typeof file.arrayBuffer !== 'function'
+  ) {
+    return ''
+  }
+  try {
+    const buffer = await file.arrayBuffer()
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer)
+    return [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('')
+  } catch {
+    return ''
+  }
+}
+
+function toVideoMediaUploadError(
+  error: unknown,
+  fallback: string
+): VideoMediaUploadError {
+  if (error instanceof VideoMediaUploadError) {
+    return error
+  }
+  if (error && typeof error === 'object' && 'response' in error) {
+    const resp = (error as { response?: { data?: MediaPresignResponse } })
+      .response?.data
+    if (resp?.code === 'MEDIA_RELAY_NOT_CONFIGURED') {
+      return new VideoMediaUploadError(
+        '主站尚未启用云端媒体中转，请联系管理员检查对象存储配置，或改用粘贴公网链接。',
+        resp.code
+      )
+    }
+    if (resp?.code === 'MEDIA_FILE_TOO_LARGE') {
+      const maxMB = resp.max_file_size_bytes
+        ? Math.round(resp.max_file_size_bytes / (1024 * 1024))
+        : 0
+      return new VideoMediaUploadError(
+        maxMB > 0
+          ? `单个文件超过主站允许的大小上限（${maxMB} MB）。`
+          : '单个文件超过主站允许的大小上限。',
+        resp.code
+      )
+    }
+    if (typeof resp?.message === 'string' && resp.message.trim()) {
+      return new VideoMediaUploadError(resp.message.trim(), resp.code)
+    }
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return new VideoMediaUploadError(error.message.trim())
+  }
+  return new VideoMediaUploadError(fallback)
+}
+
+export async function uploadVideoReferenceMedia(
+  file: File,
+  signal?: AbortSignal
+): Promise<UploadedVideoReferenceMedia> {
+  const sha256 = await computeFileSha256Hex(file)
+  const contentType = file.type?.trim() || 'application/octet-stream'
+
+  let presignBody: MediaPresignResponse
+  try {
+    const response = await api.post<MediaPresignResponse>(
+      '/api/user/media/presign',
+      {
+        file_name: file.name || 'media.bin',
+        content_type: contentType,
+        size_bytes: file.size,
+        sha256,
+      },
+      { signal }
+    )
+    presignBody = response.data
+  } catch (error) {
+    throw toVideoMediaUploadError(error, '申请云端中转上传签名失败，请重试。')
+  }
+
+  if (presignBody?.success === false || !presignBody?.data) {
+    throw new VideoMediaUploadError(
+      presignBody?.message?.trim() || '申请云端中转上传签名失败。',
+      presignBody?.code
+    )
+  }
+
+  const data = presignBody.data
+  if (data.reused && data.public_url) {
+    return {
+      url: data.public_url,
+      fileName: file.name,
+      reused: true,
+    }
+  }
+
+  const uploadUrl = data.upload_url?.trim()
+  const objectId = Number(data.object_id || 0)
+  if (!uploadUrl || !objectId) {
+    throw new VideoMediaUploadError('云端中转接口未返回有效的上传地址。')
+  }
+
+  try {
+    const putHeaders: Record<string, string> = {
+      ...data.upload_headers,
+    }
+    if (!putHeaders['Content-Type'] && !putHeaders['content-type']) {
+      putHeaders['Content-Type'] = contentType
+    }
+    const putResponse = await fetch(uploadUrl, {
+      method: (data.upload_method || 'PUT').toUpperCase(),
+      headers: putHeaders,
+      body: file,
+      signal,
+    })
+    if (!putResponse.ok) {
+      throw new VideoMediaUploadError(
+        `直传对象存储失败（HTTP ${putResponse.status}），请检查存储桶 CORS 配置。`
+      )
+    }
+  } catch (error) {
+    void api
+      .post('/api/user/media/abort', { object_id: objectId })
+      .catch(() => {})
+    throw toVideoMediaUploadError(
+      error,
+      '直传对象存储失败，请检查网络连接或存储桶 CORS 配置。'
+    )
+  }
+
+  try {
+    const completeResponse = await api.post<MediaCompleteResponse>(
+      '/api/user/media/complete',
+      { object_id: objectId },
+      { signal }
+    )
+    const finalUrl =
+      completeResponse.data?.data?.public_url?.trim() ||
+      data.public_url?.trim() ||
+      ''
+    if (!finalUrl) {
+      throw new VideoMediaUploadError('云端中转上传完成但未返回公网访问地址。')
+    }
+    return {
+      url: finalUrl,
+      fileName: file.name,
+      reused: false,
+    }
+  } catch (error) {
+    throw toVideoMediaUploadError(error, '确认云端中转素材就绪失败，请重试。')
+  }
+}

@@ -10,6 +10,7 @@ import { usePricingData } from '@/features/pricing/hooks'
 import type { PricingModel } from '@/features/pricing/types'
 import { api } from '@/lib/api'
 import {
+  getConfiguredTaskCapabilities,
   getModelCategories,
   getModelTaskCapabilities,
   type ModelTaskCapability,
@@ -19,6 +20,7 @@ import {
   getServerErrorStatus,
   requireServerSuccess,
 } from '@/lib/server-error-message'
+import { getConfiguredVideoConstraints } from '@/lib/video-model-constraints'
 import { useAuthStore } from '@/stores/auth-store'
 
 const chat = z.strictObject({
@@ -40,18 +42,46 @@ const image = z.strictObject({
 const video = z.strictObject({
   videoTask: z.enum(['t2v', 'i2v', 'ref2v']).optional(),
   resolution: z
-    .enum(['480p', '720p', '1080p', '4k', '480P', '720P', '1080P'])
+    .enum([
+      '360p',
+      '480p',
+      '512p',
+      '540p',
+      '720p',
+      '768p',
+      '1080p',
+      '2k',
+      '4k',
+      '480P',
+      '512P',
+      '720P',
+      '768P',
+      '1080P',
+      '2K',
+      '4K',
+    ])
     .optional(),
   aspectRatio: z
-    .enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'adaptive'])
+    .enum([
+      '16:9',
+      '9:16',
+      '1:1',
+      '4:3',
+      '3:4',
+      '3:2',
+      '2:3',
+      '21:9',
+      'adaptive',
+    ])
     .optional(),
   duration: z
     .number()
     .int()
-    .refine((value) => value === -1 || (value >= 1 && value <= 60))
+    .refine((value) => value === -1 || (value >= 1 && value <= 300))
     .optional(),
   nativeAudio: z.boolean().optional(),
   cameraFixed: z.boolean().optional(),
+  qualityMode: z.enum(['std', 'pro', '4k']).optional(),
 })
 const audio = z.strictObject({
   voice: z
@@ -274,7 +304,40 @@ export function supportsStudioTask(
       capability =
         task === 'i2v' || task === 'ref2v' ? 'image-to-video' : 'text-to-video'
       compatible = ['openai-video', '/v1/videos', '/v1/video/generations']
-      break
+      if (!compatible.some((value) => endpoints.has(value))) {
+        return false
+      }
+      {
+        const configuredModes = getConfiguredVideoConstraints(model.tags)?.modes
+        if (
+          configuredModes?.length &&
+          (task === 't2v' || task === 'i2v' || task === 'ref2v')
+        ) {
+          return configuredModes.includes(task)
+        }
+        if (capabilities.includes(capability)) {
+          return true
+        }
+        if (task === 'i2v' || task === 'ref2v') {
+          const declaredTasks = getConfiguredTaskCapabilities(model.tags)
+          if (declaredTasks && !declaredTasks.includes('image-to-video')) {
+            return false
+          }
+          const inputs = model.input_modalities ?? []
+          if (inputs.length === 0) {
+            return capabilities.includes('text-to-video')
+          }
+          if (task === 'ref2v') {
+            return (
+              inputs.includes('image') ||
+              inputs.includes('video') ||
+              inputs.includes('audio')
+            )
+          }
+          return inputs.includes('image')
+        }
+        return false
+      }
     case 'audio':
       capability = 'text-to-speech'
       compatible = ['audio-speech', 'speech', 'tts', '/v1/audio/speech']

@@ -63,17 +63,13 @@ import {
   resolveImageRoute,
   type ImageRouteResolution,
 } from '../lib/image-routing'
-import { ImageLayerInspector } from './image-layer-inspector'
-import { ImageParameterControls } from './image-parameter-controls'
-import {
-  ImageReferenceSlots,
-  type ImageReferenceItem,
-} from './image-reference-slots'
 import {
   buildVideoRequestPayload,
   createDefaultVideoParams,
   extractVideoMediaFromPayload,
+  formatVideoStageSpec,
   getActiveVideoMedia,
+  isVideoPromptOptional,
   parseVideoTaskStatusResponse,
   reconcileVideoParams,
   resolveVideoDownloadTarget,
@@ -86,6 +82,12 @@ import {
   type VideoMediaRole,
   type VideoStudioParams,
 } from '../lib/video-model-params'
+import { ImageLayerInspector } from './image-layer-inspector'
+import { ImageParameterControls } from './image-parameter-controls'
+import {
+  ImageReferenceSlots,
+  type ImageReferenceItem,
+} from './image-reference-slots'
 import { SavePresetAction } from './save-preset-action'
 import { VideoParameterControls } from './video-parameter-controls'
 import { VideoPollingGuide } from './video-polling-guide'
@@ -865,8 +867,10 @@ function MediaSession(
     createDefaultImageParams(imageProfile, imagePreset)
   )
   useEffect(() => {
-    setVideoParams((prev) => reconcileVideoParams(prev, videoProfile))
-  }, [videoProfile])
+    setVideoParams((prev) =>
+      reconcileVideoParams(prev, videoProfile, videoMedia)
+    )
+  }, [videoMedia, videoProfile])
   const [voice, setVoice] = useState(audioPreset?.voice ?? 'marin')
   const [audioFormat, setAudioFormat] = useState<
     'mp3' | 'wav' | 'opus' | 'aac' | 'flac'
@@ -895,13 +899,10 @@ function MediaSession(
   )
   const videoPromptOptional =
     mode === 'video' &&
-    videoProfile.promptOptionalWithMedia &&
-    activeVideoMedia.length > 0
+    isVideoPromptOptional(videoProfile, videoParams, activeVideoMedia)
   const { onLayerDecompositionChange } = props
   useEffect(() => {
-    onLayerDecompositionChange(
-      layerDecompositionEnabled || videoPromptOptional
-    )
+    onLayerDecompositionChange(layerDecompositionEnabled || videoPromptOptional)
   }, [
     layerDecompositionEnabled,
     onLayerDecompositionChange,
@@ -1181,8 +1182,8 @@ function MediaSession(
   )
   const videoParamBlocked = Boolean(
     videoValidation &&
-      !videoValidation.valid &&
-      videoValidation.reason !== '请输入视频提示词。'
+    !videoValidation.valid &&
+    videoValidation.reason !== '请输入视频提示词。'
   )
   const insufficientReferences =
     presetRequiresReference || layerNeedsSingleReference || videoParamBlocked
@@ -1224,11 +1225,11 @@ function MediaSession(
         parsedJson.value.input.trim().length > 0
       )
     }
-    if (
-      videoProfile.promptOptionalWithMedia &&
-      Array.isArray(parsedJson.value.media) &&
-      parsedJson.value.media.length > 0
-    ) {
+    const extractedJsonMedia = extractVideoMediaFromPayload(
+      parsedJson.value,
+      videoProfile
+    )
+    if (isVideoPromptOptional(videoProfile, videoParams, extractedJsonMedia)) {
       return true
     }
     return (
@@ -1250,7 +1251,7 @@ function MediaSession(
   } else if (!supportedSceneModel) {
     if (props.preset) {
       blockingReason = t('This model is not available for this preset.')
-    } else if (mode === 'image') {
+    } else if (mode === 'image' || mode === 'video') {
       blockingReason = t('This model does not have {{endpoint}} configured.', {
         endpoint: endpointPath,
       })
@@ -1359,15 +1360,22 @@ function MediaSession(
 
   const handlePatchVideoParams = (patch: Partial<VideoStudioParams>) => {
     setVideoParams((prev) =>
-      reconcileVideoParams({ ...prev, ...patch }, videoProfile)
+      reconcileVideoParams({ ...prev, ...patch }, videoProfile, videoMedia)
     )
   }
 
-  const handleAddVideoMedia = (role: VideoMediaRole, url: string) => {
+  const handleAddVideoMedia = (
+    role: VideoMediaRole,
+    url: string,
+    name?: string
+  ) => {
     const cleaned = url.trim()
     if (!cleaned) return
     const entryId = `vmedia-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    setVideoMedia((prev) => [...prev, { id: entryId, role, url: cleaned }])
+    setVideoMedia((prev) => [
+      ...prev,
+      { id: entryId, role, url: cleaned, ...(name ? { name } : {}) },
+    ])
   }
 
   const handleRemoveVideoMedia = (id: string) => {
@@ -1376,14 +1384,28 @@ function MediaSession(
 
   const handleMoveVideoMedia = (id: string, direction: -1 | 1) => {
     setVideoMedia((prev) => {
-      const index = prev.findIndex((item) => item.id === id)
-      const targetIndex = index + direction
-      if (index < 0 || targetIndex < 0 || targetIndex >= prev.length) {
+      const visible = getActiveVideoMedia(
+        prev,
+        videoParams.videoTask,
+        videoProfile.mediaCaps
+      )
+      const visibleIdx = visible.findIndex((item) => item.id === id)
+      const swapVisibleIdx = visibleIdx + direction
+      if (
+        visibleIdx < 0 ||
+        swapVisibleIdx < 0 ||
+        swapVisibleIdx >= visible.length
+      ) {
         return prev
       }
+      const swapId = visible[swapVisibleIdx].id
+      const index = prev.findIndex((item) => item.id === id)
+      const targetIndex = prev.findIndex((item) => item.id === swapId)
+      if (index < 0 || targetIndex < 0) return prev
       const next = [...prev]
-      const [moved] = next.splice(index, 1)
-      next.splice(targetIndex, 0, moved)
+      const temp = next[index]
+      next[index] = next[targetIndex]
+      next[targetIndex] = temp
       return next
     })
   }
@@ -1600,8 +1622,7 @@ function MediaSession(
 
     setVideoTaskInfo((prev) => ({
       taskId: cleanedTaskId,
-      rawStatus:
-        prev?.taskId === cleanedTaskId ? prev.rawStatus : 'recovering',
+      rawStatus: prev?.taskId === cleanedTaskId ? prev.rawStatus : 'recovering',
       state: prev?.taskId === cleanedTaskId ? prev.state : 'running',
       progress: prev?.taskId === cleanedTaskId ? prev.progress : undefined,
       resultUrl: prev?.taskId === cleanedTaskId ? prev.resultUrl : undefined,
@@ -1991,11 +2012,15 @@ function MediaSession(
 
   const activeImageSize = getActiveImageSize(imageProfile, imageParams)
   const imageIntentLabel = t(getImageIntentLabelKey(effectiveImageRoute.intent))
-  const videoDurationDisplay =
-    videoProfile.supportsSmartDuration && videoParams.smartDuration
-      ? '智能时长'
-      : `${videoParams.duration}s`
-  const videoStageBadge = `VIDEO · ${getVideoTaskLabel(videoParams.videoTask)} · ${videoParams.resolution}`
+  let videoTierBadge = ''
+  if (videoProfile.qualityModes?.length) {
+    videoTierBadge = videoParams.qualityMode
+  } else if (videoProfile.resolutions.length > 0) {
+    videoTierBadge = videoParams.resolution
+  }
+  const videoStageBadge = videoTierBadge
+    ? `VIDEO · ${getVideoTaskLabel(videoParams.videoTask)} · ${videoTierBadge}`
+    : `VIDEO · ${getVideoTaskLabel(videoParams.videoTask)}`
   const imageStageBadge =
     imageProfile.isSeedream ||
     imageProfile.isGeminiImage ||
@@ -2285,8 +2310,15 @@ function MediaSession(
       prompt,
       parameters: {
         videoTask: videoParams.videoTask,
-        resolution: videoParams.resolution,
-        aspectRatio: videoParams.aspectRatio,
+        ...(videoProfile.resolutions.length > 0
+          ? { resolution: videoParams.resolution }
+          : {}),
+        ...(videoProfile.ratios.length > 0
+          ? { aspectRatio: videoParams.aspectRatio }
+          : {}),
+        ...(videoProfile.qualityModes?.length
+          ? { qualityMode: videoParams.qualityMode }
+          : {}),
         duration:
           videoProfile.supportsSmartDuration && videoParams.smartDuration
             ? -1
@@ -2890,7 +2922,11 @@ function MediaSession(
                         </span>
                         <span className='sr-card-route-tag tabular-nums'>
                           {mode === 'video'
-                            ? `${videoParams.resolution} · ${videoDurationDisplay} · ${videoParams.aspectRatio}`
+                            ? formatVideoStageSpec(
+                                videoProfile,
+                                videoParams,
+                                videoMedia
+                              )
                             : imageStageSpec}
                         </span>
                       </div>

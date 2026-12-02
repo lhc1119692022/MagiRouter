@@ -85,6 +85,36 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	artifactStore := service.GetTaskArtifactStore()
+	if artifactStore.Enabled() {
+		var storedRef *service.StoredArtifactRef
+		if taskHasPluginExecution(task) {
+			if artifacts, projectionErr := projectTaskArtifacts(task); projectionErr == nil {
+				for _, artifact := range artifacts {
+					if artifact.Type != "video" {
+						continue
+					}
+					if ref, resolveErr := artifactStore.Resolve(task, artifact.Key); resolveErr == nil && ref != nil {
+						storedRef = ref
+					}
+					break
+				}
+			}
+		}
+		if storedRef == nil {
+			if ref, resolveErr := artifactStore.Resolve(task, "video"); resolveErr == nil && ref != nil {
+				storedRef = ref
+			}
+		}
+		if storedRef != nil {
+			if serveErr := artifactStore.Serve(c, task, storedRef); serveErr == nil || c.Writer.Written() {
+				return
+			} else {
+				logger.LogWarn(c.Request.Context(), common.LogText("Failed to serve stored video for task %s, falling back to upstream: %v", taskID, serveErr))
+			}
+		}
+	}
+
 	var descriptor *relaychannel.TaskContentRequest
 	if taskHasPluginExecution(task) {
 		artifacts, projectionErr := projectTaskArtifacts(task)

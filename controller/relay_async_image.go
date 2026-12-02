@@ -398,6 +398,7 @@ func executeAsyncOpenAIImageTask(task *model.Task, relayInfo *relaycommon.RelayI
 			if consumeLog, ok := common.GetContextKeyType[*model.RecordConsumeLogParams](bgCtx, constant.ContextKeyConsumeLog); ok && consumeLog != nil {
 				task.Quota = consumeLog.Quota
 			}
+			persistOpenAIImageTaskArtifacts(bgCtx.Request.Context(), task, result)
 			task.SetData(result)
 			task.Status = model.TaskStatusSuccess
 			task.Progress = "100%"
@@ -546,22 +547,30 @@ func GetOpenAIImageTask(c *gin.Context) {
 			return
 		}
 		wantsB64 := strings.EqualFold(strings.TrimSpace(c.Query("response_format")), "b64_json")
+		artifactStore := service.GetTaskArtifactStore()
 		items := make([]gin.H, 0, len(result.Images))
 		for _, img := range result.Images {
 			entry := gin.H{}
 			if img.RevisedPrompt != "" {
 				entry["revised_prompt"] = img.RevisedPrompt
 			}
+			storedRef, _ := artifactStore.Resolve(task, img.Key)
 			if wantsB64 {
 				var encoded string
-				if img.LocalFile != "" {
+				if storedRef != nil {
+					raw, _, readErr := service.ReadStoredTaskArtifactBytes(c.Request.Context(), storedRef, maxAsyncImageDownloadBytes)
+					if readErr == nil {
+						encoded = base64.StdEncoding.EncodeToString(raw)
+					}
+				}
+				if encoded == "" && img.LocalFile != "" {
 					raw, readErr := service.ReadLocalImageArtifact(img.LocalFile)
 					if readErr != nil {
 						videoProxyError(c, http.StatusGone, "artifact_expired", "Image artifact is no longer available")
 						return
 					}
 					encoded = base64.StdEncoding.EncodeToString(raw)
-				} else if img.URL != "" {
+				} else if encoded == "" && img.URL != "" {
 					downloaded, dlErr := downloadOpenAIImageAsBase64(c.Request.Context(), img.URL)
 					if dlErr != nil {
 						videoProxyError(c, http.StatusBadGateway, "upstream_error", "Failed to fetch generated image")
@@ -571,10 +580,16 @@ func GetOpenAIImageTask(c *gin.Context) {
 				}
 				entry["b64_json"] = encoded
 			} else {
-				contentURL, urlErr := buildOpenAIImageArtifactURL(task.TaskID, img.Key)
-				if urlErr != nil {
-					videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to build image artifact URL")
-					return
+				var contentURL string
+				if storedRef != nil && strings.TrimSpace(storedRef.PublicURL) != "" {
+					contentURL = storedRef.PublicURL
+				} else {
+					var urlErr error
+					contentURL, urlErr = buildOpenAIImageArtifactURL(task.TaskID, img.Key)
+					if urlErr != nil {
+						videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to build image artifact URL")
+						return
+					}
 				}
 				entry["url"] = contentURL
 			}

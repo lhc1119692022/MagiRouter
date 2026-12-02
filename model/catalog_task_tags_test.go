@@ -46,6 +46,16 @@ func TestSplitAndNormalizeCatalogTaskTags(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Equal(t, "旧标签,@mr:vcap:v1=r:1080p;d:4-30", updatedCapAuto)
+
+	ordinaryExpanded, declExpanded := SplitCatalogTaskTags(
+		"高配,@mr:vcap:v1=r:360p+512p+540p+768p+2k+4k;a:3:2+2:3;d:4-16",
+	)
+	require.Equal(t, "高配", ordinaryExpanded)
+	require.Equal(
+		t,
+		"@mr:vcap:v1=r:360p+512p+540p+768p+2k+4k;a:3:2+2:3;d:4-16",
+		declExpanded,
+	)
 }
 
 func TestResolveModelCapabilityCategories(t *testing.T) {

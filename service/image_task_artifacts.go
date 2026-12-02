@@ -310,6 +310,14 @@ func ReadLocalImageArtifact(fileName string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(ResolveImageArtifactDir(), fileName))
 }
 
+// RemoveLocalImageArtifact removes a persisted local image artifact by safe filename.
+func RemoveLocalImageArtifact(fileName string) {
+	if !validateImageArtifactFilename(fileName) {
+		return
+	}
+	_ = os.Remove(filepath.Join(ResolveImageArtifactDir(), fileName))
+}
+
 // ServeLocalImageArtifact writes a persisted local image artifact to the HTTP response.
 func ServeLocalImageArtifact(c *gin.Context, fileName, mimeType string) error {
 	raw, err := ReadLocalImageArtifact(fileName)
@@ -401,5 +409,6 @@ func SaveRecoveredImageTask(c *gin.Context, info *relaycommon.RelayInfo, respons
 
 	common.SetContextKey(c, constant.ContextKeyRecoveredTaskId, taskID)
 	logger.LogInfo(c, common.LogText("saved recovered image task %s after client disconnect (%d image(s))", taskID, len(result.Images)))
+	ScheduleTaskArtifactPersistence(task)
 	return taskID
 }

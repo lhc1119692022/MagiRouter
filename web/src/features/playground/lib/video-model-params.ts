@@ -1,4 +1,4 @@
-import type { PricingModel } from '@/features/pricing/types'
+import type { BillingUsageSchema, PricingModel } from '@/features/pricing/types'
 import { getConfiguredTaskCapabilities } from '@/lib/model-task-capabilities'
 import {
   getConfiguredVideoConstraints,
@@ -13,8 +13,50 @@ export type VideoModelFamily =
   | 'seedance-2.0-mini'
   | 'seedance-2.5'
   | 'seedance-2.5-flash'
+  | 'seedance-1.5-pro'
+  | 'seedance-1.0-lite-t2v'
+  | 'seedance-1.0-lite-i2v'
+  | 'seedance-1.0'
   | 'wan-3.0'
   | 'wan-3.0-prime'
+  | 'wan-2.7-t2v'
+  | 'wan-2.7-i2v'
+  | 'wan-2.6-t2v'
+  | 'wan-2.6-i2v'
+  | 'wan-2.5-t2v'
+  | 'wan-2.5-i2v'
+  | 'wan-2.2-t2v'
+  | 'wan-2.2-i2v'
+  | 'wan-2.2-kf2v'
+  | 'wan-2.2-s2v'
+  | 'wanx-2.1-t2v'
+  | 'wanx-2.1-i2v'
+  | 'sora-2'
+  | 'sora-2-pro'
+  | 'veo-3.1'
+  | 'veo-3.0'
+  | 'veo-2.0'
+  | 'gemini-omni'
+  | 'kling-4.0'
+  | 'kling-v3'
+  | 'kling-v2.6'
+  | 'kling-v2.5'
+  | 'kling-legacy'
+  | 'vidu-q4'
+  | 'vidu-q3'
+  | 'vidu-q2'
+  | 'vidu-q1'
+  | 'vidu-2.0'
+  | 'minimax-h3'
+  | 'minimax-h3-max'
+  | 'hailuo-2.3'
+  | 'hailuo-2.3-fast'
+  | 'hailuo-02'
+  | 'hailuo-01'
+  | 'grok-imagine-video-1.5'
+  | 'grok-imagine-video'
+  | 'jimeng-3.0'
+  | 'jimeng-2.0'
   | 'magi-2'
   | 'muse'
   | 'generic'
@@ -22,6 +64,17 @@ export type VideoModelFamily =
 export type VideoModelProtocol =
   | 'doubao'
   | 'wan3'
+  | 'wan'
+  | 'sora'
+  | 'veo'
+  | 'gemini-omni'
+  | 'kling'
+  | 'kling4'
+  | 'vidu'
+  | 'hailuo-h3'
+  | 'hailuo-v1'
+  | 'xai'
+  | 'jimeng'
   | 'magi2'
   | 'muse'
   | 'generic'
@@ -29,15 +82,28 @@ export type VideoModelProtocol =
 export type VideoTaskMode = VideoConstraintMode
 
 export type VideoResolutionOption =
+  | '360p'
   | '480p'
+  | '512p'
+  | '540p'
   | '720p'
+  | '768p'
   | '1080p'
+  | '2k'
   | '4k'
   | '480P'
+  | '512P'
   | '720P'
+  | '768P'
   | '1080P'
+  | '2K'
+  | '4K'
 
 export type VideoAspectRatioOption = VideoConstraintRatio
+
+export type VideoQualityMode = 'std' | 'pro' | '4k'
+
+export type VideoImageUploadFormat = 'url' | 'data-url' | 'any'
 
 export type VideoMediaRole =
   | 'first_frame'
@@ -59,6 +125,7 @@ export interface VideoStudioParams {
   videoTask: VideoTaskMode
   resolution: VideoResolutionOption
   aspectRatio: VideoAspectRatioOption
+  qualityMode: VideoQualityMode
   duration: number
   smartDuration: boolean
   nativeAudio: boolean
@@ -86,11 +153,14 @@ export interface VideoModelProfile {
   defaultMode: VideoTaskMode
   resolutions: VideoResolutionOption[]
   defaultResolution: VideoResolutionOption
+  qualityModes?: VideoQualityMode[]
+  defaultQualityMode?: VideoQualityMode
   ratios: VideoAspectRatioOption[]
   defaultRatio: VideoAspectRatioOption
   minDuration: number
   maxDuration: number
   defaultDuration: number
+  allowedDurations?: number[]
   supportsSmartDuration: boolean
   supportsAudio: boolean
   defaultAudio: boolean
@@ -99,11 +169,14 @@ export interface VideoModelProfile {
   supportsWatermark: boolean
   defaultWatermark: boolean
   supportsSeed: boolean
+  seedMin?: number
   supportsPromptExtend: boolean
   defaultPromptExtend: boolean
   supportsShotType: boolean
   supportsNegativePrompt: boolean
   promptOptionalWithMedia: boolean
+  requiresAudioWithImage?: boolean
+  imageUploadFormat?: VideoImageUploadFormat
   mediaCaps: VideoMediaCaps
   mediaNote?: string
   isRestricted: boolean
@@ -114,6 +187,7 @@ export interface VideoPresetSeed {
   videoTask?: VideoTaskMode
   resolution?: VideoResolutionOption
   aspectRatio?: VideoAspectRatioOption
+  qualityMode?: VideoQualityMode
   duration?: number
   nativeAudio?: boolean
   cameraFixed?: boolean
@@ -193,6 +267,21 @@ const FIVE_RATIOS: VideoAspectRatioOption[] = [
   '3:4',
 ]
 
+const THREE_RATIOS: VideoAspectRatioOption[] = ['16:9', '9:16', '1:1']
+
+const TWO_RATIOS: VideoAspectRatioOption[] = ['16:9', '9:16']
+
+const XAI_RATIOS: VideoAspectRatioOption[] = [
+  '16:9',
+  '9:16',
+  '1:1',
+  '4:3',
+  '3:4',
+  '3:2',
+  '2:3',
+  '21:9',
+]
+
 const GENERIC_RATIOS: VideoAspectRatioOption[] = [
   '16:9',
   '9:16',
@@ -202,11 +291,124 @@ const GENERIC_RATIOS: VideoAspectRatioOption[] = [
   '21:9',
 ]
 
+const SORA_SIZE_MAP: Record<
+  string,
+  { resolution: '720p' | '1080p'; ratio: '16:9' | '9:16' }
+> = {
+  '1280x720': { resolution: '720p', ratio: '16:9' },
+  '720x1280': { resolution: '720p', ratio: '9:16' },
+  '1792x1024': { resolution: '1080p', ratio: '16:9' },
+  '1024x1792': { resolution: '1080p', ratio: '9:16' },
+}
+
+export function resolveSoraPixelSize(
+  resolution: VideoResolutionOption,
+  ratio: VideoAspectRatioOption
+): string {
+  const isHigh = resolution.toLowerCase() === '1080p'
+  const isPortrait = ratio === '9:16'
+  if (isHigh) {
+    return isPortrait ? '1024x1792' : '1792x1024'
+  }
+  return isPortrait ? '720x1280' : '1280x720'
+}
+
+function resolvePixelSizeForRatio(
+  resolution: VideoResolutionOption,
+  ratio: VideoAspectRatioOption
+): string {
+  const lower = resolution.toLowerCase()
+  const shortEdgeByTier: Record<string, number> = {
+    '4k': 2160,
+    '2k': 1440,
+    '1080p': 1080,
+    '480p': 480,
+    '360p': 360,
+  }
+  const shortEdge = shortEdgeByTier[lower] ?? 720
+  switch (ratio) {
+    case '9:16':
+      return `${shortEdge}x${Math.round((shortEdge * 16) / 9)}`
+    case '1:1':
+      return `${shortEdge}x${shortEdge}`
+    case '4:3':
+      return `${Math.round((shortEdge * 4) / 3)}x${shortEdge}`
+    case '3:4':
+      return `${shortEdge}x${Math.round((shortEdge * 4) / 3)}`
+    case '3:2':
+      return `${Math.round((shortEdge * 3) / 2)}x${shortEdge}`
+    case '2:3':
+      return `${shortEdge}x${Math.round((shortEdge * 3) / 2)}`
+    case '21:9':
+      return `${Math.round((shortEdge * 21) / 9)}x${shortEdge}`
+    default:
+      return `${Math.round((shortEdge * 16) / 9)}x${shortEdge}`
+  }
+}
+
+function parseRatioFromPixelSize(
+  rawSize: string,
+  allowedRatios: VideoAspectRatioOption[]
+): VideoAspectRatioOption | undefined {
+  const match = /^(\d+)\s*[x*]\s*(\d+)$/i.exec(rawSize.trim())
+  if (!match) return undefined
+  const width = Number(match[1])
+  const height = Number(match[2])
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return undefined
+  }
+  const target = Math.log(width / height)
+  let best: VideoAspectRatioOption | undefined
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const ratio of allowedRatios) {
+    const parts = ratio.split(':').map(Number)
+    if (parts.length !== 2 || !parts[0] || !parts[1]) continue
+    const distance = Math.abs(target - Math.log(parts[0] / parts[1]))
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = ratio
+    }
+  }
+  return best
+}
+
+function parseResolutionFromPixelSize(
+  rawSize: string,
+  allowedResolutions: VideoResolutionOption[]
+): VideoResolutionOption | undefined {
+  const lower = rawSize.trim().toLowerCase()
+  const soraEntry = SORA_SIZE_MAP[lower]
+  if (soraEntry) {
+    return allowedResolutions.find(
+      (item) => item.toLowerCase() === soraEntry.resolution
+    )
+  }
+  const match = /^(\d+)\s*[x*]\s*(\d+)$/i.exec(lower)
+  if (!match) return undefined
+  const shorter = Math.min(Number(match[1]), Number(match[2]))
+  let inferred = '360p'
+  if (shorter >= 2000) inferred = '4k'
+  else if (shorter >= 1400) inferred = '2k'
+  else if (shorter >= 900) inferred = '1080p'
+  else if (shorter >= 750) inferred = '768p'
+  else if (shorter >= 600) inferred = '720p'
+  else if (shorter >= 520) inferred = '540p'
+  else if (shorter >= 500) inferred = '512p'
+  else if (shorter >= 420) inferred = '480p'
+  return allowedResolutions.find((item) => item.toLowerCase() === inferred)
+}
+
 function createSeedanceBase(
   family: VideoModelFamily,
   displayName: string,
   resolutions: VideoResolutionOption[],
-  maxDuration: number
+  maxDuration: number,
+  overrides?: Partial<BaseVideoProfile>
 ): BaseVideoProfile {
   return {
     family,
@@ -229,11 +431,13 @@ function createSeedanceBase(
     supportsWatermark: true,
     defaultWatermark: false,
     supportsSeed: true,
+    seedMin: -1,
     supportsPromptExtend: false,
     defaultPromptExtend: false,
     supportsShotType: false,
     supportsNegativePrompt: false,
     promptOptionalWithMedia: false,
+    imageUploadFormat: 'url',
     mediaCaps: {
       firstFrame: 1,
       lastFrame: 1,
@@ -243,6 +447,7 @@ function createSeedanceBase(
     },
     mediaNote:
       '图生视频支持首帧/尾帧；多参考支持最多 9 张参考图、3 个参考视频和 3 段参考音频。',
+    ...overrides,
   }
 }
 
@@ -271,11 +476,13 @@ function createWan3Base(
     supportsWatermark: true,
     defaultWatermark: false,
     supportsSeed: true,
+    seedMin: -1,
     supportsPromptExtend: true,
     defaultPromptExtend: true,
     supportsShotType: true,
     supportsNegativePrompt: true,
     promptOptionalWithMedia: true,
+    imageUploadFormat: 'url',
     mediaCaps: {
       firstFrame: 1,
       lastFrame: 1,
@@ -285,6 +492,529 @@ function createWan3Base(
     },
     mediaNote:
       '图生视频支持首帧（必填）与可选尾帧；多参考支持最多 10 图 / 5 视频 / 5 音频，提供素材时提示词可留空。',
+  }
+}
+
+function createWanLegacyBase(
+  family: VideoModelFamily,
+  displayName: string,
+  config: {
+    modes: VideoTaskMode[]
+    resolutions: VideoResolutionOption[]
+    defaultResolution: VideoResolutionOption
+    ratios?: VideoAspectRatioOption[]
+    minDuration?: number
+    maxDuration?: number
+    defaultDuration?: number
+    allowedDurations?: number[]
+    supportsAudio?: boolean
+    supportsShotType?: boolean
+    supportsPromptExtend?: boolean
+    promptOptionalWithMedia?: boolean
+    requiresAudioWithImage?: boolean
+    mediaCaps?: VideoMediaCaps
+    mediaNote?: string
+  }
+): BaseVideoProfile {
+  const minDuration = config.minDuration ?? config.allowedDurations?.[0] ?? 5
+  const maxDuration = config.maxDuration ?? config.allowedDurations?.at(-1) ?? 5
+  return {
+    family,
+    displayName,
+    protocol: 'wan',
+    modes: config.modes,
+    defaultMode: config.modes[0],
+    resolutions: config.resolutions,
+    defaultResolution: config.defaultResolution,
+    ratios: config.ratios ?? [],
+    defaultRatio: config.ratios?.[0] ?? '16:9',
+    minDuration,
+    maxDuration,
+    defaultDuration: config.defaultDuration ?? 5,
+    allowedDurations: config.allowedDurations,
+    supportsSmartDuration: false,
+    supportsAudio: config.supportsAudio ?? false,
+    defaultAudio: config.supportsAudio ?? false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: true,
+    defaultWatermark: false,
+    supportsSeed: true,
+    seedMin: 0,
+    supportsPromptExtend: config.supportsPromptExtend ?? true,
+    defaultPromptExtend: config.supportsPromptExtend ?? true,
+    supportsShotType: config.supportsShotType ?? false,
+    supportsNegativePrompt: true,
+    promptOptionalWithMedia: config.promptOptionalWithMedia ?? false,
+    requiresAudioWithImage: config.requiresAudioWithImage,
+    imageUploadFormat: 'url',
+    mediaCaps: config.mediaCaps ?? {
+      firstFrame: 0,
+      lastFrame: 0,
+      refImages: 0,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote: config.mediaNote,
+  }
+}
+
+function createSoraBase(
+  family: 'sora-2' | 'sora-2-pro',
+  displayName: string,
+  resolutions: VideoResolutionOption[]
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'sora',
+    modes: ['t2v', 'i2v'],
+    defaultMode: 't2v',
+    resolutions,
+    defaultResolution: '720p',
+    ratios: [...TWO_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: 4,
+    maxDuration: 12,
+    defaultDuration: 4,
+    allowedDurations: [4, 8, 12],
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 0,
+      refImages: 0,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote:
+      '图生视频支持 1 张首帧参考图；尺寸按所选分辨率与横竖屏映射为标准像素规格。',
+  }
+}
+
+function createVeoBase(
+  family: 'veo-3.1' | 'veo-3.0' | 'veo-2.0',
+  displayName: string,
+  resolutions: VideoResolutionOption[]
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'veo',
+    modes: ['t2v', 'i2v'],
+    defaultMode: 't2v',
+    resolutions,
+    defaultResolution: '720p',
+    ratios: [...TWO_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: 4,
+    maxDuration: 8,
+    defaultDuration: 8,
+    allowedDurations: [4, 6, 8],
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: true,
+    seedMin: 0,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: true,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'data-url',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 0,
+      refImages: 0,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote:
+      '图生视频支持 1 张本地 JPEG/PNG 首帧图（自动转为 base64 data URL 传输）。',
+  }
+}
+
+function createGeminiOmniBase(maxDuration: number): BaseVideoProfile {
+  return {
+    family: 'gemini-omni',
+    displayName: 'Gemini Omni Flash',
+    protocol: 'gemini-omni',
+    modes: ['t2v', 'i2v', 'ref2v'],
+    defaultMode: 't2v',
+    resolutions: ['360p', '720p', '1080p', '4k'],
+    defaultResolution: '720p',
+    ratios: [...TWO_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: 3,
+    maxDuration,
+    defaultDuration: 8,
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: true,
+    imageUploadFormat: 'data-url',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 1,
+      refImages: 4,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote:
+      '支持上传 JPEG/PNG 本地图片：图生视频支持首帧/尾帧（首尾帧插值最长 10s），多参考最多 4 张主体图。',
+  }
+}
+
+function createKlingBase(
+  family: 'kling-v3' | 'kling-v2.6' | 'kling-v2.5' | 'kling-legacy',
+  displayName: string,
+  config: {
+    qualityModes: VideoQualityMode[]
+    minDuration: number
+    maxDuration: number
+    allowedDurations?: number[]
+    supportsAudio: boolean
+  }
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'kling',
+    modes: ['t2v', 'i2v'],
+    defaultMode: 't2v',
+    resolutions: [],
+    defaultResolution: '720p',
+    qualityModes: config.qualityModes,
+    defaultQualityMode: config.qualityModes[0] ?? 'std',
+    ratios: [...THREE_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: config.minDuration,
+    maxDuration: config.maxDuration,
+    defaultDuration: 5,
+    allowedDurations: config.allowedDurations,
+    supportsSmartDuration: false,
+    supportsAudio: config.supportsAudio,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: true,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 1,
+      refImages: 0,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote:
+      family === 'kling-v2.6'
+        ? '图生视频支持首帧与可选尾帧；开启原生音频时自动使用高品质 (pro) 档位。'
+        : '图生视频支持首帧与可选尾帧；文生视频支持 16:9 / 9:16 / 1:1 画幅。',
+  }
+}
+
+const KLING4_BASE: BaseVideoProfile = {
+  family: 'kling-4.0',
+  displayName: 'Kling 4.0',
+  protocol: 'kling4',
+  modes: ['t2v', 'i2v'],
+  defaultMode: 't2v',
+  resolutions: ['720p', '1080p'],
+  defaultResolution: '720p',
+  ratios: ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'],
+  defaultRatio: '16:9',
+  minDuration: 3,
+  maxDuration: 30,
+  defaultDuration: 5,
+  supportsSmartDuration: false,
+  supportsAudio: false,
+  defaultAudio: false,
+  supportsCameraFixed: false,
+  defaultCameraFixed: false,
+  supportsWatermark: false,
+  defaultWatermark: false,
+  supportsSeed: false,
+  supportsPromptExtend: false,
+  defaultPromptExtend: false,
+  supportsShotType: false,
+  supportsNegativePrompt: false,
+  promptOptionalWithMedia: false,
+  imageUploadFormat: 'any',
+  mediaCaps: {
+    firstFrame: 1,
+    lastFrame: 1,
+    refImages: 0,
+    refVideos: 0,
+    refAudios: 0,
+  },
+  mediaNote:
+    '图生视频支持首帧与可选尾帧；支持 720p / 1080p 分辨率与 3–30s 时长。',
+}
+
+function createViduBase(
+  family: 'vidu-q4' | 'vidu-q3' | 'vidu-q2' | 'vidu-q1' | 'vidu-2.0',
+  displayName: string,
+  config: {
+    modes: VideoTaskMode[]
+    resolutions: VideoResolutionOption[]
+    defaultResolution?: VideoResolutionOption
+    minDuration: number
+    maxDuration: number
+    defaultDuration?: number
+    allowedDurations?: number[]
+    supportsAudio?: boolean
+    mediaCaps: VideoMediaCaps
+    mediaNote?: string
+  }
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'vidu',
+    modes: config.modes,
+    defaultMode: config.modes[0],
+    resolutions: config.resolutions,
+    defaultResolution:
+      config.defaultResolution ??
+      (config.resolutions.includes('720p') ? '720p' : config.resolutions[0]),
+    ratios: [...THREE_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: config.minDuration,
+    maxDuration: config.maxDuration,
+    defaultDuration: config.defaultDuration ?? 5,
+    allowedDurations: config.allowedDurations,
+    supportsSmartDuration: false,
+    supportsAudio: config.supportsAudio ?? false,
+    defaultAudio: config.supportsAudio ?? false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: true,
+    defaultWatermark: false,
+    supportsSeed: true,
+    seedMin: 0,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: config.mediaCaps,
+    mediaNote: config.mediaNote,
+  }
+}
+
+function createHailuoH3Base(
+  family: 'minimax-h3' | 'minimax-h3-max',
+  displayName: string,
+  resolutions: VideoResolutionOption[],
+  minDuration: number
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'hailuo-h3',
+    modes: ['t2v', 'i2v', 'ref2v'],
+    defaultMode: 't2v',
+    resolutions,
+    defaultResolution: '768P',
+    ratios: [...DOUBAO_RATIOS],
+    defaultRatio: '16:9',
+    minDuration,
+    maxDuration: 15,
+    defaultDuration: 5,
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: true,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 1,
+      refImages: 9,
+      refVideos: 3,
+      refAudios: 3,
+    },
+    mediaNote:
+      '图生视频支持首帧/尾帧；多参考支持最多 9 图 / 3 视频 / 3 音频（首尾帧与参考素材不可混用）。',
+  }
+}
+
+function createHailuoV1Base(
+  family: 'hailuo-2.3' | 'hailuo-2.3-fast' | 'hailuo-02' | 'hailuo-01',
+  displayName: string,
+  config: {
+    modes: VideoTaskMode[]
+    resolutions: VideoResolutionOption[]
+    defaultResolution: VideoResolutionOption
+    allowedDurations: number[]
+    mediaCaps: VideoMediaCaps
+    mediaNote?: string
+  }
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'hailuo-v1',
+    modes: config.modes,
+    defaultMode: config.modes[0],
+    resolutions: config.resolutions,
+    defaultResolution: config.defaultResolution,
+    ratios: [],
+    defaultRatio: '16:9',
+    minDuration: config.allowedDurations[0] ?? 6,
+    maxDuration: config.allowedDurations.at(-1) ?? 6,
+    defaultDuration: config.allowedDurations[0] ?? 6,
+    allowedDurations: config.allowedDurations,
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: true,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: true,
+    defaultPromptExtend: true,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: config.mediaCaps,
+    mediaNote: config.mediaNote,
+  }
+}
+
+function createXaiBase(
+  family: 'grok-imagine-video-1.5' | 'grok-imagine-video',
+  displayName: string,
+  resolutions: VideoResolutionOption[],
+  defaultResolution: VideoResolutionOption
+): BaseVideoProfile {
+  return {
+    family,
+    displayName,
+    protocol: 'xai',
+    modes: ['t2v', 'i2v', 'ref2v'],
+    defaultMode: 't2v',
+    resolutions,
+    defaultResolution,
+    ratios: [...XAI_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: 1,
+    maxDuration: 15,
+    defaultDuration: 8,
+    supportsSmartDuration: false,
+    supportsAudio: true,
+    defaultAudio: true,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: false,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: 1,
+      refImages: 7,
+      refVideos: 0,
+      refAudios: 3,
+    },
+    mediaNote:
+      '图生视频支持首帧/尾帧（可留空提示词）；多参考支持最多 7 张参考图与 3 段参考音频，多参考最高支持 720p。',
+  }
+}
+
+function createJimengBase(
+  family: 'jimeng-3.0' | 'jimeng-2.0',
+  displayName: string,
+  resolutions: VideoResolutionOption[]
+): BaseVideoProfile {
+  const isV3 = family === 'jimeng-3.0'
+  return {
+    family,
+    displayName,
+    protocol: 'jimeng',
+    modes: ['t2v', 'i2v'],
+    defaultMode: 't2v',
+    resolutions,
+    defaultResolution: resolutions[0] ?? '720p',
+    ratios: [...GENERIC_RATIOS],
+    defaultRatio: '16:9',
+    minDuration: 5,
+    maxDuration: isV3 ? 10 : 5,
+    defaultDuration: 5,
+    allowedDurations: isV3 ? [5, 10] : [5],
+    supportsSmartDuration: false,
+    supportsAudio: false,
+    defaultAudio: false,
+    supportsCameraFixed: false,
+    defaultCameraFixed: false,
+    supportsWatermark: false,
+    defaultWatermark: false,
+    supportsSeed: true,
+    seedMin: 0,
+    supportsPromptExtend: false,
+    defaultPromptExtend: false,
+    supportsShotType: false,
+    supportsNegativePrompt: false,
+    promptOptionalWithMedia: false,
+    imageUploadFormat: 'any',
+    mediaCaps: {
+      firstFrame: 1,
+      lastFrame: isV3 ? 1 : 0,
+      refImages: 0,
+      refVideos: 0,
+      refAudios: 0,
+    },
+    mediaNote: isV3
+      ? '图生视频支持首帧（1 张）或首尾帧（2 张），支持 5s / 10s 时长。'
+      : '图生视频支持 1 张首帧图，输出固定 5 秒。',
   }
 }
 
@@ -309,11 +1039,13 @@ const MAGI2_BASE: BaseVideoProfile = {
   supportsWatermark: false,
   defaultWatermark: false,
   supportsSeed: true,
+  seedMin: -1,
   supportsPromptExtend: false,
   defaultPromptExtend: false,
   supportsShotType: false,
   supportsNegativePrompt: false,
   promptOptionalWithMedia: false,
+  imageUploadFormat: 'any',
   mediaCaps: {
     firstFrame: 1,
     lastFrame: 0,
@@ -350,6 +1082,7 @@ const MUSE_BASE: BaseVideoProfile = {
   supportsShotType: false,
   supportsNegativePrompt: false,
   promptOptionalWithMedia: false,
+  imageUploadFormat: 'url',
   mediaCaps: {
     firstFrame: 0,
     lastFrame: 0,
@@ -387,6 +1120,7 @@ const GENERIC_BASE: BaseVideoProfile = {
   supportsShotType: false,
   supportsNegativePrompt: false,
   promptOptionalWithMedia: false,
+  imageUploadFormat: 'any',
   mediaCaps: {
     firstFrame: 1,
     lastFrame: 1,
@@ -404,9 +1138,94 @@ function normalizeModelIdentifier(rawName?: string): string {
   return bare.replaceAll(/[\s_]+/g, '-').replaceAll(/-+/g, '-')
 }
 
-function matchBaseProfile(rawName?: string): BaseVideoProfile {
+function matchPluginFallbackProfile(
+  pricingModel?: PricingModel
+): BaseVideoProfile | undefined {
+  const pluginKeys = (pricingModel?.billing_plugin_variants ?? []).map((item) =>
+    item.plugin_key.trim().toLowerCase()
+  )
+  for (const key of pluginKeys) {
+    if (key === 'sora') {
+      return createSoraBase('sora-2-pro', 'Sora 2', ['720p', '1080p'])
+    }
+    if (key === 'google' || key === 'vertex-ai') {
+      return createVeoBase('veo-3.1', 'Google Veo', ['720p', '1080p', '4k'])
+    }
+    if (key === 'kling') {
+      return createKlingBase('kling-v3', 'Kling', {
+        qualityModes: ['std', 'pro', '4k'],
+        minDuration: 3,
+        maxDuration: 15,
+        supportsAudio: true,
+      })
+    }
+    if (key === 'vidu') {
+      return createViduBase('vidu-q3', 'Vidu', {
+        modes: ['t2v', 'i2v', 'ref2v'],
+        resolutions: ['360p', '540p', '720p', '1080p', '2K', '4K'],
+        minDuration: 1,
+        maxDuration: 16,
+        supportsAudio: true,
+        mediaCaps: {
+          firstFrame: 1,
+          lastFrame: 1,
+          refImages: 7,
+          refVideos: 0,
+          refAudios: 0,
+        },
+      })
+    }
+    if (key === 'xai') {
+      return createXaiBase(
+        'grok-imagine-video-1.5',
+        'Grok Imagine Video',
+        ['480p', '720p', '1080p'],
+        '720p'
+      )
+    }
+    if (key === 'hailuo') {
+      return createHailuoV1Base('hailuo-2.3', 'MiniMax Hailuo', {
+        modes: ['t2v', 'i2v'],
+        resolutions: ['768P', '1080P'],
+        defaultResolution: '768P',
+        allowedDurations: [6, 10],
+        mediaCaps: {
+          firstFrame: 1,
+          lastFrame: 0,
+          refImages: 0,
+          refVideos: 0,
+          refAudios: 0,
+        },
+      })
+    }
+    if (key === 'jimeng') {
+      return createJimengBase('jimeng-3.0', '即梦视频', [])
+    }
+    if (key === 'doubao') {
+      return createSeedanceBase(
+        'seedance-2.5',
+        'Doubao Seedance',
+        ['480p', '720p', '1080p', '4k'],
+        30
+      )
+    }
+    if (key === 'alibaba') {
+      return createWan3Base('wan-3.0', 'Alibaba Wan')
+    }
+  }
+  return undefined
+}
+
+function matchBaseProfile(
+  rawName?: string,
+  pricingModel?: PricingModel
+): BaseVideoProfile {
   const normalized = normalizeModelIdentifier(rawName)
-  if (!normalized) return cloneBaseProfile(GENERIC_BASE)
+  if (!normalized) {
+    return (
+      matchPluginFallbackProfile(pricingModel) ?? cloneBaseProfile(GENERIC_BASE)
+    )
+  }
 
   if (/seedance[-.]?2[-.]?5[-.]?flash/.test(normalized)) {
     return createSeedanceBase(
@@ -416,7 +1235,7 @@ function matchBaseProfile(rawName?: string): BaseVideoProfile {
       30
     )
   }
-  if (/seedance[-.]?2[-.]?5(?:\b|-|$)/.test(normalized)) {
+  if (/seedance[-.]?2[-.]?5(?:\b|-|[^0-9]|$)/.test(normalized)) {
     return createSeedanceBase(
       'seedance-2.5',
       'Seedance 2.5',
@@ -440,7 +1259,7 @@ function matchBaseProfile(rawName?: string): BaseVideoProfile {
       15
     )
   }
-  if (/seedance[-.]?2[-.]?0(?:\b|-|$)/.test(normalized)) {
+  if (/seedance[-.]?2[-.]?0(?:\b|-|[^0-9]|$)/.test(normalized)) {
     return createSeedanceBase(
       'seedance-2.0',
       'Seedance 2.0',
@@ -448,20 +1267,836 @@ function matchBaseProfile(rawName?: string): BaseVideoProfile {
       15
     )
   }
+  if (/seedance[-.]?1[-.]?5/.test(normalized)) {
+    return createSeedanceBase(
+      'seedance-1.5-pro',
+      'Seedance 1.5 Pro',
+      ['480p', '720p', '1080p'],
+      12,
+      {
+        modes: ['t2v', 'i2v'],
+        mediaCaps: {
+          firstFrame: 1,
+          lastFrame: 1,
+          refImages: 0,
+          refVideos: 0,
+          refAudios: 0,
+        },
+        mediaNote: '图生视频支持首帧与可选尾帧，支持原生音频与智能时长。',
+      }
+    )
+  }
+  if (/seedance[-.]?1[-.]?0[-.]?lite[-.]?t2v/.test(normalized)) {
+    return createSeedanceBase(
+      'seedance-1.0-lite-t2v',
+      'Seedance 1.0 Lite T2V',
+      ['480p', '720p', '1080p'],
+      12,
+      {
+        modes: ['t2v'],
+        supportsSmartDuration: false,
+        supportsAudio: false,
+        defaultAudio: false,
+        mediaCaps: {
+          firstFrame: 0,
+          lastFrame: 0,
+          refImages: 0,
+          refVideos: 0,
+          refAudios: 0,
+        },
+        mediaNote: undefined,
+      }
+    )
+  }
+  if (/seedance[-.]?1[-.]?0[-.]?lite[-.]?i2v/.test(normalized)) {
+    return createSeedanceBase(
+      'seedance-1.0-lite-i2v',
+      'Seedance 1.0 Lite I2V',
+      ['480p', '720p', '1080p'],
+      12,
+      {
+        modes: ['i2v'],
+        defaultMode: 'i2v',
+        supportsSmartDuration: false,
+        supportsAudio: false,
+        defaultAudio: false,
+        mediaCaps: {
+          firstFrame: 1,
+          lastFrame: 1,
+          refImages: 0,
+          refVideos: 0,
+          refAudios: 0,
+        },
+        mediaNote: '图生视频支持首帧与可选尾帧（公网图片 URL）。',
+      }
+    )
+  }
+  if (/seedance[-.]?1[-.]?0(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createSeedanceBase(
+      'seedance-1.0',
+      'Seedance 1.0',
+      ['480p', '720p', '1080p'],
+      12,
+      {
+        modes: ['t2v', 'i2v'],
+        supportsSmartDuration: false,
+        supportsAudio: false,
+        defaultAudio: false,
+        mediaCaps: {
+          firstFrame: 1,
+          lastFrame: 1,
+          refImages: 0,
+          refVideos: 0,
+          refAudios: 0,
+        },
+        mediaNote: '图生视频支持首帧与可选尾帧（公网图片 URL）。',
+      }
+    )
+  }
+  if (/seedance/.test(normalized)) {
+    return createSeedanceBase(
+      'seedance-2.5',
+      'Seedance',
+      ['480p', '720p', '1080p'],
+      30
+    )
+  }
   if (/wan[-.]?3(?:\.0|-0)?(?:[-.]?video)?[-.]?prime/.test(normalized)) {
     return createWan3Base('wan-3.0-prime', 'Wan 3.0 Prime')
   }
-  if (/wan[-.]?3(?:\.0|-0)(?:[-.]?video)?(?:\b|-|$)/.test(normalized)) {
+  if (/wan[-.]?3(?:\.0|-0)(?:[-.]?video)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
     return createWan3Base('wan-3.0', 'Wan 3.0')
   }
-  if (/magi[-.]?2(?:\b|-|$)/.test(normalized)) {
+  if (/wan[-.]?2[-.]?7[-.]?t2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.7-t2v', 'Wan 2.7 T2V', {
+      modes: ['t2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      ratios: [...FIVE_RATIOS],
+      minDuration: 2,
+      maxDuration: 15,
+      supportsShotType: true,
+    })
+  }
+  if (/wan[-.]?2[-.]?7[-.]?i2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.7-i2v', 'Wan 2.7 I2V', {
+      modes: ['i2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      minDuration: 2,
+      maxDuration: 15,
+      supportsShotType: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote:
+        '支持首帧（必填）与可选尾帧（公网图片 URL），画幅跟随首帧图片。',
+    })
+  }
+  if (/wan[-.]?2[-.]?6[-.]?t2v[-.]?us/.test(normalized)) {
+    return createWanLegacyBase('wan-2.6-t2v', 'Wan 2.6 T2V US', {
+      modes: ['t2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      ratios: [...FIVE_RATIOS],
+      allowedDurations: [5, 10, 15],
+      supportsShotType: true,
+    })
+  }
+  if (/wan[-.]?2[-.]?6[-.]?t2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.6-t2v', 'Wan 2.6 T2V', {
+      modes: ['t2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      ratios: [...FIVE_RATIOS],
+      minDuration: 2,
+      maxDuration: 15,
+      supportsShotType: true,
+    })
+  }
+  if (/wan[-.]?2[-.]?6[-.]?i2v[-.]?flash/.test(normalized)) {
+    return createWanLegacyBase('wan-2.6-i2v', 'Wan 2.6 I2V Flash', {
+      modes: ['i2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      minDuration: 2,
+      maxDuration: 15,
+      supportsAudio: true,
+      supportsShotType: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL）与原生音频生成，画幅跟随首帧。',
+    })
+  }
+  if (/wan[-.]?2[-.]?6[-.]?i2v[-.]?us/.test(normalized)) {
+    return createWanLegacyBase('wan-2.6-i2v', 'Wan 2.6 I2V US', {
+      modes: ['i2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      allowedDurations: [5, 10, 15],
+      supportsShotType: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），时长可选 5s / 10s / 15s。',
+    })
+  }
+  if (/wan[-.]?2[-.]?6[-.]?i2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.6-i2v', 'Wan 2.6 I2V', {
+      modes: ['i2v'],
+      resolutions: ['720P', '1080P'],
+      defaultResolution: '1080P',
+      minDuration: 2,
+      maxDuration: 15,
+      supportsShotType: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），画幅跟随首帧。',
+    })
+  }
+  if (/wan[-.]?2[-.]?5[-.]?t2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.5-t2v', 'Wan 2.5 T2V', {
+      modes: ['t2v'],
+      resolutions: ['480P', '720P', '1080P'],
+      defaultResolution: '1080P',
+      ratios: [...FIVE_RATIOS],
+      allowedDurations: [5, 10],
+    })
+  }
+  if (/wan[-.]?2[-.]?5[-.]?i2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.5-i2v', 'Wan 2.5 I2V', {
+      modes: ['i2v'],
+      resolutions: ['480P', '720P', '1080P'],
+      defaultResolution: '1080P',
+      allowedDurations: [5, 10],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），时长可选 5s / 10s。',
+    })
+  }
+  if (/wan[-.]?2[-.]?2[-.]?t2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.2-t2v', 'Wan 2.2 T2V', {
+      modes: ['t2v'],
+      resolutions: ['480P', '1080P'],
+      defaultResolution: '1080P',
+      ratios: [...FIVE_RATIOS],
+      allowedDurations: [5],
+    })
+  }
+  if (/wan[-.]?2[-.]?2[-.]?kf2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.2-kf2v', 'Wan 2.2 KF2V', {
+      modes: ['i2v'],
+      resolutions: ['480P', '720P', '1080P'],
+      defaultResolution: '720P',
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持首帧图（必填）与可选尾帧图（公网 URL），固定 5 秒。',
+    })
+  }
+  if (/wan[-.]?2[-.]?2[-.]?s2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.2-s2v', 'Wan 2.2 S2V', {
+      modes: ['ref2v'],
+      resolutions: ['480P', '720P'],
+      defaultResolution: '480P',
+      allowedDurations: [5],
+      supportsPromptExtend: false,
+      promptOptionalWithMedia: true,
+      requiresAudioWithImage: true,
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 1,
+        refVideos: 0,
+        refAudios: 1,
+      },
+      mediaNote:
+        '语音驱动视频需提供 1 张人物参考图与 1 段音频链接，输出时长跟随音频。',
+    })
+  }
+  if (/wan[-.]?2[-.]?2[-.]?i2v[-.]?flash/.test(normalized)) {
+    return createWanLegacyBase('wan-2.2-i2v', 'Wan 2.2 I2V Flash', {
+      modes: ['i2v'],
+      resolutions: ['480P', '720P', '1080P'],
+      defaultResolution: '720P',
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），固定 5 秒。',
+    })
+  }
+  if (/wan[-.]?2[-.]?2[-.]?i2v/.test(normalized)) {
+    return createWanLegacyBase('wan-2.2-i2v', 'Wan 2.2 I2V', {
+      modes: ['i2v'],
+      resolutions: ['480P', '1080P'],
+      defaultResolution: '1080P',
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），固定 5 秒。',
+    })
+  }
+  if (/wanx?[-.]?2[-.]?1[-.]?t2v[-.]?turbo/.test(normalized)) {
+    return createWanLegacyBase('wanx-2.1-t2v', 'Wanx 2.1 T2V Turbo', {
+      modes: ['t2v'],
+      resolutions: ['480P', '720P'],
+      defaultResolution: '720P',
+      ratios: [...FIVE_RATIOS],
+      allowedDurations: [5],
+    })
+  }
+  if (/wanx?[-.]?2[-.]?1[-.]?t2v/.test(normalized)) {
+    return createWanLegacyBase('wanx-2.1-t2v', 'Wanx 2.1 T2V', {
+      modes: ['t2v'],
+      resolutions: ['720P'],
+      defaultResolution: '720P',
+      ratios: [...FIVE_RATIOS],
+      allowedDurations: [5],
+    })
+  }
+  if (/wanx?[-.]?2[-.]?1[-.]?i2v[-.]?turbo/.test(normalized)) {
+    return createWanLegacyBase('wanx-2.1-i2v', 'Wanx 2.1 I2V Turbo', {
+      modes: ['i2v'],
+      resolutions: ['480P', '720P'],
+      defaultResolution: '720P',
+      allowedDurations: [3, 4, 5],
+      defaultDuration: 5,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），时长可选 3s / 4s / 5s。',
+    })
+  }
+  if (/wanx?[-.]?2[-.]?1[-.]?i2v/.test(normalized)) {
+    return createWanLegacyBase('wanx-2.1-i2v', 'Wanx 2.1 I2V', {
+      modes: ['i2v'],
+      resolutions: ['720P'],
+      defaultResolution: '720P',
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图（公网 URL），固定 5 秒。',
+    })
+  }
+  if (/sora[-.]?2[-.]?pro/.test(normalized)) {
+    return createSoraBase('sora-2-pro', 'Sora 2 Pro', ['720p', '1080p'])
+  }
+  if (/^sora(?:[-.]?2(?:\b|-|[^0-9]|$)|$|-)/.test(normalized)) {
+    return createSoraBase('sora-2', 'Sora 2', ['720p'])
+  }
+  if (/gemini[-.]?omni[-.]?1[-.]?2/.test(normalized)) {
+    return createGeminiOmniBase(15)
+  }
+  if (/gemini[-.]?omni/.test(normalized)) {
+    return createGeminiOmniBase(10)
+  }
+  if (/veo[-.]?3[-.]?1/.test(normalized)) {
+    return createVeoBase('veo-3.1', 'Veo 3.1', ['720p', '1080p', '4k'])
+  }
+  if (/veo[-.]?3(?:[-.]?0)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createVeoBase('veo-3.0', 'Veo 3.0', ['720p', '1080p'])
+  }
+  if (/veo[-.]?2/.test(normalized)) {
+    return createVeoBase('veo-2.0', 'Veo 2.0', ['720p'])
+  }
+  if (/kling[-.]?4(?:[-.]?0)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return cloneBaseProfile(KLING4_BASE)
+  }
+  if (/kling[-.]?v?3(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createKlingBase('kling-v3', 'Kling v3', {
+      qualityModes: ['std', 'pro', '4k'],
+      minDuration: 3,
+      maxDuration: 15,
+      supportsAudio: true,
+    })
+  }
+  if (/kling[-.]?v?2[-.]?6/.test(normalized)) {
+    return createKlingBase('kling-v2.6', 'Kling v2.6', {
+      qualityModes: ['std', 'pro'],
+      minDuration: 5,
+      maxDuration: 10,
+      allowedDurations: [5, 10],
+      supportsAudio: true,
+    })
+  }
+  if (/kling[-.]?v?2[-.]?5/.test(normalized)) {
+    return createKlingBase('kling-v2.5', 'Kling v2.5 Turbo', {
+      qualityModes: ['std', 'pro'],
+      minDuration: 5,
+      maxDuration: 10,
+      allowedDurations: [5, 10],
+      supportsAudio: false,
+    })
+  }
+  if (/kling/.test(normalized)) {
+    return createKlingBase('kling-legacy', 'Kling', {
+      qualityModes: ['std', 'pro'],
+      minDuration: 5,
+      maxDuration: 10,
+      allowedDurations: [5, 10],
+      supportsAudio: false,
+    })
+  }
+  if (/vidu[-.]?q4/.test(normalized)) {
+    return createViduBase('vidu-q4', 'Vidu Q4', {
+      modes: ['i2v', 'ref2v'],
+      resolutions: ['540p', '720p', '1080p', '2K', '4K'],
+      minDuration: 3,
+      maxDuration: 16,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持 1 张首帧图；多参考生成支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q3[-.]?pro[-.]?fast/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3 Pro Fast', {
+      modes: ['i2v'],
+      resolutions: ['720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 16,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持首帧（1 张）或首尾帧（2 张）生成。',
+    })
+  }
+  if (/vidu[-.]?q3[-.]?pro/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3 Pro', {
+      modes: ['t2v', 'i2v'],
+      resolutions: ['540p', '720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 16,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧与可选尾帧。',
+    })
+  }
+  if (/vidu[-.]?q3[-.]?turbo/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3 Turbo', {
+      modes: ['t2v', 'i2v', 'ref2v'],
+      resolutions: ['540p', '720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 16,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧/尾帧；多参考支持最多 7 张参考图（3–16s）。',
+    })
+  }
+  if (/vidu[-.]?q3[-.]?drama/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3 Drama', {
+      modes: ['ref2v'],
+      resolutions: ['720p', '1080p'],
+      defaultResolution: '1080p',
+      minDuration: 2,
+      maxDuration: 16,
+      defaultDuration: 8,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '多参考生成支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q3[-.]?(?:mix|ad)/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3', {
+      modes: ['ref2v'],
+      resolutions: ['720p', '1080p'],
+      minDuration: 3,
+      maxDuration: 15,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '多参考生成支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q3/.test(normalized)) {
+    return createViduBase('vidu-q3', 'Vidu Q3', {
+      modes: ['ref2v'],
+      resolutions: ['540p', '720p', '1080p'],
+      minDuration: 3,
+      maxDuration: 16,
+      supportsAudio: true,
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '多参考生成支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q2[-.]?pro[-.]?fast/.test(normalized)) {
+    return createViduBase('vidu-q2', 'Vidu Q2 Pro Fast', {
+      modes: ['i2v'],
+      resolutions: ['720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 10,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧与可选尾帧。',
+    })
+  }
+  if (/vidu[-.]?q2[-.]?pro/.test(normalized)) {
+    return createViduBase('vidu-q2', 'Vidu Q2 Pro', {
+      modes: ['i2v', 'ref2v'],
+      resolutions: ['360p', '540p', '720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 10,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧/尾帧；多参考支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q2[-.]?turbo/.test(normalized)) {
+    return createViduBase('vidu-q2', 'Vidu Q2 Turbo', {
+      modes: ['i2v'],
+      resolutions: ['360p', '540p', '720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 10,
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧与可选尾帧。',
+    })
+  }
+  if (/vidu[-.]?q2/.test(normalized)) {
+    return createViduBase('vidu-q2', 'Vidu Q2', {
+      modes: ['t2v', 'ref2v'],
+      resolutions: ['540p', '720p', '1080p'],
+      minDuration: 1,
+      maxDuration: 10,
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '多参考生成支持最多 7 张参考图。',
+    })
+  }
+  if (/vidu[-.]?q1[-.]?classic/.test(normalized)) {
+    return createViduBase('vidu-q1', 'Vidu Q1 Classic', {
+      modes: ['i2v'],
+      resolutions: ['1080p'],
+      defaultResolution: '1080p',
+      minDuration: 5,
+      maxDuration: 5,
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持首帧与可选尾帧，固定 1080p / 5s。',
+    })
+  }
+  if (/vidu[-.]?q1/.test(normalized)) {
+    return createViduBase('vidu-q1', 'Vidu Q1', {
+      modes: ['t2v', 'i2v', 'ref2v'],
+      resolutions: ['1080p'],
+      defaultResolution: '1080p',
+      minDuration: 5,
+      maxDuration: 5,
+      allowedDurations: [5],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '固定 1080p / 5s；图生视频支持首尾帧，多参考最多 7 张图。',
+    })
+  }
+  if (/vidu[-.]?2(?:[-.]?0)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createViduBase('vidu-2.0', 'Vidu 2.0', {
+      modes: ['i2v', 'ref2v'],
+      resolutions: ['360p', '720p', '1080p'],
+      minDuration: 4,
+      maxDuration: 8,
+      defaultDuration: 4,
+      allowedDurations: [4, 8],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '8 秒仅支持 720p；多参考模式固定 4 秒（360p / 720p）。',
+    })
+  }
+  if (/vidu/.test(normalized)) {
+    return createViduBase('vidu-2.0', 'Vidu', {
+      modes: ['t2v', 'i2v', 'ref2v'],
+      resolutions: ['360p', '720p', '1080p'],
+      minDuration: 4,
+      maxDuration: 8,
+      defaultDuration: 4,
+      allowedDurations: [4, 8],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 7,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '8 秒仅支持 720p。',
+    })
+  }
+  if (/minimax[-.]?h3[-.]?max/.test(normalized)) {
+    return createHailuoH3Base(
+      'minimax-h3-max',
+      'MiniMax H3 Max',
+      ['480P', '768P'],
+      5
+    )
+  }
+  if (/minimax[-.]?h3(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createHailuoH3Base('minimax-h3', 'MiniMax H3', ['768P', '2K'], 4)
+  }
+  if (/hailuo[-.]?2[-.]?3[-.]?fast/.test(normalized)) {
+    return createHailuoV1Base('hailuo-2.3-fast', 'MiniMax Hailuo 2.3 Fast', {
+      modes: ['i2v'],
+      resolutions: ['768P', '1080P'],
+      defaultResolution: '768P',
+      allowedDurations: [6, 10],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '仅支持图生视频（1 张首帧图）；10 秒仅支持 768P。',
+    })
+  }
+  if (/hailuo[-.]?2[-.]?3/.test(normalized)) {
+    return createHailuoV1Base('hailuo-2.3', 'MiniMax Hailuo 2.3', {
+      modes: ['t2v', 'i2v'],
+      resolutions: ['768P', '1080P'],
+      defaultResolution: '768P',
+      allowedDurations: [6, 10],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '图生视频支持 1 张首帧图；10 秒仅支持 768P。',
+    })
+  }
+  if (/hailuo[-.]?0?2(?:\b|-|[^0-9]|$)/.test(normalized)) {
+    return createHailuoV1Base('hailuo-02', 'MiniMax Hailuo 02', {
+      modes: ['t2v', 'i2v'],
+      resolutions: ['512P', '768P', '1080P'],
+      defaultResolution: '768P',
+      allowedDurations: [6, 10],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 1,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '512P 仅限单首帧图生视频；10 秒不支持 1080P。',
+    })
+  }
+  if (/^(?:minimax-)?t2v[-.]?01/.test(normalized)) {
+    return createHailuoV1Base('hailuo-01', 'MiniMax T2V-01', {
+      modes: ['t2v'],
+      resolutions: ['720P'],
+      defaultResolution: '720P',
+      allowedDurations: [6],
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+    })
+  }
+  if (/^(?:minimax-)?i2v[-.]?01/.test(normalized)) {
+    return createHailuoV1Base('hailuo-01', 'MiniMax I2V-01', {
+      modes: ['i2v'],
+      resolutions: ['720P'],
+      defaultResolution: '720P',
+      allowedDurations: [6],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '支持 1 张首帧图，固定 720P / 6 秒。',
+    })
+  }
+  if (/^(?:minimax-)?s2v[-.]?01/.test(normalized)) {
+    return createHailuoV1Base('hailuo-01', 'MiniMax S2V-01', {
+      modes: ['ref2v'],
+      resolutions: ['720P'],
+      defaultResolution: '720P',
+      allowedDurations: [6],
+      mediaCaps: {
+        firstFrame: 0,
+        lastFrame: 0,
+        refImages: 1,
+        refVideos: 0,
+        refAudios: 0,
+      },
+      mediaNote: '主体参考生成支持 1 张人物参考图，固定 720P / 6 秒。',
+    })
+  }
+  if (/hailuo/.test(normalized)) {
+    return createHailuoV1Base('hailuo-2.3', 'MiniMax Hailuo', {
+      modes: ['t2v', 'i2v'],
+      resolutions: ['768P', '1080P'],
+      defaultResolution: '768P',
+      allowedDurations: [6, 10],
+      mediaCaps: {
+        firstFrame: 1,
+        lastFrame: 0,
+        refImages: 0,
+        refVideos: 0,
+        refAudios: 0,
+      },
+    })
+  }
+  if (/grok[-.]?imagine[-.]?video[-.]?1[-.]?5/.test(normalized)) {
+    return createXaiBase(
+      'grok-imagine-video-1.5',
+      'Grok Imagine Video 1.5',
+      ['480p', '720p', '1080p'],
+      '720p'
+    )
+  }
+  if (/grok[-.]?imagine[-.]?video/.test(normalized)) {
+    return createXaiBase(
+      'grok-imagine-video',
+      'Grok Imagine Video',
+      ['480p', '720p'],
+      '480p'
+    )
+  }
+  if (/jimeng.*(?:v30|3[-.]?0)/.test(normalized)) {
+    let fixedRes: VideoResolutionOption[] = []
+    if (normalized.includes('1080p')) fixedRes = ['1080p']
+    else if (normalized.includes('720p')) fixedRes = ['720p']
+    return createJimengBase('jimeng-3.0', '即梦视频 3.0', fixedRes)
+  }
+  if (/jimeng/.test(normalized)) {
+    return createJimengBase('jimeng-2.0', '即梦视频', [])
+  }
+  if (/magi[-.]?2(?:\b|-|[^0-9]|$)/.test(normalized)) {
     return cloneBaseProfile(MAGI2_BASE)
   }
   if (/^muse(?:$|-video|-v\d|-\d)/.test(normalized)) {
     return cloneBaseProfile(MUSE_BASE)
   }
 
-  return cloneBaseProfile(GENERIC_BASE)
+  return (
+    matchPluginFallbackProfile(pricingModel) ?? cloneBaseProfile(GENERIC_BASE)
+  )
 }
 
 function cloneBaseProfile(base: BaseVideoProfile): BaseVideoProfile {
@@ -469,7 +2104,11 @@ function cloneBaseProfile(base: BaseVideoProfile): BaseVideoProfile {
     ...base,
     modes: [...base.modes],
     resolutions: [...base.resolutions],
+    qualityModes: base.qualityModes ? [...base.qualityModes] : undefined,
     ratios: [...base.ratios],
+    allowedDurations: base.allowedDurations
+      ? [...base.allowedDurations]
+      : undefined,
     mediaCaps: { ...base.mediaCaps },
   }
 }
@@ -479,10 +2118,21 @@ function formatResolutionForProtocol(
   protocol: VideoModelProtocol
 ): VideoResolutionOption | undefined {
   const lower = resolution.trim().toLowerCase()
-  if (lower === '4k') return '4k'
-  if (lower === '480p') return protocol === 'wan3' ? '480P' : '480p'
-  if (lower === '720p') return protocol === 'wan3' ? '720P' : '720p'
-  if (lower === '1080p') return protocol === 'wan3' ? '1080P' : '1080p'
+  const upperP =
+    protocol === 'wan3' ||
+    protocol === 'wan' ||
+    protocol === 'hailuo-h3' ||
+    protocol === 'hailuo-v1'
+  const upperK = protocol === 'vidu' || protocol === 'hailuo-h3'
+  if (lower === '360p') return '360p'
+  if (lower === '480p') return upperP ? '480P' : '480p'
+  if (lower === '512p') return upperP ? '512P' : '512p'
+  if (lower === '540p') return '540p'
+  if (lower === '720p') return upperP ? '720P' : '720p'
+  if (lower === '768p') return upperP ? '768P' : '768p'
+  if (lower === '1080p') return upperP ? '1080P' : '1080p'
+  if (lower === '2k') return upperK ? '2K' : '2k'
+  if (lower === '4k') return upperK ? '4K' : '4k'
   return undefined
 }
 
@@ -644,6 +2294,16 @@ function applyConstraintsToProfile(
       profile.minDuration = profile.maxDuration
     }
   }
+  if (
+    profile.allowedDurations &&
+    (constraints.minDuration !== undefined ||
+      constraints.maxDuration !== undefined)
+  ) {
+    const filtered = profile.allowedDurations.filter(
+      (sec) => sec >= profile.minDuration && sec <= profile.maxDuration
+    )
+    profile.allowedDurations = filtered.length > 0 ? filtered : undefined
+  }
   if (constraints.maxRefImages !== undefined) {
     profile.mediaCaps.refImages = constraints.maxRefImages
   }
@@ -666,12 +2326,38 @@ function applyConstraintsToProfile(
   }
 }
 
+function collectBillingUsageSchemas(
+  pricingModel?: PricingModel
+): BillingUsageSchema[] {
+  const schemas: BillingUsageSchema[] = []
+  if (pricingModel?.billing_usage_schema) {
+    schemas.push(pricingModel.billing_usage_schema)
+  }
+  for (const variant of pricingModel?.billing_plugin_variants ?? []) {
+    if (variant.billing_usage_schema) {
+      schemas.push(variant.billing_usage_schema)
+    }
+  }
+  return schemas
+}
+
+function hasPluginVariantKey(
+  pricingModel: PricingModel | undefined,
+  key: string
+): boolean {
+  return Boolean(
+    pricingModel?.billing_plugin_variants?.some(
+      (variant) => variant.plugin_key.trim().toLowerCase() === key
+    )
+  )
+}
+
 export function resolveVideoModelProfile(
   model?: PricingModel | string
 ): VideoModelProfile {
   const modelName = typeof model === 'string' ? model : model?.model_name
   const pricingModel = typeof model === 'string' ? undefined : model
-  const base = matchBaseProfile(modelName)
+  const base = matchBaseProfile(modelName, pricingModel)
   const narrowed = cloneBaseProfile(base)
 
   const configuredConstraints = getConfiguredVideoConstraints(
@@ -681,28 +2367,83 @@ export function resolveVideoModelProfile(
     applyConstraintsToProfile(narrowed, configuredConstraints)
   }
 
-  const schema = pricingModel?.billing_usage_schema
-  if (schema) {
-    if (schema.resolution?.enum?.length) {
+  const schemas = collectBillingUsageSchemas(pricingModel)
+  if (
+    narrowed.protocol === 'veo' &&
+    !configuredConstraints?.disableAudio &&
+    (schemas.some((schema) => Boolean(schema.generate_audio)) ||
+      hasPluginVariantKey(pricingModel, 'vertex-ai'))
+  ) {
+    narrowed.supportsAudio = true
+    narrowed.defaultAudio = true
+  }
+
+  if (schemas.length > 0) {
+    const resolutionEnums = schemas
+      .map((schema) => schema.resolution?.enum)
+      .filter((list): list is string[] => Boolean(list?.length))
+    if (resolutionEnums.length > 0 && narrowed.resolutions.length > 0) {
+      const unionResolutions = [...new Set(resolutionEnums.flat())]
       narrowed.resolutions = intersectResolutions(
         narrowed.resolutions,
-        schema.resolution.enum,
+        unionResolutions,
         narrowed.protocol
       )
     }
-    const audioEnum = schema.generate_audio?.enum ?? schema.audio?.enum
+    const sizeEnums = schemas
+      .map((schema) => schema.size?.enum)
+      .filter((list): list is string[] => Boolean(list?.length))
+    if (sizeEnums.length > 0 && narrowed.protocol === 'sora') {
+      const allowedSizes = new Set(
+        sizeEnums.flat().map((item) => item.trim().toLowerCase())
+      )
+      const soraRes: string[] = []
+      const soraRatios: VideoAspectRatioOption[] = []
+      for (const sizeKey of allowedSizes) {
+        const entry = SORA_SIZE_MAP[sizeKey]
+        if (!entry) continue
+        if (!soraRes.includes(entry.resolution)) soraRes.push(entry.resolution)
+        if (!soraRatios.includes(entry.ratio)) soraRatios.push(entry.ratio)
+      }
+      if (soraRes.length > 0) {
+        narrowed.resolutions = intersectResolutions(
+          narrowed.resolutions,
+          soraRes,
+          narrowed.protocol
+        )
+      }
+      if (soraRatios.length > 0) {
+        const matchedRatios = narrowed.ratios.filter((ratio) =>
+          soraRatios.includes(ratio)
+        )
+        if (matchedRatios.length > 0) {
+          narrowed.ratios = matchedRatios
+        }
+      }
+    }
+    const audioEnums = schemas
+      .map((schema) => schema.generate_audio?.enum ?? schema.audio?.enum)
+      .filter((list): list is string[] => Boolean(list?.length))
     if (
-      audioEnum &&
-      audioEnum.length === 1 &&
-      audioEnum[0].toLowerCase() === 'false'
+      audioEnums.length > 0 &&
+      audioEnums.every(
+        (list) => list.length === 1 && list[0].toLowerCase() === 'false'
+      )
     ) {
       narrowed.supportsAudio = false
       narrowed.defaultAudio = false
     }
+    const videoInputEnums = schemas
+      .map((schema) => schema.video_input?.enum)
+      .filter((list): list is string[] => Boolean(list?.length))
     if (
-      schema.video_input?.enum &&
-      schema.video_input.enum.length === 1 &&
-      schema.video_input.enum[0].toLowerCase() === 'false'
+      videoInputEnums.length > 0 &&
+      videoInputEnums.every(
+        (list) =>
+          list.length === 1 &&
+          (list[0].toLowerCase() === 'false' ||
+            list[0].toLowerCase() === 'none')
+      )
     ) {
       narrowed.mediaCaps.refVideos = 0
     }
@@ -789,16 +2530,31 @@ export function resolveVideoModelProfile(
   if (!narrowed.modes.includes(narrowed.defaultMode)) {
     narrowed.defaultMode = narrowed.modes[0]
   }
-  if (!narrowed.resolutions.includes(narrowed.defaultResolution)) {
+  if (
+    narrowed.resolutions.length > 0 &&
+    !narrowed.resolutions.includes(narrowed.defaultResolution)
+  ) {
     narrowed.defaultResolution = narrowed.resolutions[0]
   }
-  if (!narrowed.ratios.includes(narrowed.defaultRatio)) {
+  if (
+    narrowed.ratios.length > 0 &&
+    !narrowed.ratios.includes(narrowed.defaultRatio)
+  ) {
     narrowed.defaultRatio = narrowed.ratios[0]
   }
-  narrowed.defaultDuration = Math.min(
-    narrowed.maxDuration,
-    Math.max(narrowed.minDuration, narrowed.defaultDuration)
-  )
+  if (narrowed.allowedDurations?.length) {
+    if (!narrowed.allowedDurations.includes(narrowed.defaultDuration)) {
+      narrowed.defaultDuration = narrowed.allowedDurations[0]
+    }
+    narrowed.minDuration = narrowed.allowedDurations[0]
+    narrowed.maxDuration =
+      narrowed.allowedDurations.at(-1) ?? narrowed.minDuration
+  } else {
+    narrowed.defaultDuration = Math.min(
+      narrowed.maxDuration,
+      Math.max(narrowed.minDuration, narrowed.defaultDuration)
+    )
+  }
   if (
     narrowed.mediaCaps.firstFrame !== base.mediaCaps.firstFrame ||
     narrowed.mediaCaps.lastFrame !== base.mediaCaps.lastFrame ||
@@ -815,6 +2571,157 @@ export function resolveVideoModelProfile(
     isRestricted: restrictionBadges.length > 0,
     restrictionBadges,
   }
+}
+
+export function getEffectiveVideoDurations(
+  profile: VideoModelProfile,
+  params: Pick<VideoStudioParams, 'videoTask'>,
+  media: VideoMediaItem[] = []
+): {
+  minDuration: number
+  maxDuration: number
+  allowedDurations?: number[]
+} {
+  let minDuration = profile.minDuration
+  let maxDuration = profile.maxDuration
+  let allowedDurations = profile.allowedDurations
+    ? [...profile.allowedDurations]
+    : undefined
+
+  if (
+    profile.family === 'vidu-2.0' &&
+    params.videoTask === 'ref2v' &&
+    profile.displayName === 'Vidu 2.0'
+  ) {
+    allowedDurations = [4]
+    minDuration = 4
+    maxDuration = 4
+  }
+  if (
+    profile.family === 'vidu-q3' &&
+    params.videoTask === 'ref2v' &&
+    minDuration < 3
+  ) {
+    minDuration = 3
+    if (allowedDurations) {
+      allowedDurations = allowedDurations.filter((sec) => sec >= 3)
+    }
+  }
+  if (profile.protocol === 'gemini-omni' && params.videoTask === 'i2v') {
+    const hasLastFrame = media.some((item) => item.role === 'last_frame')
+    if (hasLastFrame && maxDuration > 10) {
+      maxDuration = 10
+    }
+  }
+
+  return { minDuration, maxDuration, allowedDurations }
+}
+
+export function getEffectiveVideoResolutions(
+  profile: VideoModelProfile,
+  params: Pick<VideoStudioParams, 'videoTask' | 'duration'>,
+  media: VideoMediaItem[] = []
+): VideoResolutionOption[] {
+  if (profile.resolutions.length === 0) return []
+  let list = [...profile.resolutions]
+
+  if (profile.protocol === 'xai' && params.videoTask === 'ref2v') {
+    const filtered = list.filter((res) => res.toLowerCase() !== '1080p')
+    if (filtered.length > 0) list = filtered
+  }
+
+  if (profile.protocol === 'hailuo-v1') {
+    const hasLastFrame =
+      params.videoTask === 'i2v' &&
+      media.some((item) => item.role === 'last_frame')
+    if (
+      profile.family === 'hailuo-02' &&
+      (params.videoTask !== 'i2v' || hasLastFrame)
+    ) {
+      const filtered = list.filter((res) => res.toLowerCase() !== '512p')
+      if (filtered.length > 0) list = filtered
+    }
+    if (params.duration === 10) {
+      const filtered = list.filter((res) => res.toLowerCase() !== '1080p')
+      if (filtered.length > 0) list = filtered
+    }
+  }
+
+  if (profile.family === 'vidu-2.0') {
+    if (params.videoTask === 'ref2v' && profile.displayName === 'Vidu 2.0') {
+      const filtered = list.filter((res) => res.toLowerCase() !== '1080p')
+      if (filtered.length > 0) list = filtered
+    } else if (params.duration === 8) {
+      const filtered = list.filter((res) => res.toLowerCase() === '720p')
+      if (filtered.length > 0) list = filtered
+    }
+  }
+
+  return list
+}
+
+export function getEffectiveVideoRatios(
+  profile: VideoModelProfile,
+  params: Pick<VideoStudioParams, 'videoTask'>
+): VideoAspectRatioOption[] {
+  if (profile.ratios.length === 0) return []
+  if (
+    (profile.protocol === 'kling' ||
+      profile.protocol === 'kling4' ||
+      profile.protocol === 'vidu') &&
+    params.videoTask === 'i2v'
+  ) {
+    return []
+  }
+  return [...profile.ratios]
+}
+
+export function isVideoPromptOptional(
+  profile: VideoModelProfile,
+  params: Pick<VideoStudioParams, 'videoTask'>,
+  activeMedia: VideoMediaItem[]
+): boolean {
+  if (activeMedia.length === 0) return false
+  if (profile.promptOptionalWithMedia) return true
+  if (profile.protocol === 'xai' && params.videoTask === 'i2v') return true
+  return false
+}
+
+export function formatVideoStageSpec(
+  profile: VideoModelProfile,
+  params: VideoStudioParams,
+  media: VideoMediaItem[] = []
+): string {
+  const parts: string[] = []
+  if (profile.protocol === 'sora') {
+    parts.push(resolveSoraPixelSize(params.resolution, params.aspectRatio))
+  } else if (profile.qualityModes?.length) {
+    parts.push(params.qualityMode)
+  } else {
+    const resolutions = getEffectiveVideoResolutions(profile, params, media)
+    if (resolutions.length > 0) {
+      parts.push(params.resolution)
+    }
+  }
+
+  if (profile.family !== 'wan-2.2-s2v') {
+    parts.push(
+      params.smartDuration && profile.supportsSmartDuration
+        ? '智能时长'
+        : `${params.duration}s`
+    )
+  }
+
+  if (profile.protocol !== 'sora') {
+    const ratios = getEffectiveVideoRatios(profile, params)
+    if (ratios.length > 0) {
+      parts.push(
+        params.aspectRatio === 'adaptive' ? '自适应' : params.aspectRatio
+      )
+    }
+  }
+
+  return parts.join(' · ')
 }
 
 export function resolveVideoEndpointPath(
@@ -844,31 +2751,47 @@ export function createDefaultVideoParams(
       ? preset.videoTask
       : profile.defaultMode
 
-  const matchedResolution = preset?.resolution
-    ? (profile.resolutions.find(
-        (res) => res.toLowerCase() === preset.resolution?.toLowerCase()
-      ) ?? profile.defaultResolution)
-    : profile.defaultResolution
+  const matchedResolution =
+    preset?.resolution && profile.resolutions.length > 0
+      ? (profile.resolutions.find(
+          (res) => res.toLowerCase() === preset.resolution?.toLowerCase()
+        ) ?? profile.defaultResolution)
+      : profile.defaultResolution
 
   const matchedRatio =
-    preset?.aspectRatio && profile.ratios.includes(preset.aspectRatio)
+    preset?.aspectRatio &&
+    profile.ratios.length > 0 &&
+    profile.ratios.includes(preset.aspectRatio)
       ? preset.aspectRatio
       : profile.defaultRatio
 
+  const matchedQualityMode: VideoQualityMode =
+    preset?.qualityMode && profile.qualityModes?.includes(preset.qualityMode)
+      ? preset.qualityMode
+      : (profile.defaultQualityMode ?? profile.qualityModes?.[0] ?? 'std')
+
   const wantsSmartDuration =
     preset?.duration === -1 && profile.supportsSmartDuration
-  const clampedDuration =
-    typeof preset?.duration === 'number' && preset.duration > 0
-      ? Math.min(
-          profile.maxDuration,
-          Math.max(profile.minDuration, Math.round(preset.duration))
-        )
-      : profile.defaultDuration
+  let clampedDuration = profile.defaultDuration
+  if (typeof preset?.duration === 'number' && preset.duration > 0) {
+    const rounded = Math.round(preset.duration)
+    if (profile.allowedDurations?.length) {
+      clampedDuration = profile.allowedDurations.includes(rounded)
+        ? rounded
+        : profile.defaultDuration
+    } else {
+      clampedDuration = Math.min(
+        profile.maxDuration,
+        Math.max(profile.minDuration, rounded)
+      )
+    }
+  }
 
   return {
     videoTask: matchedMode,
     resolution: matchedResolution,
     aspectRatio: matchedRatio,
+    qualityMode: matchedQualityMode,
     duration: clampedDuration,
     smartDuration: wantsSmartDuration,
     nativeAudio: profile.supportsAudio
@@ -889,34 +2812,71 @@ export function createDefaultVideoParams(
 
 export function reconcileVideoParams(
   prev: VideoStudioParams,
-  profile: VideoModelProfile
+  profile: VideoModelProfile,
+  media: VideoMediaItem[] = []
 ): VideoStudioParams {
-  const resolution =
-    profile.resolutions.find(
-      (res) => res.toLowerCase() === prev.resolution.toLowerCase()
-    ) ?? profile.defaultResolution
   const videoTask = profile.modes.includes(prev.videoTask)
     ? prev.videoTask
     : profile.defaultMode
-  const aspectRatio = profile.ratios.includes(prev.aspectRatio)
-    ? prev.aspectRatio
-    : profile.defaultRatio
-  const duration = Math.min(
-    profile.maxDuration,
-    Math.max(profile.minDuration, prev.duration)
+  const effectiveDur = getEffectiveVideoDurations(profile, { videoTask }, media)
+  let duration: number
+  if (effectiveDur.allowedDurations?.length) {
+    duration = effectiveDur.allowedDurations.includes(prev.duration)
+      ? prev.duration
+      : (effectiveDur.allowedDurations.find(
+          (sec) => sec === profile.defaultDuration
+        ) ?? effectiveDur.allowedDurations[0])
+  } else {
+    duration = Math.min(
+      effectiveDur.maxDuration,
+      Math.max(effectiveDur.minDuration, prev.duration)
+    )
+  }
+  const effectiveResolutions = getEffectiveVideoResolutions(
+    profile,
+    { videoTask, duration },
+    media
   )
+  const resolution =
+    effectiveResolutions.length > 0
+      ? (effectiveResolutions.find(
+          (res) => res.toLowerCase() === prev.resolution.toLowerCase()
+        ) ??
+        (effectiveResolutions.includes(profile.defaultResolution)
+          ? profile.defaultResolution
+          : effectiveResolutions[0]))
+      : profile.defaultResolution
+  const aspectRatio =
+    profile.ratios.length > 0 && profile.ratios.includes(prev.aspectRatio)
+      ? prev.aspectRatio
+      : profile.defaultRatio
+  const nativeAudio = profile.supportsAudio ? prev.nativeAudio : false
+  let qualityMode: VideoQualityMode = profile.qualityModes?.includes(
+    prev.qualityMode
+  )
+    ? prev.qualityMode
+    : (profile.defaultQualityMode ?? profile.qualityModes?.[0] ?? 'std')
+  if (
+    profile.family === 'kling-v2.6' &&
+    nativeAudio &&
+    profile.qualityModes?.includes('pro')
+  ) {
+    qualityMode = 'pro'
+  }
   return {
     ...prev,
     videoTask,
     resolution,
     aspectRatio,
+    qualityMode,
     duration,
     smartDuration: profile.supportsSmartDuration ? prev.smartDuration : false,
-    nativeAudio: profile.supportsAudio ? prev.nativeAudio : false,
+    nativeAudio,
     cameraFixed: profile.supportsCameraFixed ? prev.cameraFixed : false,
     watermark: profile.supportsWatermark ? prev.watermark : false,
     seed: profile.supportsSeed ? prev.seed : '',
     promptExtend: profile.supportsPromptExtend ? prev.promptExtend : false,
+    shotType: profile.supportsShotType ? prev.shotType : 'single',
     negativePrompt: profile.supportsNegativePrompt ? prev.negativePrompt : '',
   }
 }
@@ -1077,10 +3037,328 @@ export function buildVideoRequestPayload(input: {
     return payload
   }
 
+  if (profile.protocol === 'wan') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const refImage = activeMedia.find((item) => item.role === 'reference_image')
+    const refAudio = activeMedia.find((item) => item.role === 'reference_audio')
+    const payload: Record<string, unknown> = {
+      model,
+      ...(cleanedPrompt ? { prompt: cleanedPrompt } : {}),
+      resolution: params.resolution,
+    }
+    if (profile.ratios.length > 0) {
+      payload.ratio = params.aspectRatio
+    }
+    if (profile.family !== 'wan-2.2-s2v') {
+      payload.duration = params.duration
+    }
+    if (profile.supportsAudio) {
+      payload.audio = params.nativeAudio
+    }
+    if (profile.supportsPromptExtend) {
+      payload.prompt_extend = params.promptExtend
+    }
+    if (profile.supportsWatermark) {
+      payload.watermark = params.watermark
+    }
+    if (profile.supportsShotType) {
+      payload.shot_type = params.shotType
+    }
+    if (profile.supportsNegativePrompt && params.negativePrompt.trim()) {
+      payload.negative_prompt = params.negativePrompt.trim()
+    }
+    if (parsedSeed !== undefined) {
+      payload.seed = parsedSeed
+    }
+    if (profile.family === 'wan-2.7-i2v') {
+      if (activeMedia.length > 0) {
+        payload.media = activeMedia.map((item) => ({
+          type: item.role,
+          url: item.url,
+        }))
+      }
+    } else if (profile.family === 'wan-2.2-kf2v') {
+      if (firstFrame) payload.first_frame_url = firstFrame.url
+      if (lastFrame) payload.last_frame_url = lastFrame.url
+    } else if (profile.family === 'wan-2.2-s2v') {
+      if (refImage) payload.image_url = refImage.url
+      if (refAudio) payload.audio_url = refAudio.url
+    } else if (firstFrame) {
+      payload.img_url = firstFrame.url
+    }
+    return payload
+  }
+
+  if (profile.protocol === 'sora') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    return {
+      model,
+      prompt: cleanedPrompt,
+      seconds: params.duration,
+      size: resolveSoraPixelSize(params.resolution, params.aspectRatio),
+      ...(firstFrame ? { input_reference: firstFrame.url } : {}),
+    }
+  }
+
+  if (profile.protocol === 'veo') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const metadata: Record<string, unknown> = {
+      resolution: params.resolution,
+      aspectRatio: params.aspectRatio,
+    }
+    if (profile.supportsAudio) {
+      metadata.generateAudio = params.nativeAudio
+    }
+    if (profile.supportsNegativePrompt && params.negativePrompt.trim()) {
+      metadata.negativePrompt = params.negativePrompt.trim()
+    }
+    if (parsedSeed !== undefined) {
+      metadata.seed = parsedSeed
+    }
+    return {
+      model,
+      prompt: cleanedPrompt,
+      seconds: params.duration,
+      resolution: params.resolution,
+      ...(firstFrame ? { images: [firstFrame.url] } : {}),
+      metadata,
+    }
+  }
+
+  if (profile.protocol === 'gemini-omni') {
+    const imageUrls = activeMedia.map((item) => item.url)
+    return {
+      model,
+      ...(cleanedPrompt ? { prompt: cleanedPrompt } : {}),
+      seconds: params.duration,
+      resolution: params.resolution,
+      size: resolvePixelSizeForRatio(params.resolution, params.aspectRatio),
+      ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
+    }
+  }
+
+  if (profile.protocol === 'kling4') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const payload: Record<string, unknown> = {
+      model,
+      prompt: cleanedPrompt,
+      seconds: params.duration,
+      size: resolvePixelSizeForRatio(params.resolution, params.aspectRatio),
+    }
+    if (firstFrame) {
+      payload.image = firstFrame.url
+    }
+    if (lastFrame) {
+      payload.metadata = { image_tail: lastFrame.url }
+    }
+    return payload
+  }
+
+  if (profile.protocol === 'kling') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const metadata: Record<string, unknown> = {}
+    if (lastFrame) {
+      metadata.image_tail = lastFrame.url
+    }
+    if (profile.supportsAudio) {
+      metadata.sound = params.nativeAudio ? 'on' : 'off'
+    }
+    if (profile.supportsNegativePrompt && params.negativePrompt.trim()) {
+      metadata.negative_prompt = params.negativePrompt.trim()
+    }
+    const payload: Record<string, unknown> = {
+      model,
+      prompt: cleanedPrompt,
+      seconds: params.duration,
+      mode: params.qualityMode,
+    }
+    if (params.videoTask === 't2v' && profile.ratios.length > 0) {
+      payload.size = resolvePixelSizeForRatio('720p', params.aspectRatio)
+    }
+    if (firstFrame) {
+      payload.image = firstFrame.url
+    }
+    if (Object.keys(metadata).length > 0) {
+      payload.metadata = metadata
+    }
+    return payload
+  }
+
+  if (profile.protocol === 'vidu') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const refImages = activeMedia
+      .filter((item) => item.role === 'reference_image')
+      .map((item) => item.url)
+    let images: string[] = []
+    if (params.videoTask === 'i2v') {
+      images = [
+        ...(firstFrame ? [firstFrame.url] : []),
+        ...(lastFrame ? [lastFrame.url] : []),
+      ]
+    } else if (params.videoTask === 'ref2v') {
+      images = refImages
+    }
+    let action = 'text_to_video'
+    if (params.videoTask === 'ref2v') {
+      action = 'reference_to_video'
+    } else if (params.videoTask === 'i2v') {
+      action = lastFrame ? 'first_tail_to_video' : 'image_to_video'
+    }
+    const metadata: Record<string, unknown> = { action }
+    if (params.videoTask !== 'i2v' && profile.ratios.length > 0) {
+      metadata.aspect_ratio = params.aspectRatio
+    }
+    if (profile.supportsAudio) {
+      metadata.audio = params.nativeAudio
+    }
+    if (profile.supportsWatermark && params.watermark) {
+      metadata.watermark = true
+    }
+    if (parsedSeed !== undefined) {
+      metadata.seed = parsedSeed
+    }
+    return {
+      model,
+      prompt: cleanedPrompt,
+      duration: params.duration,
+      resolution: params.resolution,
+      ...(images.length > 0 ? { images } : {}),
+      metadata,
+    }
+  }
+
+  if (profile.protocol === 'hailuo-h3') {
+    const contentItems = activeMedia.map((item) => {
+      if (item.role === 'reference_video') {
+        return {
+          type: 'video_url',
+          video_url: { url: item.url },
+          role: 'reference_video',
+        }
+      }
+      if (item.role === 'reference_audio') {
+        return {
+          type: 'audio_url',
+          audio_url: { url: item.url },
+          role: 'reference_audio',
+        }
+      }
+      return {
+        type: 'image_url',
+        image_url: { url: item.url },
+        role: item.role,
+      }
+    })
+    const metadata: Record<string, unknown> = {
+      ratio: params.aspectRatio,
+    }
+    if (profile.supportsWatermark && params.watermark) {
+      metadata.aigc_watermark = true
+    }
+    if (contentItems.length > 0) {
+      metadata.content = [
+        ...(cleanedPrompt ? [{ type: 'text', text: cleanedPrompt }] : []),
+        ...contentItems,
+      ]
+    }
+    return {
+      model,
+      prompt: cleanedPrompt,
+      duration: params.duration,
+      resolution: params.resolution,
+      metadata,
+    }
+  }
+
+  if (profile.protocol === 'hailuo-v1') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const subjectRef = activeMedia.find(
+      (item) => item.role === 'reference_image'
+    )
+    const metadata: Record<string, unknown> = {}
+    if (lastFrame) {
+      metadata.last_frame_image = lastFrame.url
+    }
+    if (subjectRef) {
+      metadata.subject_reference = [
+        { type: 'character', image: [subjectRef.url] },
+      ]
+    }
+    if (profile.supportsPromptExtend) {
+      metadata.prompt_optimizer = params.promptExtend
+    }
+    if (profile.supportsWatermark && params.watermark) {
+      metadata.aigc_watermark = true
+    }
+    return {
+      model,
+      prompt: cleanedPrompt,
+      duration: params.duration,
+      resolution: params.resolution,
+      ...(firstFrame ? { image: firstFrame.url } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    }
+  }
+
+  if (profile.protocol === 'xai') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const refImages = activeMedia
+      .filter((item) => item.role === 'reference_image')
+      .map((item) => ({ url: item.url }))
+    const refAudios = activeMedia
+      .filter((item) => item.role === 'reference_audio')
+      .map((item) => ({ url: item.url }))
+    return {
+      model,
+      ...(cleanedPrompt ? { prompt: cleanedPrompt } : {}),
+      duration: params.duration,
+      resolution: params.resolution,
+      aspect_ratio: params.aspectRatio,
+      ...(profile.supportsAudio ? { generate_audio: params.nativeAudio } : {}),
+      ...(firstFrame ? { image: { url: firstFrame.url } } : {}),
+      ...(lastFrame ? { last_frame: { url: lastFrame.url } } : {}),
+      ...(refImages.length > 0 ? { reference_images: refImages } : {}),
+      ...(refAudios.length > 0 ? { reference_audios: refAudios } : {}),
+    }
+  }
+
+  if (profile.protocol === 'jimeng') {
+    const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+    const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+    const images = [
+      ...(firstFrame ? [firstFrame.url] : []),
+      ...(lastFrame ? [lastFrame.url] : []),
+    ]
+    const metadata: Record<string, unknown> = {}
+    if (parsedSeed !== undefined) {
+      metadata.seed = parsedSeed
+    }
+    return {
+      model,
+      prompt: cleanedPrompt,
+      seconds: params.duration,
+      aspect_ratio: params.aspectRatio,
+      ...(images.length > 0 ? { images } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+    }
+  }
+
   if (profile.protocol === 'magi2') {
     const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
     const refImages = activeMedia
       .filter((item) => item.role === 'reference_image')
+      .map((item) => item.url)
+    const refVideos = activeMedia
+      .filter((item) => item.role === 'reference_video')
+      .map((item) => item.url)
+    const refAudios = activeMedia
+      .filter((item) => item.role === 'reference_audio')
       .map((item) => item.url)
     return {
       model,
@@ -1092,10 +3370,22 @@ export function buildVideoRequestPayload(input: {
       ...(parsedSeed !== undefined ? { seed: parsedSeed } : {}),
       ...(firstFrame ? { image: firstFrame.url } : {}),
       ...(refImages.length > 0 ? { reference_images: refImages } : {}),
+      ...(refVideos.length > 0 ? { reference_videos: refVideos } : {}),
+      ...(refAudios.length > 0 ? { reference_audios: refAudios } : {}),
     }
   }
 
-  const refUrls = activeMedia.map((item) => item.url)
+  const firstFrame = activeMedia.find((item) => item.role === 'first_frame')
+  const lastFrame = activeMedia.find((item) => item.role === 'last_frame')
+  const refImages = activeMedia
+    .filter((item) => item.role === 'reference_image')
+    .map((item) => item.url)
+  const refVideos = activeMedia
+    .filter((item) => item.role === 'reference_video')
+    .map((item) => item.url)
+  const refAudios = activeMedia
+    .filter((item) => item.role === 'reference_audio')
+    .map((item) => item.url)
   return {
     model,
     task: params.videoTask,
@@ -1107,7 +3397,11 @@ export function buildVideoRequestPayload(input: {
     ...(profile.supportsCameraFixed
       ? { camera_fixed: params.cameraFixed }
       : {}),
-    ...(refUrls.length > 0 ? { references: refUrls } : {}),
+    ...(firstFrame ? { image: firstFrame.url } : {}),
+    ...(lastFrame ? { last_frame: lastFrame.url } : {}),
+    ...(refImages.length > 0 ? { reference_images: refImages } : {}),
+    ...(refVideos.length > 0 ? { reference_videos: refVideos } : {}),
+    ...(refAudios.length > 0 ? { reference_audios: refAudios } : {}),
   }
 }
 
@@ -1117,23 +3411,35 @@ export function extractVideoMediaFromPayload(
 ): VideoMediaItem[] {
   const items: VideoMediaItem[] = []
   const pushItem = (role: VideoMediaRole, url: unknown) => {
-    if (typeof url !== 'string' || !url.trim()) return
+    let resolved: string | undefined
+    if (typeof url === 'string') {
+      resolved = url
+    } else if (
+      url &&
+      typeof url === 'object' &&
+      typeof (url as Record<string, unknown>).url === 'string'
+    ) {
+      resolved = (url as Record<string, unknown>).url as string
+    }
+    if (!resolved || !resolved.trim()) return
     items.push({
       id: `media-json-${items.length + 1}`,
       role,
-      url: url.trim(),
+      url: resolved.trim(),
     })
   }
 
-  if (profile.protocol === 'doubao') {
-    const metadata =
-      record.metadata && typeof record.metadata === 'object'
-        ? (record.metadata as Record<string, unknown>)
-        : undefined
+  const metadata =
+    record.metadata && typeof record.metadata === 'object'
+      ? (record.metadata as Record<string, unknown>)
+      : undefined
+
+  if (profile.protocol === 'doubao' || profile.protocol === 'hailuo-h3') {
     const content = Array.isArray(metadata?.content) ? metadata.content : []
     for (const entry of content) {
       if (!entry || typeof entry !== 'object') continue
       const item = entry as Record<string, unknown>
+      if (item.type === 'text') continue
       const role =
         typeof item.role === 'string'
           ? (item.role as VideoMediaRole)
@@ -1142,12 +3448,15 @@ export function extractVideoMediaFromPayload(
         (item.image_url as Record<string, unknown> | undefined) ??
         (item.video_url as Record<string, unknown> | undefined) ??
         (item.audio_url as Record<string, unknown> | undefined)
-      pushItem(role, urlObj?.url)
+      pushItem(role, urlObj?.url ?? urlObj)
     }
     return items
   }
 
-  if (profile.protocol === 'wan3' && Array.isArray(record.media)) {
+  if (
+    (profile.protocol === 'wan3' || profile.protocol === 'wan') &&
+    Array.isArray(record.media)
+  ) {
     for (const entry of record.media) {
       if (!entry || typeof entry !== 'object') continue
       const item = entry as Record<string, unknown>
@@ -1158,12 +3467,80 @@ export function extractVideoMediaFromPayload(
     return items
   }
 
-  if (typeof record.image === 'string') {
+  if (record.input_reference) {
+    pushItem('first_frame', record.input_reference)
+  }
+  if (record.image) {
     pushItem('first_frame', record.image)
+  }
+  if (typeof record.img_url === 'string') {
+    pushItem('first_frame', record.img_url)
+  }
+  if (typeof record.first_frame_url === 'string') {
+    pushItem('first_frame', record.first_frame_url)
+  }
+  if (typeof record.last_frame_url === 'string') {
+    pushItem('last_frame', record.last_frame_url)
+  }
+  if (record.last_frame) {
+    pushItem('last_frame', record.last_frame)
+  }
+  if (typeof metadata?.image_tail === 'string') {
+    pushItem('last_frame', metadata.image_tail)
+  }
+  if (typeof metadata?.last_frame_image === 'string') {
+    pushItem('last_frame', metadata.last_frame_image)
+  }
+  if (typeof record.image_url === 'string') {
+    pushItem(
+      profile.family === 'wan-2.2-s2v' ? 'reference_image' : 'first_frame',
+      record.image_url
+    )
+  }
+  if (typeof record.audio_url === 'string') {
+    pushItem('reference_audio', record.audio_url)
+  }
+  if (Array.isArray(record.images)) {
+    const isRef =
+      metadata?.action === 'reference_to_video' ||
+      (profile.protocol === 'gemini-omni' && record.images.length > 2) ||
+      (profile.protocol === 'vidu' &&
+        record.images.length > 2 &&
+        metadata?.action !== 'first_tail_to_video')
+    record.images.forEach((url, index) => {
+      if (isRef) {
+        pushItem('reference_image', url)
+      } else if (index === 0) {
+        pushItem('first_frame', url)
+      } else if (index === 1) {
+        pushItem('last_frame', url)
+      } else {
+        pushItem('reference_image', url)
+      }
+    })
   }
   if (Array.isArray(record.reference_images)) {
     for (const url of record.reference_images) {
       pushItem('reference_image', url)
+    }
+  }
+  if (Array.isArray(record.reference_videos)) {
+    for (const url of record.reference_videos) {
+      pushItem('reference_video', url)
+    }
+  }
+  if (Array.isArray(record.reference_audios)) {
+    for (const url of record.reference_audios) {
+      pushItem('reference_audio', url)
+    }
+  }
+  if (Array.isArray(metadata?.subject_reference)) {
+    for (const entry of metadata.subject_reference) {
+      if (!entry || typeof entry !== 'object') continue
+      const imgs = (entry as Record<string, unknown>).image
+      if (Array.isArray(imgs)) {
+        for (const url of imgs) pushItem('reference_image', url)
+      }
     }
   }
   if (Array.isArray(record.references)) {
@@ -1200,22 +3577,54 @@ export function syncVideoParamsFromJson(
       (res) => res.toLowerCase() === rawResolution.toLowerCase()
     )
     if (matchedRes) next.resolution = matchedRes
+  } else if (
+    typeof record.size === 'string' &&
+    profile.resolutions.length > 0
+  ) {
+    const inferredRes = parseResolutionFromPixelSize(
+      record.size,
+      profile.resolutions
+    )
+    if (inferredRes) next.resolution = inferredRes
   }
 
   const rawRatio =
     (typeof metadata?.ratio === 'string' && metadata.ratio) ||
+    (typeof metadata?.aspectRatio === 'string' && metadata.aspectRatio) ||
+    (typeof metadata?.aspect_ratio === 'string' && metadata.aspect_ratio) ||
     (typeof record.ratio === 'string' && record.ratio) ||
+    (typeof record.aspect_ratio === 'string' && record.aspect_ratio) ||
     (typeof record.size === 'string' && record.size) ||
     undefined
-  if (rawRatio && profile.ratios.includes(rawRatio as VideoAspectRatioOption)) {
-    next.aspectRatio = rawRatio as VideoAspectRatioOption
+  if (rawRatio) {
+    if (profile.ratios.includes(rawRatio as VideoAspectRatioOption)) {
+      next.aspectRatio = rawRatio as VideoAspectRatioOption
+    } else {
+      const inferredRatio = parseRatioFromPixelSize(rawRatio, profile.ratios)
+      if (inferredRatio) next.aspectRatio = inferredRatio
+    }
+  }
+
+  if (
+    typeof record.mode === 'string' &&
+    profile.qualityModes?.includes(
+      record.mode.trim().toLowerCase() as VideoQualityMode
+    )
+  ) {
+    next.qualityMode = record.mode.trim().toLowerCase() as VideoQualityMode
   }
 
   let rawDuration: number | undefined
   if (typeof record.seconds === 'number') {
     rawDuration = record.seconds
+  } else if (typeof record.seconds === 'string' && record.seconds.trim()) {
+    const parsed = Number(record.seconds)
+    if (Number.isFinite(parsed)) rawDuration = parsed
   } else if (typeof record.duration === 'number') {
     rawDuration = record.duration
+  } else if (typeof record.duration === 'string' && record.duration.trim()) {
+    const parsed = Number(record.duration)
+    if (Number.isFinite(parsed)) rawDuration = parsed
   }
   if (rawDuration !== undefined && Number.isFinite(rawDuration)) {
     if (rawDuration === -1 && profile.supportsSmartDuration) {
@@ -1232,6 +3641,14 @@ export function syncVideoParamsFromJson(
   let rawAudio: boolean | undefined
   if (typeof metadata?.generate_audio === 'boolean') {
     rawAudio = metadata.generate_audio
+  } else if (typeof metadata?.generateAudio === 'boolean') {
+    rawAudio = metadata.generateAudio
+  } else if (typeof metadata?.audio === 'boolean') {
+    rawAudio = metadata.audio
+  } else if (typeof metadata?.sound === 'string') {
+    const normalizedSound = metadata.sound.trim().toLowerCase()
+    if (normalizedSound === 'on') rawAudio = true
+    else if (normalizedSound === 'off') rawAudio = false
   } else if (typeof record.generate_audio === 'boolean') {
     rawAudio = record.generate_audio
   } else if (typeof record.audio === 'boolean') {
@@ -1254,6 +3671,8 @@ export function syncVideoParamsFromJson(
   let rawWatermark: boolean | undefined
   if (typeof metadata?.watermark === 'boolean') {
     rawWatermark = metadata.watermark
+  } else if (typeof metadata?.aigc_watermark === 'boolean') {
+    rawWatermark = metadata.aigc_watermark
   } else if (typeof record.watermark === 'boolean') {
     rawWatermark = record.watermark
   }
@@ -1267,15 +3686,18 @@ export function syncVideoParamsFromJson(
   } else if (typeof record.seed === 'number') {
     rawSeed = record.seed
   }
-  if (rawSeed !== undefined && profile.supportsSeed) {
-    next.seed = String(rawSeed)
+  if (profile.supportsSeed) {
+    next.seed = rawSeed !== undefined ? String(rawSeed) : ''
   }
 
-  if (
-    typeof record.prompt_extend === 'boolean' &&
-    profile.supportsPromptExtend
-  ) {
-    next.promptExtend = record.prompt_extend
+  let rawPromptExtend: boolean | undefined
+  if (typeof record.prompt_extend === 'boolean') {
+    rawPromptExtend = record.prompt_extend
+  } else if (typeof metadata?.prompt_optimizer === 'boolean') {
+    rawPromptExtend = metadata.prompt_optimizer
+  }
+  if (rawPromptExtend !== undefined && profile.supportsPromptExtend) {
+    next.promptExtend = rawPromptExtend
   }
   if (
     (record.shot_type === 'single' || record.shot_type === 'multi') &&
@@ -1283,13 +3705,18 @@ export function syncVideoParamsFromJson(
   ) {
     next.shotType = record.shot_type
   }
-  if (
-    typeof record.negative_prompt === 'string' &&
-    profile.supportsNegativePrompt
-  ) {
-    next.negativePrompt = record.negative_prompt
+  if (profile.supportsNegativePrompt) {
+    const rawNeg =
+      (typeof record.negative_prompt === 'string' && record.negative_prompt) ||
+      (typeof metadata?.negative_prompt === 'string' &&
+        metadata.negative_prompt) ||
+      (typeof metadata?.negativePrompt === 'string' &&
+        metadata.negativePrompt) ||
+      ''
+    next.negativePrompt = rawNeg
   }
 
+  const extracted = extractVideoMediaFromPayload(record, profile)
   if (
     (record.task === 't2v' ||
       record.task === 'i2v' ||
@@ -1297,8 +3724,12 @@ export function syncVideoParamsFromJson(
     profile.modes.includes(record.task)
   ) {
     next.videoTask = record.task
+  } else if (
+    metadata?.action === 'text_to_video' &&
+    profile.modes.includes('t2v')
+  ) {
+    next.videoTask = 't2v'
   } else {
-    const extracted = extractVideoMediaFromPayload(record, profile)
     if (extracted.some((item) => item.role === 'first_frame')) {
       if (profile.modes.includes('i2v')) next.videoTask = 'i2v'
     } else if (extracted.length > 0 && profile.modes.includes('ref2v')) {
@@ -1306,7 +3737,7 @@ export function syncVideoParamsFromJson(
     }
   }
 
-  return reconcileVideoParams(next, profile)
+  return reconcileVideoParams(next, profile, extracted)
 }
 
 export function validateVideoParams(input: {
@@ -1341,6 +3772,17 @@ export function validateVideoParams(input: {
     }
   }
 
+  if (params.videoTask === 'ref2v' && profile.requiresAudioWithImage) {
+    const hasImage = activeMedia.some((item) => item.role === 'reference_image')
+    const hasAudio = activeMedia.some((item) => item.role === 'reference_audio')
+    if (!hasImage || !hasAudio) {
+      return {
+        valid: false,
+        reason: '该模型需同时提供 1 张参考图与 1 段参考音频。',
+      }
+    }
+  }
+
   if (profile.protocol === 'muse') {
     const nonHttps = activeMedia.find(
       (item) => !item.url.toLowerCase().startsWith('https://')
@@ -1353,10 +3795,32 @@ export function validateVideoParams(input: {
     }
   }
 
-  if (
-    !prompt.trim() &&
-    !(profile.promptOptionalWithMedia && activeMedia.length > 0)
-  ) {
+  if (profile.imageUploadFormat === 'data-url' && activeMedia.length > 0) {
+    const hasInvalidInlineImage = activeMedia.some(
+      (item) => !/^data:image\/(?:jpeg|jpg|png);base64,/i.test(item.url.trim())
+    )
+    if (hasInvalidInlineImage) {
+      return {
+        valid: false,
+        reason:
+          '该模型仅支持本地 JPEG/PNG 图片（data:image/jpeg 或 data:image/png base64），请点击上传本地图片。',
+      }
+    }
+  }
+
+  if (profile.imageUploadFormat === 'url' && activeMedia.length > 0) {
+    const hasDataUrl = activeMedia.some((item) =>
+      /^data:/i.test(item.url.trim())
+    )
+    if (hasDataUrl) {
+      return {
+        valid: false,
+        reason: '该模型要求参考素材为公网 URL，不支持本地 base64 data URL。',
+      }
+    }
+  }
+
+  if (!prompt.trim() && !isVideoPromptOptional(profile, params, activeMedia)) {
     return {
       valid: false,
       reason: '请输入视频提示词。',
@@ -1365,10 +3829,11 @@ export function validateVideoParams(input: {
 
   if (profile.supportsSeed && params.seed.trim()) {
     const parsed = parseOptionalSeed(params.seed)
-    if (parsed === undefined || parsed < -1 || parsed > 2147483647) {
+    const minSeed = profile.seedMin ?? -1
+    if (parsed === undefined || parsed < minSeed || parsed > 2147483647) {
       return {
         valid: false,
-        reason: '随机种子须为 -1 到 2147483647 之间的整数。',
+        reason: `随机种子须为 ${minSeed} 到 2147483647 之间的整数。`,
       }
     }
   }
@@ -1421,6 +3886,18 @@ export function parseVideoTaskStatusResponse(
     Array.isArray(root.data) && root.data[0] && typeof root.data[0] === 'object'
       ? (root.data[0] as Record<string, unknown>)
       : undefined
+  const firstOutput =
+    Array.isArray(root.outputs) &&
+    root.outputs[0] &&
+    typeof root.outputs[0] === 'object'
+      ? (root.outputs[0] as Record<string, unknown>)
+      : undefined
+  const firstNestedOutput =
+    Array.isArray(data?.outputs) &&
+    data.outputs[0] &&
+    typeof data.outputs[0] === 'object'
+      ? (data.outputs[0] as Record<string, unknown>)
+      : undefined
 
   const taskId =
     extractFirstString(
@@ -1437,9 +3914,15 @@ export function parseVideoTaskStatusResponse(
   const normalizedStatus = rawStatus.toLowerCase()
 
   const resultUrl = extractFirstString(
+    firstOutput?.content_url,
+    firstOutput?.url,
+    firstOutput?.download_url,
+    firstNestedOutput?.content_url,
+    firstNestedOutput?.url,
     root.result_url,
     root.video_url,
     root.url,
+    root.download_url,
     data?.result_url,
     data?.video_url,
     data?.url,
@@ -1472,7 +3955,11 @@ export function parseVideoTaskStatusResponse(
       normalizedStatus
     )
   ) {
-    state = 'completed'
+    const isModerationBlocked =
+      !resultUrl &&
+      typeof errorObj?.code === 'string' &&
+      errorObj.code.toLowerCase() === 'moderation_blocked'
+    state = isModerationBlocked ? 'failed' : 'completed'
   } else if (
     [
       'failed',
@@ -1523,7 +4010,9 @@ export function resolveVideoDownloadTarget(
     const parsed = new URL(resultUrl)
     const pathname = parsed.pathname.replace(/\/+$/, '')
     const isContentEndpoint =
-      pathname.endsWith('/content') && pathname.includes('/v1/videos/')
+      pathname.endsWith('/content') &&
+      (pathname.includes('/v1/videos/') ||
+        pathname.includes('/v1/video/generations/'))
     if (isContentEndpoint) {
       return { url: `${parsed.pathname}${parsed.search}`, requiresAuth: true }
     }

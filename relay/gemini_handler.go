@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -89,8 +92,13 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		}
 	}
 
+	resolvedMediaRelay, mediaRelayErr := resolveGeminiMediaRelayFileData(c.Request.Context(), request)
+	if mediaRelayErr != nil {
+		return types.NewErrorWithStatusCode(mediaRelayErr, types.ErrorCodeInvalidRequest, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+
 	var requestBody io.Reader
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+	if !resolvedMediaRelay && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled) {
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
@@ -164,6 +172,53 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)
 	return nil
+}
+
+const maxGeminiMediaRelayInlineBytes = 32 << 20
+
+// resolveGeminiMediaRelayFileData rewrites fileData references pointing to our
+// own configured media relay OSS bucket into inlineData so Gemini upstreams
+// (AI Studio and Vertex AI alike) can consume images uploaded directly to OSS.
+func resolveGeminiMediaRelayFileData(ctx context.Context, request *dto.GeminiChatRequest) (bool, error) {
+	if request == nil || len(request.Contents) == 0 {
+		return false, nil
+	}
+	cfg := operation_setting.GetMediaRelaySettingSnapshot()
+	if !cfg.IsReady() {
+		return false, nil
+	}
+	resolvedAny := false
+	for contentIdx := range request.Contents {
+		parts := request.Contents[contentIdx].Parts
+		for partIdx := range parts {
+			fileData := parts[partIdx].FileData
+			if fileData == nil || strings.TrimSpace(fileData.FileUri) == "" {
+				continue
+			}
+			objectKey, ok := service.ExtractMediaRelayObjectKeyFromPublicURL(cfg, fileData.FileUri)
+			if !ok {
+				continue
+			}
+			rawBytes, detectedMime, err := service.ReadMediaRelayObjectBytes(ctx, cfg, objectKey, maxGeminiMediaRelayInlineBytes)
+			if err != nil {
+				return false, fmt.Errorf("failed to fetch media relay file for Gemini request: %w", err)
+			}
+			mimeType := strings.TrimSpace(fileData.MimeType)
+			if mimeType == "" || mimeType == "application/octet-stream" {
+				mimeType = detectedMime
+			}
+			if mimeType == "" {
+				mimeType = "image/png"
+			}
+			parts[partIdx].InlineData = &dto.GeminiInlineData{
+				MimeType: mimeType,
+				Data:     base64.StdEncoding.EncodeToString(rawBytes),
+			}
+			parts[partIdx].FileData = nil
+			resolvedAny = true
+		}
+	}
+	return resolvedAny, nil
 }
 
 func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {

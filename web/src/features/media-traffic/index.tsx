@@ -372,8 +372,7 @@ export function MediaTraffic() {
                     <span className='text-muted-foreground'>
                       {t('Base daily quota')}:{' '}
                       <strong className='text-foreground'>
-                        {formatNumber(config.default_daily_traffic_mb, locale)}{' '}
-                        MB
+                        {t('Unlimited')}
                       </strong>
                     </span>
                     <span className='text-muted-foreground'>
@@ -741,28 +740,32 @@ export function MediaTraffic() {
                                       {formatBytes(
                                         user.today_used_bytes,
                                         locale
-                                      )}{' '}
-                                      /{' '}
-                                      {formatBytes(
-                                        user.effective_daily_bytes,
-                                        locale
                                       )}
+                                      {user.effective_daily_bytes > 0
+                                        ? ` / ${formatBytes(
+                                            user.effective_daily_bytes,
+                                            locale
+                                          )}`
+                                        : ''}
                                     </span>
                                     <span className='text-muted-foreground'>
-                                      {new Intl.NumberFormat(locale, {
-                                        maximumFractionDigits: 1,
-                                      }).format(user.today_usage_percent)}
-                                      %
+                                      {user.effective_daily_bytes > 0
+                                        ? `${new Intl.NumberFormat(locale, {
+                                            maximumFractionDigits: 1,
+                                          }).format(user.today_usage_percent)}%`
+                                        : t('Unlimited')}
                                     </span>
                                   </div>
-                                  <div className='bg-muted mt-1 h-1.5 w-full overflow-hidden rounded-full'>
-                                    <div
-                                      className={`h-full rounded-full ${quotaBarClass(user.today_usage_percent)}`}
-                                      style={{
-                                        width: `${Math.min(100, Math.max(0, user.today_usage_percent))}%`,
-                                      }}
-                                    />
-                                  </div>
+                                  {user.effective_daily_bytes > 0 ? (
+                                    <div className='bg-muted mt-1 h-1.5 w-full overflow-hidden rounded-full'>
+                                      <div
+                                        className={`h-full rounded-full ${quotaBarClass(user.today_usage_percent)}`}
+                                        style={{
+                                          width: `${Math.min(100, Math.max(0, user.today_usage_percent))}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  ) : null}
                                 </TableCell>
                                 <TableCell className='text-right font-medium tabular-nums'>
                                   {formatBytes(user.range_used_bytes, locale)}
@@ -1123,12 +1126,13 @@ export function MediaTraffic() {
                                     )}
                                   </TableCell>
                                   <TableCell className='text-right text-xs tabular-nums'>
-                                    {formatBytes(item.today_used_bytes, locale)}{' '}
-                                    /{' '}
-                                    {formatBytes(
-                                      item.effective_daily_bytes,
-                                      locale
-                                    )}
+                                    {formatBytes(item.today_used_bytes, locale)}
+                                    {item.effective_daily_bytes > 0
+                                      ? ` / ${formatBytes(
+                                          item.effective_daily_bytes,
+                                          locale
+                                        )}`
+                                      : ` · ${t('Unlimited')}`}
                                   </TableCell>
                                   <TableCell>
                                     <Badge

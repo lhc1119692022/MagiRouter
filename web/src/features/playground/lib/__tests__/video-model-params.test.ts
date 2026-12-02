@@ -6,7 +6,13 @@ import {
   buildVideoPollingGuideSnippets,
   buildVideoRequestPayload,
   createDefaultVideoParams,
+  extractVideoMediaFromPayload,
+  formatVideoStageSpec,
+  getEffectiveVideoDurations,
+  getEffectiveVideoRatios,
+  getEffectiveVideoResolutions,
   parseVideoTaskStatusResponse,
+  reconcileVideoParams,
   resolveVideoDownloadTarget,
   resolveVideoEndpointPath,
   resolveVideoModelProfile,
@@ -433,5 +439,405 @@ describe('video-model-params profiles', () => {
     expect(synced.cameraFixed).toBe(true)
     expect(synced.watermark).toBe(true)
     expect(synced.seed).toBe('99')
+  })
+
+  it('matches Sora, Veo, Gemini Omni, Kling, Vidu, Hailuo, xAI, Jimeng, Seedance 1.x, and Wan 2.x with accurate profiles', () => {
+    const sora2 = resolveVideoModelProfile('sora-2')
+    expect(sora2.family).toBe('sora-2')
+    expect(sora2.resolutions).toEqual(['720p'])
+    expect(sora2.allowedDurations).toEqual([4, 8, 12])
+    expect(sora2.defaultDuration).toBe(4)
+
+    const sora2Pro = resolveVideoModelProfile(
+      makeModel('sora-2-pro', {
+        billing_usage_schema: {
+          size: { enum: ['1280x720', '1792x1024'] },
+        },
+      })
+    )
+    expect(sora2Pro.resolutions).toEqual(['720p', '1080p'])
+    expect(sora2Pro.ratios).toEqual(['16:9'])
+
+    const veoGemini = resolveVideoModelProfile('veo-3.1-generate-preview')
+    expect(veoGemini.family).toBe('veo-3.1')
+    expect(veoGemini.allowedDurations).toEqual([4, 6, 8])
+    expect(veoGemini.defaultDuration).toBe(8)
+    expect(veoGemini.resolutions).toEqual(['720p', '1080p', '4k'])
+    expect(veoGemini.supportsAudio).toBe(false)
+    expect(veoGemini.imageUploadFormat).toBe('data-url')
+
+    const veoVertex = resolveVideoModelProfile(
+      makeModel('veo-3.1-generate-preview', {
+        billing_plugin_variants: [
+          {
+            plugin_key: 'vertex-ai',
+            plugin_name: 'Vertex AI',
+            billing_expr: '',
+            billing_usage_schema: {
+              seconds: { type: 'number', unit: 'second' },
+              resolution: { enum: ['720p', '1080p', '4k'] },
+              generate_audio: { type: 'boolean' },
+            },
+          },
+        ],
+      })
+    )
+    expect(veoVertex.supportsAudio).toBe(true)
+
+    const omni = resolveVideoModelProfile('gemini-omni-1.2-flash')
+    expect(omni.family).toBe('gemini-omni')
+    expect(omni.resolutions).toEqual(['360p', '720p', '1080p', '4k'])
+    expect(omni.minDuration).toBe(3)
+    expect(omni.maxDuration).toBe(15)
+    expect(omni.promptOptionalWithMedia).toBe(true)
+
+    const kling3 = resolveVideoModelProfile('kling-v3')
+    expect(kling3.family).toBe('kling-v3')
+    expect(kling3.resolutions).toEqual([])
+    expect(kling3.qualityModes).toEqual(['std', 'pro', '4k'])
+    expect(kling3.supportsAudio).toBe(true)
+
+    const kling4 = resolveVideoModelProfile('kling-4.0')
+    expect(kling4.protocol).toBe('kling4')
+    expect(kling4.resolutions).toEqual(['720p', '1080p'])
+    expect(kling4.minDuration).toBe(3)
+    expect(kling4.maxDuration).toBe(30)
+
+    const viduQ4 = resolveVideoModelProfile('viduq4-preview')
+    expect(viduQ4.family).toBe('vidu-q4')
+    expect(viduQ4.modes).toEqual(['i2v', 'ref2v'])
+    expect(viduQ4.resolutions).toEqual(['540p', '720p', '1080p', '2K', '4K'])
+
+    const h3 = resolveVideoModelProfile('MiniMax-H3')
+    expect(h3.protocol).toBe('hailuo-h3')
+    expect(h3.resolutions).toEqual(['768P', '2K'])
+    expect(h3.minDuration).toBe(4)
+    expect(h3.maxDuration).toBe(15)
+
+    const hailuoFast = resolveVideoModelProfile('MiniMax-Hailuo-2.3-Fast')
+    expect(hailuoFast.modes).toEqual(['i2v'])
+    expect(hailuoFast.allowedDurations).toEqual([6, 10])
+    expect(hailuoFast.ratios).toEqual([])
+
+    const xai = resolveVideoModelProfile('grok-imagine-video-1.5')
+    expect(xai.protocol).toBe('xai')
+    expect(xai.resolutions).toEqual(['480p', '720p', '1080p'])
+    expect(xai.defaultDuration).toBe(8)
+
+    const jimeng3 = resolveVideoModelProfile('jimeng_v30_1080p')
+    expect(jimeng3.family).toBe('jimeng-3.0')
+    expect(jimeng3.allowedDurations).toEqual([5, 10])
+    expect(jimeng3.resolutions).toEqual(['1080p'])
+
+    const seedance15 = resolveVideoModelProfile(
+      'doubao-seedance-1-5-pro-251215'
+    )
+    expect(seedance15.family).toBe('seedance-1.5-pro')
+    expect(seedance15.maxDuration).toBe(12)
+    expect(seedance15.modes).toEqual(['t2v', 'i2v'])
+
+    const wan26Flash = resolveVideoModelProfile('wan2.6-i2v-flash')
+    expect(wan26Flash.protocol).toBe('wan')
+    expect(wan26Flash.modes).toEqual(['i2v'])
+    expect(wan26Flash.supportsAudio).toBe(true)
+    expect(wan26Flash.ratios).toEqual([])
+
+    const wanS2v = resolveVideoModelProfile('wan2.2-s2v')
+    expect(wanS2v.family).toBe('wan-2.2-s2v')
+    expect(wanS2v.requiresAudioWithImage).toBe(true)
+
+    const aliasedPlugin = resolveVideoModelProfile(
+      makeModel('my-custom-alias', {
+        billing_plugin_variants: [
+          {
+            plugin_key: 'sora',
+            plugin_name: 'Sora',
+            billing_expr: '',
+            billing_usage_schema: {
+              seconds: { type: 'number', unit: 'second' },
+              size: { enum: ['720x1280', '1280x720'] },
+            },
+          },
+        ],
+      })
+    )
+    expect(aliasedPlugin.protocol).toBe('sora')
+    expect(aliasedPlugin.resolutions).toEqual(['720p'])
+  })
+
+  it('builds wire-accurate /v1/videos payloads and enforces cross-parameter constraints for built-in video plugins', () => {
+    const soraProfile = resolveVideoModelProfile('sora-2-pro')
+    const soraParams = createDefaultVideoParams(soraProfile)
+    soraParams.videoTask = 'i2v'
+    soraParams.resolution = '1080p'
+    soraParams.aspectRatio = '9:16'
+    soraParams.duration = 8
+    expect(
+      buildVideoRequestPayload({
+        model: 'sora-2-pro',
+        prompt: 'Ocean waves',
+        profile: soraProfile,
+        params: soraParams,
+        media: [
+          {
+            id: 'f1',
+            role: 'first_frame',
+            url: 'https://cdn.example.com/frame.png',
+          },
+        ],
+      })
+    ).toEqual({
+      model: 'sora-2-pro',
+      prompt: 'Ocean waves',
+      seconds: 8,
+      size: '1024x1792',
+      input_reference: 'https://cdn.example.com/frame.png',
+    })
+    expect(formatVideoStageSpec(soraProfile, soraParams)).toBe('1024x1792 · 8s')
+
+    const veoProfile = resolveVideoModelProfile('veo-3.1-generate-preview')
+    const veoParams = createDefaultVideoParams(veoProfile)
+    veoParams.videoTask = 'i2v'
+    expect(
+      validateVideoParams({
+        profile: veoProfile,
+        params: veoParams,
+        media: [
+          {
+            id: 'v1',
+            role: 'first_frame',
+            url: 'https://cdn.example.com/frame.png',
+          },
+        ],
+        prompt: 'Slow pan',
+      }).valid
+    ).toBe(false)
+    expect(
+      buildVideoRequestPayload({
+        model: 'veo-3.1-generate-preview',
+        prompt: 'Slow pan',
+        profile: veoProfile,
+        params: veoParams,
+        media: [
+          {
+            id: 'v1',
+            role: 'first_frame',
+            url: 'data:image/png;base64,iVBORw0KGgo=',
+          },
+        ],
+      })
+    ).toEqual({
+      model: 'veo-3.1-generate-preview',
+      prompt: 'Slow pan',
+      seconds: 8,
+      resolution: '720p',
+      images: ['data:image/png;base64,iVBORw0KGgo='],
+      metadata: {
+        resolution: '720p',
+        aspectRatio: '16:9',
+      },
+    })
+
+    const kling26 = resolveVideoModelProfile('kling-v2-6')
+    const klingParams = reconcileVideoParams(
+      { ...createDefaultVideoParams(kling26), nativeAudio: true },
+      kling26
+    )
+    expect(klingParams.qualityMode).toBe('pro')
+    expect(
+      buildVideoRequestPayload({
+        model: 'kling-v2-6',
+        prompt: 'Rainy street',
+        profile: kling26,
+        params: klingParams,
+        media: [],
+      })
+    ).toEqual({
+      model: 'kling-v2-6',
+      prompt: 'Rainy street',
+      seconds: 5,
+      mode: 'pro',
+      size: '1280x720',
+      metadata: { sound: 'on' },
+    })
+    expect(getEffectiveVideoRatios(kling26, { videoTask: 'i2v' })).toEqual([])
+
+    const viduTurbo = resolveVideoModelProfile('viduq3-turbo')
+    const viduParams = reconcileVideoParams(
+      {
+        ...createDefaultVideoParams(viduTurbo),
+        videoTask: 'ref2v',
+        duration: 2,
+      },
+      viduTurbo
+    )
+    expect(viduParams.duration).toBe(3)
+    expect(
+      buildVideoRequestPayload({
+        model: 'viduq3-turbo',
+        prompt: 'Character walking',
+        profile: viduTurbo,
+        params: viduParams,
+        media: [
+          {
+            id: 'r1',
+            role: 'reference_image',
+            url: 'https://cdn.example.com/char.png',
+          },
+        ],
+      })
+    ).toEqual({
+      model: 'viduq3-turbo',
+      prompt: 'Character walking',
+      duration: 3,
+      resolution: '720p',
+      images: ['https://cdn.example.com/char.png'],
+      metadata: {
+        action: 'reference_to_video',
+        aspect_ratio: '16:9',
+        audio: true,
+      },
+    })
+
+    const xaiProfile = resolveVideoModelProfile('grok-imagine-video-1.5')
+    const xaiRefParams = reconcileVideoParams(
+      {
+        ...createDefaultVideoParams(xaiProfile),
+        videoTask: 'ref2v',
+        resolution: '1080p',
+      },
+      xaiProfile
+    )
+    expect(getEffectiveVideoResolutions(xaiProfile, xaiRefParams)).toEqual([
+      '480p',
+      '720p',
+    ])
+    expect(xaiRefParams.resolution).toBe('720p')
+    expect(
+      buildVideoRequestPayload({
+        model: 'grok-imagine-video-1.5',
+        prompt: 'Neon alley',
+        profile: xaiProfile,
+        params: xaiRefParams,
+        media: [
+          {
+            id: 'xr1',
+            role: 'reference_image',
+            url: 'https://cdn.example.com/style.png',
+          },
+        ],
+      })
+    ).toEqual({
+      model: 'grok-imagine-video-1.5',
+      prompt: 'Neon alley',
+      duration: 8,
+      resolution: '720p',
+      aspect_ratio: '16:9',
+      generate_audio: true,
+      reference_images: [{ url: 'https://cdn.example.com/style.png' }],
+    })
+
+    const hailuo02 = resolveVideoModelProfile('MiniMax-Hailuo-02')
+    expect(
+      getEffectiveVideoResolutions(hailuo02, { videoTask: 't2v', duration: 6 })
+    ).toEqual(['768P', '1080P'])
+    expect(
+      getEffectiveVideoResolutions(hailuo02, { videoTask: 'i2v', duration: 10 })
+    ).toEqual(['512P', '768P'])
+    expect(
+      getEffectiveVideoResolutions(
+        hailuo02,
+        { videoTask: 'i2v', duration: 6 },
+        [
+          {
+            id: '1',
+            role: 'first_frame',
+            url: 'https://cdn.example.com/a.png',
+          },
+          { id: '2', role: 'last_frame', url: 'https://cdn.example.com/b.png' },
+        ]
+      )
+    ).toEqual(['768P', '1080P'])
+
+    const vidu20 = resolveVideoModelProfile('vidu2.0')
+    expect(
+      getEffectiveVideoDurations(vidu20, { videoTask: 'ref2v' })
+        .allowedDurations
+    ).toEqual([4])
+    expect(
+      getEffectiveVideoResolutions(vidu20, { videoTask: 'i2v', duration: 8 })
+    ).toEqual(['720p'])
+  })
+
+  it('round-trips JSON edits cleanly, handles xAI moderation failures, and resolves outputs/generations download URLs', () => {
+    const kling3 = resolveVideoModelProfile('kling-v3')
+    const syncedKling = syncVideoParamsFromJson(
+      {
+        model: 'kling-v3',
+        prompt: 'Edited',
+        seconds: 10,
+        mode: '4k',
+        image: 'https://cdn.example.com/start.png',
+        metadata: {
+          image_tail: 'https://cdn.example.com/end.png',
+          sound: 'on',
+          negative_prompt: '',
+        },
+      },
+      kling3,
+      { ...createDefaultVideoParams(kling3), negativePrompt: 'old-neg' }
+    )
+    expect(syncedKling.qualityMode).toBe('4k')
+    expect(syncedKling.duration).toBe(10)
+    expect(syncedKling.nativeAudio).toBe(true)
+    expect(syncedKling.videoTask).toBe('i2v')
+    expect(syncedKling.negativePrompt).toBe('')
+    expect(
+      extractVideoMediaFromPayload(
+        {
+          image: 'https://cdn.example.com/start.png',
+          metadata: { image_tail: 'https://cdn.example.com/end.png' },
+        },
+        kling3
+      ).map((item) => [item.role, item.url])
+    ).toEqual([
+      ['first_frame', 'https://cdn.example.com/start.png'],
+      ['last_frame', 'https://cdn.example.com/end.png'],
+    ])
+
+    const moderated = parseVideoTaskStatusResponse({
+      id: 'task_xai_1',
+      status: 'completed',
+      error: {
+        code: 'moderation_blocked',
+        message: 'Output blocked by moderation',
+      },
+    })
+    expect(moderated.state).toBe('failed')
+    expect(moderated.errorMessage).toBe('Output blocked by moderation')
+
+    const fromOutputs = parseVideoTaskStatusResponse({
+      id: 'task_out_1',
+      status: 'completed',
+      outputs: [
+        {
+          content_url:
+            'https://api.example.com/v1/video/generations/task_out_1/content',
+        },
+      ],
+    })
+    expect(fromOutputs.resultUrl).toBe(
+      'https://api.example.com/v1/video/generations/task_out_1/content'
+    )
+    expect(
+      resolveVideoDownloadTarget(
+        'task_out_1',
+        fromOutputs.resultUrl,
+        '/v1/video/generations'
+      )
+    ).toEqual({
+      url: '/v1/video/generations/task_out_1/content',
+      requiresAuth: true,
+    })
   })
 })

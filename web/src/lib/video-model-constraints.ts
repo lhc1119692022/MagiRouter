@@ -2,9 +2,14 @@ export const VIDEO_CONSTRAINT_MODES = ['t2v', 'i2v', 'ref2v'] as const
 export type VideoConstraintMode = (typeof VIDEO_CONSTRAINT_MODES)[number]
 
 export const VIDEO_CONSTRAINT_RESOLUTIONS = [
+  '360p',
   '480p',
+  '512p',
+  '540p',
   '720p',
+  '768p',
   '1080p',
+  '2k',
   '4k',
 ] as const
 export type VideoConstraintResolution =
@@ -16,6 +21,8 @@ export const VIDEO_CONSTRAINT_RATIOS = [
   '1:1',
   '4:3',
   '3:4',
+  '3:2',
+  '2:3',
   '21:9',
   'adaptive',
 ] as const
@@ -50,7 +57,9 @@ function parseNonNegativeInt(raw: string): number | undefined {
 function parsePositiveDuration(raw: string): number | undefined {
   if (!/^\d+$/.test(raw)) return undefined
   const value = Number.parseInt(raw, 10)
-  return Number.isFinite(value) && value >= 1 && value <= 300 ? value : undefined
+  return Number.isFinite(value) && value >= 1 && value <= 300
+    ? value
+    : undefined
 }
 
 function parseVideoConstraintBody(

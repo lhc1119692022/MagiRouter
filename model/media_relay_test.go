@@ -55,10 +55,10 @@ func TestMediaRelayDailyTrafficReserveAbortAndOverrides(t *testing.T) {
 	user := User{Username: "media_user", AffCode: "media001", Group: "default", Status: common.UserStatusEnabled}
 	require.NoError(t, DB.Create(&user).Error)
 
-	// 200 MB base + 100 MB global temp boost = 300 MB/day
 	quota, err := GetUserMediaTrafficQuota(user.Id, now)
 	require.NoError(t, err)
-	assert.Equal(t, int64(300)*operation_setting.BytesPerMiB, quota.EffectiveDailyBytes)
+	assert.True(t, quota.Unlimited)
+	assert.Equal(t, int64(0), quota.EffectiveDailyBytes)
 
 	// Reserve 180 MB
 	obj1 := &MediaRelayObject{
@@ -71,17 +71,11 @@ func TestMediaRelayDailyTrafficReserveAbortAndOverrides(t *testing.T) {
 	}
 	q1, err := ReserveUserMediaDailyTraffic(user.Id, 180*operation_setting.BytesPerMiB, now, obj1)
 	require.NoError(t, err)
+	assert.True(t, q1.Unlimited)
 	assert.Equal(t, int64(180)*operation_setting.BytesPerMiB, q1.UsedBytes)
 
-	// Attempting another 150 MB exceeds 300 MB daily cap
+	// Attempting another 150 MB succeeds even past the legacy daily cap because traffic limits are removed
 	obj2 := &MediaRelayObject{ObjectKey: "magicanva/media/u1/obj2.mp4", PublicURL: "https://media-hk.magirouter.com/obj2.mp4"}
-	_, err = ReserveUserMediaDailyTraffic(user.Id, 150*operation_setting.BytesPerMiB, now, obj2)
-	assert.ErrorIs(t, err, ErrMediaDailyTrafficExceeded)
-
-	// Targeted per-user boost (+200 MB/day -> 500 MB/day total) unlocks the 150 MB upload
-	_, err = UpsertMediaTrafficOverride(user.Id, 200*operation_setting.BytesPerMiB, now.Add(48*time.Hour).Unix(), "vip trial", 1)
-	require.NoError(t, err)
-
 	q2, err := ReserveUserMediaDailyTraffic(user.Id, 150*operation_setting.BytesPerMiB, now, obj2)
 	require.NoError(t, err)
 	assert.Equal(t, int64(330)*operation_setting.BytesPerMiB, q2.UsedBytes)

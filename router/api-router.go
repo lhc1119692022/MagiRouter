@@ -160,6 +160,12 @@ func SetApiRouter(router *gin.Engine) {
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
+
+				// Session-authenticated direct media relay upload (used by video studio)
+				selfRoute.GET("/media/quota", controller.GetMediaQuota)
+				selfRoute.POST("/media/presign", middleware.CriticalRateLimit(), controller.PresignMediaUpload)
+				selfRoute.POST("/media/complete", controller.CompleteMediaUpload)
+				selfRoute.POST("/media/abort", controller.AbortMediaUpload)
 			}
 
 			adminRoute := userRoute.Group("/")
