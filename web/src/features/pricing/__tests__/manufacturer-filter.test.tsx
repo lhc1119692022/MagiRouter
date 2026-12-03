@@ -101,6 +101,9 @@ it('unions the selected manufacturers’ groups, drops an unsupported group and 
     await screen.findByRole('group', { name: 'Model manufacturers' })
   )
   const filtersToggle = screen.getByRole('button', { name: /Filters/ })
+  expect(filtersToggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', { name: 'Multiplier groups' })).toBeNull()
+  await user.click(filtersToggle)
   expect(filtersToggle).toHaveAttribute('aria-expanded', 'true')
   const groups = within(
     screen.getByRole('group', { name: 'Multiplier groups' })
@@ -140,7 +143,7 @@ it('unions the selected manufacturers’ groups, drops an unsupported group and 
   })
 })
 
-it('expands filters by default, excludes remark tags from filters, and renders comma-separated remark tags distinctly on cards', async () => {
+it('collapses filters by default, excludes remark tags from filters, and renders comma-separated remark tags distinctly on cards', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (path) => {
     if (path === '/api/pricing') throw new Error('catalog unavailable')
     return { data: { success: true, data: { models: [] } } }
@@ -205,11 +208,8 @@ it('expands filters by default, excludes remark tags from filters, and renders c
   )
 
   const filtersToggle = await screen.findByRole('button', { name: /Filters/ })
-  expect(filtersToggle).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getByRole('group', { name: 'Multiplier groups' })).toBeVisible()
-  expect(screen.queryByText('Model Tags')).toBeNull()
-  expect(screen.queryByRole('button', { name: '推荐' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '/1M' })).toBeNull()
+  expect(filtersToggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', { name: 'Multiplier groups' })).toBeNull()
 
   // Filters button sits directly after the sort dropdown in the top controls bar
   const sortTrigger = screen.getByRole('button', { name: '排序方式' })
@@ -287,6 +287,13 @@ it('expands filters by default, excludes remark tags from filters, and renders c
   expect(
     within(priceSortedCards[0]).getByRole('heading', { name: 'Model A' })
   ).toBeVisible()
+
+  await user.click(filtersToggle)
+  expect(filtersToggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('group', { name: 'Multiplier groups' })).toBeVisible()
+  expect(screen.queryByText('Model Tags')).toBeNull()
+  expect(screen.queryByRole('button', { name: '推荐' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '/1M' })).toBeNull()
 
   await user.click(filtersToggle)
   expect(filtersToggle).toHaveAttribute('aria-expanded', 'false')
@@ -443,6 +450,8 @@ it('renders multiplier group pills clustered by vendor and series and ordered by
     </QueryClientProvider>
   )
 
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /Filters/ }))
   const groupBar = within(
     await screen.findByRole('group', { name: 'Multiplier groups' })
   )
@@ -553,6 +562,8 @@ it('honors manual filter order configured via status.pricing_filter_order', asyn
     vendorBar.getAllByRole('button').map((button) => button.textContent)
   ).toEqual(['OpenAI', 'Google', 'Anthropic'])
 
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: /Filters/ }))
   const groupBar = within(
     screen.getByRole('group', { name: 'Multiplier groups' })
   )
@@ -566,7 +577,6 @@ it('honors manual filter order configured via status.pricing_filter_order', asyn
   ])
 
   // Switching to Manufacturer sort follows the exact vendor filter order: OpenAI -> Google -> Anthropic
-  const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: '排序方式' }))
   await user.click(
     screen.getByRole('menuitem', { name: 'Manufacturer order (Name: Z to A)' })
@@ -672,6 +682,7 @@ it('scopes multiplier groups by selected task capabilities, drops unsupported gr
   const tasks = within(
     await screen.findByRole('group', { name: 'Task capabilities' })
   )
+  await user.click(screen.getByRole('button', { name: /Filters/ }))
   const groups = within(
     screen.getByRole('group', { name: 'Multiplier groups' })
   )
@@ -724,6 +735,7 @@ it('intersects manufacturer and task capability filters when deriving multiplier
   const manufacturers = within(
     await screen.findByRole('group', { name: 'Model manufacturers' })
   )
+  await user.click(screen.getByRole('button', { name: /Filters/ }))
   const groups = within(
     screen.getByRole('group', { name: 'Multiplier groups' })
   )
@@ -758,6 +770,8 @@ it('drops an unsupported group for legacy task links once the catalog loads', as
   const loadedRouter = await visitTaskCatalog(
     '/pricing?task=creative&group=claude-only'
   )
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /Filters/ }))
   const groups = within(
     await screen.findByRole('group', { name: 'Multiplier groups' })
   )

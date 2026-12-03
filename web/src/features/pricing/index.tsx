@@ -104,7 +104,7 @@ export function Pricing() {
     null
   )
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [extraFiltersOpen, setExtraFiltersOpen] = useState(true)
+  const [extraFiltersOpen, setExtraFiltersOpen] = useState(false)
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const [bannerSlide, setBannerSlide] = useState(0)
   const sortDropdownRef = useRef<HTMLDivElement>(null)

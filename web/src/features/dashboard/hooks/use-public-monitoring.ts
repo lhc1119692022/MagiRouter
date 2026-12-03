@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { useStatus } from '@/hooks/use-status'
+import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getGroupChannelStatus,
@@ -24,15 +26,18 @@ function isGroupChannelStatusResponse(
 
 export function usePublicMonitoring() {
   const publication = useStatus()
+  const userRole = useAuthStore((state) => state.auth.user?.role)
   const enabled =
     !!publication.status && publication.status.uptime_kuma_enabled !== false
+  const externalProbesEnabled =
+    enabled && Boolean(userRole && userRole >= ROLE.ADMIN)
   const query = useQuery({
     queryKey: ['uptime-status'],
     queryFn: async () => requireServerSuccess(await getUptimeStatus()).data,
-    enabled,
+    enabled: externalProbesEnabled,
     staleTime: 30_000,
   })
-  return { enabled, publication, query }
+  return { enabled, externalProbesEnabled, publication, query }
 }
 
 export function useUpdateGroupChannelStatusOrder() {

@@ -200,7 +200,7 @@ async function renderAt(
 ) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['status'], { uptime_kuma_enabled: true })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/perf-metrics/groups') {
       return {
         data: {
@@ -258,10 +258,14 @@ async function renderAt(
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return { get }
 }
 
 describe('channel status real-request metrics', () => {
   it('renders real-request cards with cache rate for token groups, avg duration for media groups, and opens slide-over detail drawer on click', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'admin', role: ROLE.ADMIN })
     await renderAt('/channel-status', true)
 
     expect(await screen.findByText('default')).toBeVisible()
@@ -668,5 +672,115 @@ describe('channel status real-request metrics', () => {
     expect(screen.getByText('media-studio')).toBeVisible()
     expect(screen.getByText('vip')).toBeVisible()
     expect(vendorTrigger).toHaveTextContent('All manufacturers')
+  })
+
+  it('hides external probes from regular users on channel status and never queries /api/uptime/status on load or refresh', async () => {
+    const user = userEvent.setup()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 7, username: 'member', role: ROLE.USER })
+
+    const { get } = await renderAt('/channel-status', true)
+    client.setQueryData(
+      ['uptime-status'],
+      [
+        {
+          categoryName: 'LA Probe VPS',
+          monitors: [
+            {
+              name: 'us.magirouter.com',
+              group: 'Gateway',
+              status: 1,
+              uptime: 0.9995,
+              uptimeKnown: true,
+              latencyMs: 42,
+            },
+          ],
+        },
+      ]
+    )
+
+    expect(await screen.findByText('default')).toBeVisible()
+    expect(screen.queryByText('External probes')).not.toBeInTheDocument()
+    expect(screen.queryByText('LA Probe VPS')).not.toBeInTheDocument()
+    expect(screen.queryByText('us.magirouter.com')).not.toBeInTheDocument()
+    expect(get).not.toHaveBeenCalledWith('/api/uptime/status')
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => {
+      expect(
+        get.mock.calls.filter(([url]) => url === '/api/perf-metrics/groups')
+      ).toHaveLength(2)
+    })
+    expect(get).not.toHaveBeenCalledWith('/api/uptime/status')
+  })
+
+  it('hides external probes from regular users in overview GroupStatusPanel while keeping them visible to administrators', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 7, username: 'member', role: ROLE.USER })
+
+    const regularView = await renderAt('/', true)
+    expect(await screen.findByRole('link', { name: /default/ })).toBeVisible()
+    expect(screen.queryByText('LA Probe VPS')).not.toBeInTheDocument()
+    expect(regularView.get).not.toHaveBeenCalledWith('/api/uptime/status')
+
+    cleanup()
+    vi.restoreAllMocks()
+    client.clear()
+
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'admin', role: ROLE.ADMIN })
+    const adminView = await renderAt('/', true)
+    expect(await screen.findByRole('link', { name: /default/ })).toBeVisible()
+    expect(
+      await screen.findByRole('link', { name: /LA Probe VPS/ })
+    ).toBeVisible()
+    expect(adminView.get).toHaveBeenCalledWith('/api/uptime/status')
+  })
+
+  it('shows error state instead of stalling on loading when real metrics fail for regular users', async () => {
+    const user = userEvent.setup()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 7, username: 'member', role: ROLE.USER })
+
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['status'], { uptime_kuma_enabled: true })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/perf-metrics/groups') {
+        throw new Error('metrics unavailable')
+      }
+      return { data: { success: true, data: [] } }
+    })
+
+    const root = createRootRoute()
+    const overview = createRoute({
+      getParentRoute: () => root,
+      path: '/',
+      component: GroupStatusPanel,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([overview]),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    await router.load()
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load')
+    expect(get).not.toHaveBeenCalledWith('/api/uptime/status')
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(
+        get.mock.calls.filter(([url]) => url === '/api/perf-metrics/groups')
+      ).toHaveLength(2)
+    })
+    expect(get).not.toHaveBeenCalledWith('/api/uptime/status')
   })
 })

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +30,6 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/setup",
 	"POST /api/setup",
 	"GET /api/status",
-	"GET /api/uptime/status",
 	"GET /api/uptime/health",
 	"GET /api/notice",
 	"GET /api/user-agreement",
@@ -189,6 +190,68 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 			engine.ServeHTTP(recorder, req)
 			assert.Equal(t, tc.want, recorder.Code)
 			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+		})
+	}
+}
+
+func TestUptimeStatusRequiresAdminReadAccess(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}))
+
+	var upstreamCalls atomic.Int32
+	monitor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/api/status-page/heartbeat/") {
+			_, _ = w.Write([]byte(`{"heartbeatList":{"1":[{"time":"2026-12-03 00:00:00","status":1,"ping":42}]},"uptimeList":{"1_24":0.999}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"publicGroupList":[{"id":1,"name":"Gateway","monitorList":[{"id":1,"name":"Core API"}]}]}`))
+	}))
+	t.Cleanup(monitor.Close)
+
+	settings := console_setting.GetConsoleSetting()
+	previous := *settings
+	t.Cleanup(func() { *settings = previous })
+	settings.UptimeKumaEnabled = true
+	settings.UptimeKumaGroups = `[{"categoryName":"External Probe","url":"` + monitor.URL + `","slug":"probe"}]`
+
+	engine := gin.New()
+	SetApiRouter(engine)
+	for _, tc := range []struct {
+		name, scope string
+		role, want  int
+		allowFetch  bool
+	}{
+		{"guest", "", 0, http.StatusUnauthorized, false},
+		{"member", "log:read", common.RoleCommonUser, http.StatusForbidden, false},
+		{"admin-profile", "profile:read", common.RoleAdminUser, http.StatusForbidden, false},
+		{"admin-log", "log:read", common.RoleAdminUser, http.StatusOK, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			beforeCalls := upstreamCalls.Load()
+			req := httptest.NewRequest(http.MethodGet, "/api/uptime/status", nil)
+			if tc.role != 0 {
+				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
+				require.NoError(t, model.DB.Create(&user).Error)
+				suffix, err := common.GenerateRandomCharsKey(43)
+				require.NoError(t, err)
+				raw := model.AccessTokenPrefix + suffix
+				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+				require.NoError(t, token.SetScopes([]string{tc.scope}))
+				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+				req.Header.Set("Authorization", "Bearer "+raw)
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+			assert.Equal(t, tc.want, recorder.Code)
+			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+			if tc.allowFetch {
+				assert.Greater(t, upstreamCalls.Load(), beforeCalls)
+				assert.Contains(t, recorder.Body.String(), "External Probe")
+			} else {
+				assert.Equal(t, beforeCalls, upstreamCalls.Load())
+			}
 		})
 	}
 }

@@ -1050,17 +1050,21 @@ export function UptimePanel(props: { group?: string }) {
   const [draftOrder, setDraftOrder] = useState<string[]>([])
   const [draftIsManual, setDraftIsManual] = useState(false)
 
-  const { enabled, query, publication } = usePublicMonitoring()
+  const { enabled, externalProbesEnabled, query, publication } =
+    usePublicMonitoring()
   const realStatus = useGroupChannelStatus(windowHours)
   const saveOrderMutation = useUpdateGroupChannelStatusOrder()
   const refetchUptime = query.refetch
   const refetchRealStatus = realStatus.query.refetch
 
-  const isFetching = query.isFetching || realStatus.query.isFetching
+  const isFetching =
+    (externalProbesEnabled && query.isFetching) || realStatus.query.isFetching
 
   const handleRefresh = () => {
     setCountdown(AUTO_REFRESH_SECONDS)
-    void refetchUptime()
+    if (externalProbesEnabled) {
+      void refetchUptime()
+    }
     void refetchRealStatus()
   }
 
@@ -1069,7 +1073,9 @@ export function UptimePanel(props: { group?: string }) {
     const timer = window.setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
-          void refetchUptime()
+          if (externalProbesEnabled) {
+            void refetchUptime()
+          }
           void refetchRealStatus()
           return AUTO_REFRESH_SECONDS
         }
@@ -1077,7 +1083,13 @@ export function UptimePanel(props: { group?: string }) {
       })
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [enabled, isReordering, refetchUptime, refetchRealStatus])
+  }, [
+    enabled,
+    externalProbesEnabled,
+    isReordering,
+    refetchUptime,
+    refetchRealStatus,
+  ])
 
   if (!enabled) {
     let message = t('Monitoring is not published.')
@@ -1153,9 +1165,11 @@ export function UptimePanel(props: { group?: string }) {
   const filteredRealGroupsByRoute = allRealGroups.filter(
     (item) => !props.group || item.group === props.group
   )
-  const uptimeGroups = (query.data ?? []).filter(
-    (group) => !props.group || group.categoryName === props.group
-  )
+  const uptimeGroups = externalProbesEnabled
+    ? (query.data ?? []).filter(
+        (group) => !props.group || group.categoryName === props.group
+      )
+    : []
 
   const capabilityCounts: Partial<Record<ModelCapabilityCategory, number>> = {}
   for (const item of filteredRealGroupsByRoute) {
@@ -1244,12 +1258,14 @@ export function UptimePanel(props: { group?: string }) {
   })
 
   const hasRealGroups = filteredRealGroupsByRoute.length > 0
-  const hasUptimeGroups = uptimeGroups.length > 0
+  const hasUptimeGroups = externalProbesEnabled && uptimeGroups.length > 0
   const isPending =
     !hasRealGroups &&
     !hasUptimeGroups &&
-    (query.isPending || realStatus.query.isPending)
-  const isError = query.isError && realStatus.query.isError
+    ((externalProbesEnabled && query.isPending) || realStatus.query.isPending)
+  const isError = externalProbesEnabled
+    ? query.isError && realStatus.query.isError
+    : realStatus.query.isError
   const summary =
     selectedCapabilities.length > 0 || vendorFilter !== ALL_VENDORS_VALUE
       ? buildScopedSummary(scopedRealGroups)

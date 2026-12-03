@@ -142,15 +142,22 @@ function GroupStatusRow({ group }: { group: UptimeGroupResult }) {
 
 export function GroupStatusPanel() {
   const { t } = useTranslation()
-  const { enabled, query } = usePublicMonitoring()
+  const { enabled, externalProbesEnabled, query } = usePublicMonitoring()
   const realStatus = useGroupChannelStatus(24)
   if (!enabled) return null
   const realGroups = realStatus.query.data?.groups ?? []
-  const uptimeGroups = query.data ?? []
-  const isPending =
-    (query.isPending && realStatus.query.isPending) ||
-    (!realGroups.length && !uptimeGroups.length && (query.isPending || realStatus.query.isPending))
-  const isError = query.isError && realStatus.query.isError
+  const uptimeGroups = externalProbesEnabled ? (query.data ?? []) : []
+  const uptimePending = externalProbesEnabled && query.isPending
+  const uptimeError = externalProbesEnabled && query.isError
+  const isPending = externalProbesEnabled
+    ? (uptimePending && realStatus.query.isPending) ||
+      (!realGroups.length &&
+        !uptimeGroups.length &&
+        (uptimePending || realStatus.query.isPending))
+    : realStatus.query.isPending
+  const isError = externalProbesEnabled
+    ? uptimeError && realStatus.query.isError
+    : realStatus.query.isError
   const hasAny = realGroups.length > 0 || uptimeGroups.length > 0
   return (
     <section
@@ -175,7 +182,9 @@ export function GroupStatusPanel() {
             size='sm'
             variant='link'
             onClick={() => {
-              void query.refetch()
+              if (externalProbesEnabled) {
+                void query.refetch()
+              }
               void realStatus.query.refetch()
             }}
           >

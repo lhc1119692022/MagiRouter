@@ -11,7 +11,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
 import { Route as channelStatusRoute } from '@/routes/_authenticated/channel-status'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { GroupStatusPanel } from '../group-status-panel'
 
@@ -51,10 +53,17 @@ let client: QueryClient
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
   client.clear()
 })
 
-async function setup(enabled: boolean, path = '/') {
+async function setup(enabled: boolean, path = '/', role: number = ROLE.ADMIN) {
+  useAuthStore.getState().auth.setUser({
+    id: role >= ROLE.ADMIN ? 2 : 7,
+    username: role >= ROLE.ADMIN ? 'admin' : 'member',
+    role,
+  })
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['status'], { uptime_kuma_enabled: enabled })
   const get = vi
@@ -149,4 +158,24 @@ it('distinguishes an obsolete group link from all groups instead of silently sho
   ).toBeVisible()
   expect(screen.queryByText('Voice')).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Show all groups' })).toBeVisible()
+})
+
+it('hides Uptime Kuma groups and skips /api/uptime/status for non-admin users on overview and channel status', async () => {
+  const { get } = await setup(true, '/', ROLE.USER)
+  expect(
+    await screen.findByText('No uptime monitoring configured')
+  ).toBeVisible()
+  expect(screen.queryByText('North')).not.toBeInTheDocument()
+  expect(get).not.toHaveBeenCalledWith('/api/uptime/status')
+
+  cleanup()
+  client.clear()
+  vi.restoreAllMocks()
+
+  const statusView = await setup(true, '/channel-status', ROLE.USER)
+  expect(
+    await screen.findByText('No uptime monitoring configured')
+  ).toBeVisible()
+  expect(screen.queryByText('Chat A')).not.toBeInTheDocument()
+  expect(statusView.get).not.toHaveBeenCalledWith('/api/uptime/status')
 })
