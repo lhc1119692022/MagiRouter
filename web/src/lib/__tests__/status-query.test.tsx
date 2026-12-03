@@ -21,6 +21,7 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import {
@@ -29,7 +30,9 @@ import {
 } from '@/lib/nav-modules'
 import {
   STATUS_QUERY_KEY,
+  STATUS_STORAGE_KEY,
   ensureStatus,
+  invalidatePublishedStatusQueries,
   statusQueryOptions,
 } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -177,6 +180,65 @@ describe('shared status query deduplication', () => {
       ).toBe('refreshed')
     })
     expect(statusRequests).toHaveLength(1)
+  })
+
+  test('keeps /api/status refetch working when useConfiguredGroupOrder shares the query cache', async () => {
+    const queryClient = createQueryClient()
+    let responsePayload = {
+      system_name: 'initial',
+      usd_exchange_rate: 7.2,
+      pricing_filter_order: { groups: ['group-a', 'group-b'] },
+    }
+    apiClient.get = async (url) => {
+      if (url !== '/api/status') throw new Error(`Unexpected GET ${url}`)
+      statusRequests.push(url)
+      return { data: { success: true, data: { ...responsePayload } } }
+    }
+
+    const hook = renderHook(
+      () => ({
+        status: useStatus().status,
+        groupOrder: useConfiguredGroupOrder(),
+      }),
+      { wrapper: wrapper(queryClient) }
+    )
+
+    await waitFor(() =>
+      expect(hook.result.current.status?.usd_exchange_rate).toBe(7.2)
+    )
+    expect(hook.result.current.groupOrder).toEqual(['group-a', 'group-b'])
+    expect(statusRequests).toHaveLength(1)
+
+    responsePayload = {
+      system_name: 'updated',
+      usd_exchange_rate: 7.35,
+      pricing_filter_order: { groups: ['group-b', 'group-a'] },
+    }
+    invalidatePublishedStatusQueries(queryClient)
+
+    await waitFor(() =>
+      expect(hook.result.current.status?.usd_exchange_rate).toBe(7.35)
+    )
+    expect(hook.result.current.groupOrder).toEqual(['group-b', 'group-a'])
+    expect(statusRequests).toHaveLength(2)
+    expect(
+      JSON.parse(window.localStorage.getItem(STATUS_STORAGE_KEY) ?? '{}')
+        .usd_exchange_rate
+    ).toBe(7.35)
+  })
+
+  test('reads cached group order from localStorage without a QueryClientProvider', () => {
+    window.localStorage.setItem(
+      STATUS_STORAGE_KEY,
+      JSON.stringify({
+        pricing_filter_order: { groups: ['VIP', 'Standard'] },
+      })
+    )
+
+    const hook = renderHook(() => useConfiguredGroupOrder())
+
+    expect(hook.result.current).toEqual(['VIP', 'Standard'])
+    expect(statusRequests).toHaveLength(0)
   })
 })
 

@@ -8,9 +8,18 @@ import {
   PlaygroundPriceQuote,
 } from '../components/playground-price-quote'
 
-const rate = vi.hoisted(() => ({ value: 7 as number | undefined }))
+const statusMock = vi.hoisted(() => ({
+  rate: 7 as number | undefined,
+  loading: false,
+  missingStatus: false,
+}))
 vi.mock('@/hooks/use-status', () => ({
-  useStatus: () => ({ status: { usd_exchange_rate: rate.value } }),
+  useStatus: () => ({
+    status: statusMock.missingStatus
+      ? null
+      : { usd_exchange_rate: statusMock.rate },
+    loading: statusMock.loading,
+  }),
 }))
 
 const model: PricingModel = {
@@ -30,12 +39,14 @@ const groups = [{ label: 'Standard', value: 'standard', ratio: 0.5 }]
 
 afterEach(() => {
   cleanup()
-  rate.value = 7
+  statusMock.rate = 7
+  statusMock.loading = false
+  statusMock.missingStatus = false
 })
 
 describe('Playground price comparison', () => {
   it('shows a sourced USD list price even when zero, without converting it to a platform quote', () => {
-    rate.value = undefined
+    statusMock.rate = undefined
     const { rerender } = render(
       <PlaygroundOfficialPrice
         price={{
@@ -145,12 +156,12 @@ describe('Playground price comparison', () => {
       <PlaygroundPriceQuote model={model} group='auto' groups={groups} />
     )
     expect(screen.getByText('Determined by the routed group')).toBeVisible()
-    rate.value = undefined
+    statusMock.rate = undefined
     rerender(
       <PlaygroundPriceQuote model={model} group='standard' groups={groups} />
     )
     expect(screen.getByText('CNY exchange rate unavailable')).toBeVisible()
-    rate.value = 7
+    statusMock.rate = 7
     rerender(
       <PlaygroundPriceQuote
         model={{
@@ -273,6 +284,38 @@ describe('Playground price comparison', () => {
     // 0.1 USD * 1.5 group ratio * 7 CNY/USD = ¥1.05 / image
     expect(screen.getByLabelText('Reference price')).toHaveTextContent(
       /[¥￥]1\.05 \/ image/
+    )
+  })
+
+  it('shows loading state instead of an exchange-rate error while status is still loading', () => {
+    statusMock.missingStatus = true
+    statusMock.loading = true
+    const { rerender } = render(
+      <PlaygroundPriceQuote
+        minimal
+        model={{ ...model, quota_type: 1, model_price: 2 }}
+        group='standard'
+        groups={groups}
+      />
+    )
+    expect(screen.getByLabelText('Reference price')).toHaveTextContent(
+      'Loading'
+    )
+    expect(screen.queryByText('CNY exchange rate unavailable')).toBeNull()
+
+    statusMock.missingStatus = false
+    statusMock.loading = false
+    statusMock.rate = 7
+    rerender(
+      <PlaygroundPriceQuote
+        minimal
+        model={{ ...model, quota_type: 1, model_price: 2 }}
+        group='standard'
+        groups={groups}
+      />
+    )
+    expect(screen.getByLabelText('Reference price')).toHaveTextContent(
+      /^[¥￥]7$/
     )
   })
 })

@@ -1,34 +1,43 @@
-import {
-  QueryClient,
-  QueryClientContext,
-  useQuery,
-} from '@tanstack/react-query'
-import { useContext, useMemo } from 'react'
+import { hashKey, QueryClientContext } from '@tanstack/react-query'
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 
 import type { SystemStatus } from '@/features/auth/types'
 import { getConfiguredGroupOrder } from '@/lib/group-order'
 import { readCachedStatus, STATUS_QUERY_KEY } from '@/lib/status-query'
 
-const FALLBACK_QUERY_CLIENT = new QueryClient({
-  defaultOptions: { queries: { enabled: false, retry: false } },
-})
+const STATUS_QUERY_HASH = hashKey(STATUS_QUERY_KEY)
+const NOOP_UNSUBSCRIBE = () => {}
 
 export function useConfiguredGroupOrder(): string[] {
   const queryClient = useContext(QueryClientContext)
-  const { data } = useQuery(
-    {
-      queryKey: STATUS_QUERY_KEY,
-      queryFn: () => readCachedStatus() as SystemStatus | null,
-      enabled: false,
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!queryClient) return NOOP_UNSUBSCRIBE
+      return queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.query.queryHash === STATUS_QUERY_HASH &&
+          (event.type === 'added' ||
+            event.type === 'updated' ||
+            event.type === 'removed')
+        ) {
+          onStoreChange()
+        }
+      })
     },
-    queryClient ?? FALLBACK_QUERY_CLIENT
+    [queryClient]
   )
+  const getSnapshot = useCallback(
+    () =>
+      queryClient?.getQueryData<SystemStatus | null>(STATUS_QUERY_KEY) ??
+      undefined,
+    [queryClient]
+  )
+  const data = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
   return useMemo(
     () =>
       getConfiguredGroupOrder(
-        (data as SystemStatus | null | undefined) ??
-          (readCachedStatus() as SystemStatus | null)
+        data ?? (readCachedStatus() as SystemStatus | null)
       ),
     [data]
   )

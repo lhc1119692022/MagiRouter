@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { invalidateStatusQuery } from '@/lib/status-query'
 
 import {
   updateGroupSettings,
@@ -105,12 +106,7 @@ export function useUpdateOption() {
           variables.key.startsWith('legal.') ||
           STATUS_RELATED_KEYS.has(variables.key)
         ) {
-          queryClient.invalidateQueries({ queryKey: ['status'] })
-          try {
-            window.localStorage.removeItem('status')
-          } catch {
-            /* empty */
-          }
+          invalidateStatusQuery(queryClient)
         }
 
         toast.success(i18next.t('Setting updated successfully'))
@@ -140,12 +136,7 @@ export function useUpdatePasskeyDomains() {
     onSuccess: (result, request) => {
       if (request.preview || !result.success) return
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
-      queryClient.invalidateQueries({ queryKey: ['status'] })
-      try {
-        window.localStorage.removeItem('status')
-      } catch {
-        /* Storage may be disabled. */
-      }
+      invalidateStatusQuery(queryClient)
       toast.success(i18next.t('Setting updated successfully'))
     },
     onError: (error: Error) =>
@@ -180,12 +171,7 @@ export function useUpdateGroupSettings() {
           void queryClient.invalidateQueries({ queryKey: ['users'] })
           void queryClient.invalidateQueries({ queryKey: ['tokens'] })
         }
-        void queryClient.invalidateQueries({ queryKey: ['status'] })
-        try {
-          window.localStorage.removeItem('status')
-        } catch {
-          /* empty */
-        }
+        invalidateStatusQuery(queryClient)
         if (!variables.renames || variables.renames.length === 0) {
           toast.success(i18next.t('Setting updated successfully'))
         }

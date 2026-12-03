@@ -86,7 +86,7 @@ export function PlaygroundPriceQuote(props: {
   minimal?: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const { status } = useStatus()
+  const { status, loading } = useStatus()
   const { group, compact = false, minimal = false } = props
   const hasGroupOverride = Boolean(getGroupBillingExpr(props.model, group))
   const model = props.model ? withGroupPricing(props.model, group) : undefined
@@ -136,6 +136,9 @@ export function PlaygroundPriceQuote(props: {
     return renderFallback(t('Unset price'))
   }
   if (!validAmount(exchange) || exchange === 0) {
+    if (loading && !status) {
+      return renderFallback(t('Loading'))
+    }
     return renderFallback(t('CNY exchange rate unavailable'))
   }
   if (isUnconfiguredTaskUsageModel(model)) {

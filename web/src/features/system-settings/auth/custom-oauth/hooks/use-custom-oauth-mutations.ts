@@ -21,6 +21,7 @@ import i18next from 'i18next'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { invalidateStatusQuery } from '@/lib/status-query'
 
 import {
   createCustomOAuthProvider,
@@ -35,7 +36,7 @@ function useInvalidateOnSuccess() {
   return {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['custom-oauth-providers'] })
-      queryClient.invalidateQueries({ queryKey: ['status'] })
+      invalidateStatusQuery(queryClient)
     },
   }
 }

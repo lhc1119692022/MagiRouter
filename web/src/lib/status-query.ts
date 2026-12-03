@@ -185,14 +185,8 @@ export async function ensureStatus(
   })
 }
 
-/**
- * Invalidate status, system-options, and channel monitoring caches after admin
- * channel/model mutations so auto-synced model notices and live group health
- * appear immediately across the header bell, settings page, and status view.
- */
-export function invalidatePublishedStatusQueries(
-  queryClient?: QueryClient
-): void {
+/** Clear the persisted status snapshot and invalidate the shared `['status']` query. */
+export function invalidateStatusQuery(queryClient?: QueryClient): void {
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(STATUS_STORAGE_KEY)
@@ -202,6 +196,18 @@ export function invalidatePublishedStatusQueries(
   }
   if (!queryClient) return
   void queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+}
+
+/**
+ * Invalidate status, system-options, and channel monitoring caches after admin
+ * channel/model mutations so auto-synced model notices and live group health
+ * appear immediately across the header bell, settings page, and status view.
+ */
+export function invalidatePublishedStatusQueries(
+  queryClient?: QueryClient
+): void {
+  invalidateStatusQuery(queryClient)
+  if (!queryClient) return
   void queryClient.invalidateQueries({ queryKey: ['system-options'] })
   void queryClient.invalidateQueries({ queryKey: ['group-channel-status'] })
 }
