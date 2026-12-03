@@ -268,7 +268,7 @@ func QueryGroupStatusForModels(hours int, allowedGroups []string, allowedModelsB
 			kind := ClassifyModelKind(modelName)
 			hitRate := cacheHitRate(val)
 			focus := MetricFocusDuration
-			if kind == ModelKindText && hitRate != nil {
+			if kind == ModelKindText {
 				focus = MetricFocusCacheRate
 			}
 			topModels = append(topModels, GroupModelMetric{

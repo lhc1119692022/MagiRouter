@@ -15,6 +15,15 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -41,6 +50,7 @@ import type {
   GroupChannelStatusItem,
   GroupChannelStatusPoint,
   GroupChannelStatusSummary,
+  GroupChannelStatusVendor,
   UptimeGroupResult,
 } from '@/features/dashboard/types'
 import {
@@ -50,6 +60,7 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getLobeIcon } from '@/lib/lobe-icon'
 import {
   CATEGORY_LABEL_KEYS,
   MODEL_CAPABILITY_CATEGORIES,
@@ -65,6 +76,7 @@ import '@/styles/overview-publication.css'
 const AUTO_REFRESH_SECONDS = 30
 const TIMELINE_SLOT_COUNT = 60
 const WINDOW_OPTIONS = [1, 6, 24, 168] as const
+const ALL_VENDORS_VALUE = '__all__'
 type WindowHours = (typeof WINDOW_OPTIONS)[number]
 type StatusFilter = 'all' | GroupChannelHealthStatus
 
@@ -436,8 +448,9 @@ function GroupMonitorCard({
   )
   const useCacheRate =
     !item.media_only &&
-    (item.metric_focus === 'cache_rate' ||
-      (item.metric_focus === undefined && item.cache_hit_rate !== undefined))
+    (resolveGroupCapabilities(item).includes('text') ||
+      item.metric_focus === 'cache_rate' ||
+      item.cache_hit_rate !== undefined)
   const hasTps = item.avg_tps > 0
   const hasTtft = !item.media_only && item.avg_ttft_ms > 0
   const ttftValue = hasTtft ? item.avg_ttft_ms : 0
@@ -647,8 +660,9 @@ function GroupDetailSheet({
     : `${Number(item.ratio.toFixed(2))}x`
   const useCacheRate =
     !item.media_only &&
-    (item.metric_focus === 'cache_rate' ||
-      (item.metric_focus === undefined && item.cache_hit_rate !== undefined))
+    (resolveGroupCapabilities(item).includes('text') ||
+      item.metric_focus === 'cache_rate' ||
+      item.cache_hit_rate !== undefined)
   let drawerProbeText = '—'
   if (item.media_only) {
     drawerProbeText = t('Real user traffic only')
@@ -830,6 +844,7 @@ function GroupDetailSheet({
                   else if (modelLevel === 'warning') modelTone = 'warning'
                   else if (modelLevel === 'critical') modelTone = 'error'
                   const modelUsesCache =
+                    modelItem.model_kind === 'text' ||
                     modelItem.metric_focus === 'cache_rate' ||
                     (modelItem.metric_focus === undefined &&
                       modelItem.cache_hit_rate !== undefined)
@@ -1024,6 +1039,7 @@ export function UptimePanel(props: { group?: string }) {
   const [selectedCapabilities, setSelectedCapabilities] = useState<
     ModelCapabilityCategory[]
   >([])
+  const [vendorFilter, setVendorFilter] = useState<string>(ALL_VENDORS_VALUE)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [countdown, setCountdown] = useState(AUTO_REFRESH_SECONDS)
@@ -1170,8 +1186,44 @@ export function UptimePanel(props: { group?: string }) {
       )
     : filteredRealGroupsByRoute
 
+  const orderedVendorCatalog: GroupChannelStatusVendor[] = []
+  const seenVendorNames = new Set<string>()
+  for (const vendor of realStatus.query.data?.vendors ?? []) {
+    if (!vendor.name || seenVendorNames.has(vendor.name)) continue
+    seenVendorNames.add(vendor.name)
+    orderedVendorCatalog.push(vendor)
+  }
+  for (const item of filteredRealGroupsByRoute) {
+    for (const vendorName of item.vendors ?? []) {
+      if (!vendorName || seenVendorNames.has(vendorName)) continue
+      seenVendorNames.add(vendorName)
+      orderedVendorCatalog.push({ name: vendorName })
+    }
+  }
+
+  const vendorCounts = new Map<string, number>()
+  for (const item of capabilityFilteredGroups) {
+    for (const vendorName of item.vendors ?? []) {
+      vendorCounts.set(vendorName, (vendorCounts.get(vendorName) ?? 0) + 1)
+    }
+  }
+
+  const availableVendors = orderedVendorCatalog
+    .map((vendor) => ({
+      ...vendor,
+      count: vendorCounts.get(vendor.name) ?? 0,
+    }))
+    .filter((vendor) => vendor.count > 0 || vendor.name === vendorFilter)
+
+  const scopedRealGroups =
+    vendorFilter !== ALL_VENDORS_VALUE
+      ? capabilityFilteredGroups.filter((item) =>
+          item.vendors?.includes(vendorFilter)
+        )
+      : capabilityFilteredGroups
+
   const normalizedSearch = searchQuery.trim().toLowerCase()
-  const visibleRealGroups = capabilityFilteredGroups.filter((item) => {
+  const visibleRealGroups = scopedRealGroups.filter((item) => {
     if (statusFilter !== 'all' && item.status !== statusFilter) {
       return false
     }
@@ -1179,6 +1231,7 @@ export function UptimePanel(props: { group?: string }) {
       const haystack = [
         item.group,
         item.description,
+        ...(item.vendors ?? []),
         ...item.top_models.map((m) => m.model_name),
       ]
         .join(' ')
@@ -1198,17 +1251,45 @@ export function UptimePanel(props: { group?: string }) {
     (query.isPending || realStatus.query.isPending)
   const isError = query.isError && realStatus.query.isError
   const summary =
-    selectedCapabilities.length > 0
-      ? buildScopedSummary(capabilityFilteredGroups)
+    selectedCapabilities.length > 0 || vendorFilter !== ALL_VENDORS_VALUE
+      ? buildScopedSummary(scopedRealGroups)
       : realStatus.query.data?.summary
   const hasAnyFilter =
     selectedCapabilities.length > 0 ||
+    vendorFilter !== ALL_VENDORS_VALUE ||
     statusFilter !== 'all' ||
     normalizedSearch.length > 0
   const handleResetFilters = () => {
     setSelectedCapabilities([])
+    setVendorFilter(ALL_VENDORS_VALUE)
     setStatusFilter('all')
     setSearchQuery('')
+  }
+  const selectedVendorOption =
+    vendorFilter !== ALL_VENDORS_VALUE
+      ? (availableVendors.find((vendor) => vendor.name === vendorFilter) ?? {
+          name: vendorFilter,
+          icon: undefined,
+          count: 0,
+        })
+      : null
+  const selectedVendorLogo = selectedVendorOption?.icon
+    ? getLobeIcon(selectedVendorOption.icon, 14)
+    : null
+  let vendorTriggerContent: ReactNode = (
+    <span className='truncate'>{t('All manufacturers')}</span>
+  )
+  if (selectedVendorOption) {
+    vendorTriggerContent = (
+      <span className='ch-vendor-option'>
+        {selectedVendorLogo && (
+          <span className='ch-vendor-logo' aria-hidden='true'>
+            {selectedVendorLogo}
+          </span>
+        )}
+        <span className='truncate'>{selectedVendorOption.name}</span>
+      </span>
+    )
   }
   const selectedGroupItem = selectedGroupName
     ? (allRealGroups.find((item) => item.group === selectedGroupName) ?? null)
@@ -1452,6 +1533,77 @@ export function UptimePanel(props: { group?: string }) {
                   placeholder={t('Search groups, descriptions, or models...')}
                   aria-label={t('Search groups, descriptions, or models...')}
                 />
+                {orderedVendorCatalog.length > 0 && (
+                  <Select
+                    value={vendorFilter}
+                    onValueChange={(next, event) => {
+                      if (event.reason === 'none') {
+                        event.cancel()
+                        return
+                      }
+                      setVendorFilter(next ?? ALL_VENDORS_VALUE)
+                    }}
+                  >
+                    <SelectTrigger
+                      className='ch-vendor-select'
+                      data-active={
+                        vendorFilter !== ALL_VENDORS_VALUE ? 'true' : 'false'
+                      }
+                      aria-label={t('Filter by manufacturer')}
+                    >
+                      <SelectValue>{vendorTriggerContent}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent
+                      align='start'
+                      alignItemWithTrigger={false}
+                      className='ch-vendor-select-content'
+                    >
+                      <SelectGroup>
+                        <SelectItem
+                          value={ALL_VENDORS_VALUE}
+                          className='ch-vendor-select-item'
+                        >
+                          <span className='ch-vendor-option'>
+                            <span className='truncate'>
+                              {t('All manufacturers')}
+                            </span>
+                          </span>
+                          <span className='ch-vendor-count tabular-nums'>
+                            {capabilityFilteredGroups.length}
+                          </span>
+                        </SelectItem>
+                        {availableVendors.length > 0 && <SelectSeparator />}
+                        {availableVendors.map((vendor) => {
+                          const vendorLogo = vendor.icon
+                            ? getLobeIcon(vendor.icon, 14)
+                            : null
+                          return (
+                            <SelectItem
+                              key={vendor.name}
+                              value={vendor.name}
+                              className='ch-vendor-select-item'
+                            >
+                              <span className='ch-vendor-option'>
+                                {vendorLogo && (
+                                  <span
+                                    className='ch-vendor-logo'
+                                    aria-hidden='true'
+                                  >
+                                    {vendorLogo}
+                                  </span>
+                                )}
+                                <span className='truncate'>{vendor.name}</span>
+                              </span>
+                              <span className='ch-vendor-count tabular-nums'>
+                                {vendor.count}
+                              </span>
+                            </SelectItem>
+                          )
+                        })}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
               <div
                 className='ch-filter-pills'

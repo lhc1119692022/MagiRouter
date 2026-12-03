@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -394,6 +395,7 @@ func TestGetPerfMetricsGroupsAndUptimeHealth(t *testing.T) {
 	assert.Equal(t, "default", groupsPayload.Data.Groups[0].Group)
 	assert.Equal(t, "operational", groupsPayload.Data.Groups[0].Status)
 	assert.Equal(t, []string{perfmetrics.ModelKindText}, groupsPayload.Data.Groups[0].Capabilities)
+	assert.Equal(t, []string{"Anthropic", "OpenAI"}, groupsPayload.Data.Groups[0].Vendors)
 	assert.Equal(t, perfmetrics.MetricFocusCacheRate, groupsPayload.Data.Groups[0].MetricFocus)
 	assert.False(t, groupsPayload.Data.Groups[0].MediaOnly)
 	require.NotNil(t, groupsPayload.Data.Groups[0].CacheHitRate)
@@ -409,7 +411,17 @@ func TestGetPerfMetricsGroupsAndUptimeHealth(t *testing.T) {
 	assert.Equal(t, int64(18000), groupsPayload.Data.Groups[1].AvgLatencyMs)
 	assert.Equal(t, "vip", groupsPayload.Data.Groups[2].Group)
 	assert.Equal(t, "degraded", groupsPayload.Data.Groups[2].Status)
+	assert.False(t, groupsPayload.Data.Groups[2].MediaOnly)
+	assert.Equal(t, perfmetrics.MetricFocusCacheRate, groupsPayload.Data.Groups[2].MetricFocus)
+	assert.Nil(t, groupsPayload.Data.Groups[2].CacheHitRate)
+	assert.Equal(t, []string{"Anthropic"}, groupsPayload.Data.Groups[2].Vendors)
+	require.Len(t, groupsPayload.Data.Groups[2].TopModels, 1)
+	assert.Equal(t, perfmetrics.MetricFocusCacheRate, groupsPayload.Data.Groups[2].TopModels[0].MetricFocus)
 	assert.Equal(t, float64(70), groupsPayload.Data.Groups[2].SuccessRate)
+	assert.Equal(t, []groupChannelStatusVendor{
+		{Name: "Anthropic", Icon: "Claude.Color"},
+		{Name: "OpenAI", Icon: "OpenAI"},
+	}, groupsPayload.Data.Vendors)
 
 	// 2. Zero-token Uptime Health API: healthy group returns 200
 	healthyRec := httptest.NewRecorder()
@@ -705,4 +717,99 @@ func TestClassifyGroupChannelStatus(t *testing.T) {
 		RecentSamples:     3,
 		RecentSuccessRate: 100,
 	}))
+}
+
+func TestGetPerfMetricsGroupsResolvesDBVendorsAndPricingOrder(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	prevDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:channel_status_vendors_test?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.PerfMetric{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	model.DB = db
+	t.Cleanup(func() {
+		model.DB = prevDB
+		perfmetrics.ResetChannelProbesForTest()
+	})
+
+	prevGroupRatio := ratio_setting.GetGroupRatioCopy()
+	prevUserUsable := setting.GetUserUsableGroupsCopy()
+	prevPricingOrder := console_setting.GetConsoleSetting().PricingFilterOrder
+	t.Cleanup(func() {
+		if raw, err := common.Marshal(prevGroupRatio); err == nil {
+			_ = ratio_setting.UpdateGroupRatioByJSONString(string(raw))
+		}
+		if raw, err := common.Marshal(prevUserUsable); err == nil {
+			_ = setting.UpdateUserUsableGroupsByJSONString(string(raw))
+		}
+		console_setting.GetConsoleSetting().PricingFilterOrder = prevPricingOrder
+	})
+
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"gpt-pro":0.18,"claude-kiro":0.25,"suno-audio":1.0}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"gpt-pro":"GPT Pro","claude-kiro":"Claude Kiro","suno-audio":"Suno Audio"}`))
+	console_setting.GetConsoleSetting().PricingFilterOrder = `{"vendors":["OpenAI","Anthropic"]}`
+
+	openaiVendor := model.Vendor{Name: "OpenAI", Icon: "OpenAI", Status: 1}
+	anthropicVendor := model.Vendor{Name: "Anthropic", Icon: "Claude.Color", Status: 1}
+	sunoVendor := model.Vendor{Name: "Suno", Icon: "Suno", Status: 1}
+	require.NoError(t, db.Create(&openaiVendor).Error)
+	require.NoError(t, db.Create(&anthropicVendor).Error)
+	require.NoError(t, db.Create(&sunoVendor).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "gpt-6.2-sol", VendorID: openaiVendor.Id, Status: 1}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "claude-opus-5-5", VendorID: anthropicVendor.Id, Status: 1}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "suno-v4", VendorID: sunoVendor.Id, Tags: "@mr:catalog:v1=audio", Status: 1}).Error)
+
+	require.NoError(t, db.Create(&model.Ability{Group: "gpt-pro", Model: "gpt-6.2-sol", ChannelId: 1, Enabled: true}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "claude-kiro", Model: "claude-opus-5-5", ChannelId: 2, Enabled: true}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "suno-audio", Model: "suno-v4", ChannelId: 3, Enabled: true}).Error)
+
+	nowTs := time.Now().Unix()
+	bucketTs := nowTs - (nowTs % 3600)
+	require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{
+		ModelName:      "gpt-6.2-sol",
+		Group:          "gpt-pro",
+		BucketTs:       bucketTs,
+		RequestCount:   14,
+		SuccessCount:   11,
+		TotalLatencyMs: 100940,
+	}))
+	require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{
+		ModelName:      "suno-v4",
+		Group:          "suno-audio",
+		BucketTs:       bucketTs,
+		RequestCount:   5,
+		SuccessCount:   5,
+		TotalLatencyMs: 253000,
+	}))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/perf-metrics/groups?hours=24", nil)
+	GetPerfMetricsGroups(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var payload struct {
+		Success bool                       `json:"success"`
+		Data    groupChannelStatusResponse `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+
+	assert.Equal(t, []groupChannelStatusVendor{
+		{Name: "OpenAI", Icon: "OpenAI"},
+		{Name: "Anthropic", Icon: "Claude.Color"},
+		{Name: "Suno", Icon: "Suno"},
+	}, payload.Data.Vendors)
+
+	byGroup := make(map[string]groupChannelStatusItem, len(payload.Data.Groups))
+	for _, item := range payload.Data.Groups {
+		byGroup[item.Group] = item
+	}
+	assert.Equal(t, []string{"OpenAI"}, byGroup["gpt-pro"].Vendors)
+	assert.Equal(t, perfmetrics.MetricFocusCacheRate, byGroup["gpt-pro"].MetricFocus)
+	assert.Nil(t, byGroup["gpt-pro"].CacheHitRate)
+	assert.Equal(t, []string{"Anthropic"}, byGroup["claude-kiro"].Vendors)
+	assert.Equal(t, perfmetrics.MetricFocusCacheRate, byGroup["claude-kiro"].MetricFocus)
+	assert.Equal(t, []string{"Suno"}, byGroup["suno-audio"].Vendors)
+	assert.True(t, byGroup["suno-audio"].MediaOnly)
+	assert.Equal(t, perfmetrics.MetricFocusDuration, byGroup["suno-audio"].MetricFocus)
 }

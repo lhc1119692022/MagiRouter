@@ -107,6 +107,7 @@ type groupChannelStatusItem struct {
 	IsAuto            bool                           `json:"is_auto,omitempty"`
 	Status            string                         `json:"status"`
 	Capabilities      []string                       `json:"capabilities"`
+	Vendors           []string                       `json:"vendors,omitempty"`
 	MediaOnly         bool                           `json:"media_only,omitempty"`
 	MetricFocus       string                         `json:"metric_focus"`
 	EnabledModels     int                            `json:"enabled_models"`
@@ -124,14 +125,20 @@ type groupChannelStatusItem struct {
 	RecentProbe       *perfmetrics.GroupProbeSummary `json:"recent_probe,omitempty"`
 }
 
+type groupChannelStatusVendor struct {
+	Name string `json:"name"`
+	Icon string `json:"icon,omitempty"`
+}
+
 type groupChannelStatusResponse struct {
-	WindowHours   int                       `json:"window_hours"`
-	WindowStart   int64                     `json:"window_start"`
-	WindowEnd     int64                     `json:"window_end"`
-	BucketSeconds int64                     `json:"bucket_seconds"`
-	Summary       groupChannelStatusSummary `json:"summary"`
-	Groups        []groupChannelStatusItem  `json:"groups"`
-	CustomOrder   []string                  `json:"custom_order,omitempty"`
+	WindowHours   int                        `json:"window_hours"`
+	WindowStart   int64                      `json:"window_start"`
+	WindowEnd     int64                      `json:"window_end"`
+	BucketSeconds int64                      `json:"bucket_seconds"`
+	Summary       groupChannelStatusSummary  `json:"summary"`
+	Groups        []groupChannelStatusItem   `json:"groups"`
+	Vendors       []groupChannelStatusVendor `json:"vendors,omitempty"`
+	CustomOrder   []string                   `json:"custom_order,omitempty"`
 }
 
 func sortGroupChannelStatusItems(items []groupChannelStatusItem, customOrder []string) {
@@ -359,6 +366,8 @@ func GetPerfMetricsGroups(c *gin.Context) {
 	capabilityHints := model.GetModelCapabilityHintsByNames(allModelNames)
 
 	items := make([]groupChannelStatusItem, 0, len(visibleGroups))
+	allVendorIcons := make(map[string]string)
+	vendorOrder := console_setting.GetPricingFilterOrder().Vendors
 	summary := groupChannelStatusSummary{}
 	var weightedLatency int64
 	var weightedTtft int64
@@ -408,17 +417,33 @@ func GetPerfMetricsGroups(c *gin.Context) {
 		if topModels == nil {
 			topModels = []perfmetrics.GroupModelMetric{}
 		}
+		for idx := range topModels {
+			hint, ok := capabilityHints[topModels[idx].ModelName]
+			if !ok || (hint.Tags == "" && len(hint.Endpoints) == 0) {
+				continue
+			}
+			modelCaps := perfmetrics.ClassifyModelCapabilities(topModels[idx].ModelName, hint.Tags, hint.Endpoints)
+			if len(modelCaps) == 0 {
+				continue
+			}
+			if slices.Contains(modelCaps, perfmetrics.ModelKindText) {
+				topModels[idx].ModelKind = perfmetrics.ModelKindText
+				topModels[idx].MetricFocus = perfmetrics.MetricFocusCacheRate
+			} else {
+				topModels[idx].ModelKind = modelCaps[0]
+				topModels[idx].MetricFocus = perfmetrics.MetricFocusDuration
+			}
+		}
 
 		groupEnabledModels := enabledModelsByGroup[groupName]
 		if isAuto && len(groupEnabledModels) == 0 {
 			groupEnabledModels = allModelNames
 		}
 		capabilities := collectGroupCapabilities(groupEnabledModels, topModels, capabilityHints)
+		groupVendors := collectGroupVendors(groupEnabledModels, topModels, capabilityHints, vendorOrder, allVendorIcons)
 		mediaOnly := isGroupMediaOnly(capabilities, groupEnabledModels, topModels)
 		metricFocus := perfmetrics.MetricFocusCacheRate
 		if mediaOnly {
-			metricFocus = perfmetrics.MetricFocusDuration
-		} else if snap.RequestCount > 0 && snap.CacheHitRate == nil {
 			metricFocus = perfmetrics.MetricFocusDuration
 		}
 
@@ -429,6 +454,7 @@ func GetPerfMetricsGroups(c *gin.Context) {
 			IsAuto:            isAuto,
 			Status:            status,
 			Capabilities:      capabilities,
+			Vendors:           groupVendors,
 			MediaOnly:         mediaOnly,
 			MetricFocus:       metricFocus,
 			EnabledModels:     enabledModels,
@@ -475,6 +501,18 @@ func GetPerfMetricsGroups(c *gin.Context) {
 
 	customOrder := console_setting.GetChannelStatusGroupOrder()
 	sortGroupChannelStatusItems(items, customOrder)
+	sortedVendorNames := make([]string, 0, len(allVendorIcons))
+	for name := range allVendorIcons {
+		sortedVendorNames = append(sortedVendorNames, name)
+	}
+	sortVendorNamesByOrder(sortedVendorNames, vendorOrder)
+	responseVendors := make([]groupChannelStatusVendor, 0, len(sortedVendorNames))
+	for _, name := range sortedVendorNames {
+		responseVendors = append(responseVendors, groupChannelStatusVendor{
+			Name: name,
+			Icon: allVendorIcons[name],
+		})
+	}
 
 	if summary.TotalRequests > 0 {
 		summary.SuccessRate = math.Round(float64(totalSuccess)/float64(summary.TotalRequests)*10000) / 100
@@ -509,6 +547,7 @@ func GetPerfMetricsGroups(c *gin.Context) {
 			BucketSeconds: metricsResult.BucketSeconds,
 			Summary:       summary,
 			Groups:        items,
+			Vendors:       responseVendors,
 			CustomOrder:   responseCustomOrder,
 		},
 	})
@@ -605,6 +644,85 @@ func collectGroupCapabilities(enabledModels []string, topModels []perfmetrics.Gr
 		}
 	}
 	return out
+}
+
+func collectGroupVendors(
+	enabledModels []string,
+	topModels []perfmetrics.GroupModelMetric,
+	hints map[string]model.ModelCapabilityHint,
+	vendorOrder []string,
+	allVendorIcons map[string]string,
+) []string {
+	seen := make(map[string]struct{})
+	addModel := func(modelName string) {
+		if modelName == "" {
+			return
+		}
+		hint, ok := hints[modelName]
+		if !ok || hint.VendorName == "" {
+			return
+		}
+		seen[hint.VendorName] = struct{}{}
+		if allVendorIcons != nil {
+			if existingIcon, exists := allVendorIcons[hint.VendorName]; !exists || existingIcon == "" {
+				allVendorIcons[hint.VendorName] = hint.VendorIcon
+			}
+		}
+	}
+	for _, modelName := range enabledModels {
+		addModel(modelName)
+	}
+	for _, item := range topModels {
+		addModel(item.ModelName)
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sortVendorNamesByOrder(out, vendorOrder)
+	return out
+}
+
+func sortVendorNamesByOrder(names []string, manualOrder []string) {
+	if len(names) <= 1 {
+		return
+	}
+	exactRank := make(map[string]int, len(manualOrder))
+	lowerRank := make(map[string]int, len(manualOrder))
+	for idx, entry := range manualOrder {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := exactRank[trimmed]; !exists {
+			exactRank[trimmed] = idx
+		}
+		lower := strings.ToLower(trimmed)
+		if _, exists := lowerRank[lower]; !exists {
+			lowerRank[lower] = idx
+		}
+	}
+	resolveRank := func(name string) int {
+		if rank, ok := exactRank[name]; ok {
+			return rank
+		}
+		if rank, ok := lowerRank[strings.ToLower(name)]; ok {
+			return rank
+		}
+		return len(manualOrder) + 1
+	}
+	slices.SortFunc(names, func(left, right string) int {
+		if rankDiff := cmp.Compare(resolveRank(left), resolveRank(right)); rankDiff != 0 {
+			return rankDiff
+		}
+		if lowerDiff := cmp.Compare(strings.ToLower(left), strings.ToLower(right)); lowerDiff != 0 {
+			return lowerDiff
+		}
+		return cmp.Compare(left, right)
+	})
 }
 
 func isGroupMediaOnly(capabilities []string, enabledModels []string, topModels []perfmetrics.GroupModelMetric) bool {

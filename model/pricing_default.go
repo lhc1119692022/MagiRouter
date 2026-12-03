@@ -77,8 +77,7 @@ var defaultVendorIcons = map[string]string{
 	"Azure":      "AzureAI",
 }
 
-// initDefaultVendorMapping 简化的默认供应商映射
-func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
+var sortedDefaultVendorPatterns = func() []string {
 	patterns := make([]string, 0, len(defaultVendorRules))
 	for pattern := range defaultVendorRules {
 		patterns = append(patterns, pattern)
@@ -89,6 +88,34 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 		}
 		return strings.Compare(a, b)
 	})
+	return patterns
+}()
+
+func matchDefaultVendorName(modelName string) string {
+	modelLower := strings.ToLower(strings.TrimSpace(modelName))
+	if modelLower == "" {
+		return ""
+	}
+	for _, pattern := range sortedDefaultVendorPatterns {
+		if strings.Contains(modelLower, pattern) {
+			return defaultVendorRules[pattern]
+		}
+	}
+	shortLower := modelLower
+	if slash := strings.LastIndex(shortLower, "/"); slash >= 0 {
+		shortLower = shortLower[slash+1:]
+	}
+	switch shortLower {
+	case "muse":
+		return "Meta"
+	case "magi":
+		return "SandAI"
+	}
+	return ""
+}
+
+// initDefaultVendorMapping 简化的默认供应商映射
+func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
 	for _, ability := range enableAbilities {
 		modelName := ability.Model
 		if _, exists := metaMap[modelName]; exists {
@@ -97,25 +124,8 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 
 		// 匹配供应商
 		vendorID := 0
-		modelLower := strings.ToLower(modelName)
-		shortLower := modelLower
-		if slash := strings.LastIndex(shortLower, "/"); slash >= 0 {
-			shortLower = shortLower[slash+1:]
-		}
-		for _, pattern := range patterns {
-			vendorName := defaultVendorRules[pattern]
-			if strings.Contains(modelLower, pattern) {
-				vendorID = getDisplayVendor(vendorName, vendorMap)
-				break
-			}
-		}
-		if vendorID == 0 {
-			switch shortLower {
-			case "muse":
-				vendorID = getDisplayVendor("Meta", vendorMap)
-			case "magi":
-				vendorID = getDisplayVendor("SandAI", vendorMap)
-			}
+		if vendorName := matchDefaultVendorName(modelName); vendorName != "" {
+			vendorID = getDisplayVendor(vendorName, vendorMap)
 		}
 
 		// 创建模型元数据

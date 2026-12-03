@@ -48,6 +48,7 @@ const realMetricsFixture = {
       ratio: 1,
       status: 'operational',
       capabilities: ['text'],
+      vendors: ['Anthropic', 'OpenAI'],
       media_only: false,
       metric_focus: 'cache_rate',
       enabled_models: 18,
@@ -109,6 +110,7 @@ const realMetricsFixture = {
       ratio: 1,
       status: 'operational',
       capabilities: ['image', 'video'],
+      vendors: ['OpenAI'],
       media_only: true,
       metric_focus: 'duration',
       enabled_models: 5,
@@ -150,6 +152,7 @@ const realMetricsFixture = {
       ratio: 1.5,
       status: 'degraded',
       capabilities: ['text'],
+      vendors: ['Anthropic'],
       media_only: false,
       metric_focus: 'cache_rate',
       enabled_models: 6,
@@ -174,6 +177,10 @@ const realMetricsFixture = {
       ],
       top_models: [],
     },
+  ],
+  vendors: [
+    { name: 'Anthropic', icon: 'Claude.Color' },
+    { name: 'OpenAI', icon: 'OpenAI' },
   ],
 }
 
@@ -564,5 +571,102 @@ describe('channel status real-request metrics', () => {
 
     const idleRow = screen.getByRole('link', { name: /idle-probe-only/ })
     expect(idleRow).toHaveTextContent('Probe 680 ms')
+  })
+
+  it('keeps showing cache hit rate instead of avg duration for text reasoning groups without prompt-token cache samples', async () => {
+    const user = userEvent.setup()
+    await renderAt('/channel-status', false, {
+      groups: [
+        {
+          group: 'gpt-plus-mix',
+          description: 'Plus/Pro mixed pool',
+          ratio: 0.09,
+          status: 'operational',
+          capabilities: ['text'],
+          vendors: ['OpenAI'],
+          media_only: false,
+          metric_focus: 'duration',
+          enabled_models: 6,
+          has_active_channels: true,
+          request_count: 14,
+          success_count: 11,
+          success_rate: 78.57,
+          avg_latency_ms: 7210,
+          avg_ttft_ms: 0,
+          avg_tps: 0,
+          series: [],
+          top_models: [
+            {
+              model_name: 'gpt-6.2-sol',
+              model_kind: 'text',
+              metric_focus: 'duration',
+              request_count: 14,
+              success_count: 11,
+              success_rate: 78.57,
+              avg_latency_ms: 7210,
+              avg_ttft_ms: 0,
+              avg_tps: 0,
+            },
+          ],
+        },
+        realMetricsFixture.groups[1],
+      ],
+    })
+
+    const textCard = await screen.findByRole('button', {
+      name: 'View model details for gpt-plus-mix',
+    })
+    expect(within(textCard).getByText('Cache hit rate')).toBeVisible()
+    expect(within(textCard).queryByText('Avg duration')).not.toBeInTheDocument()
+    expect(within(textCard).queryByText('7.21s')).not.toBeInTheDocument()
+
+    const mediaCard = screen.getByRole('button', {
+      name: 'View model details for media-studio',
+    })
+    expect(within(mediaCard).getByText('Avg duration')).toBeVisible()
+    expect(within(mediaCard).getByText('18.40s')).toBeVisible()
+
+    await user.click(textCard)
+    const drawer = await screen.findByRole('dialog')
+    expect(within(drawer).getAllByText('Cache hit rate')).toHaveLength(2)
+    expect(
+      within(drawer).queryByText('Real user traffic only')
+    ).not.toBeInTheDocument()
+  })
+
+  it('filters channel status groups and summary metrics by manufacturer and combines with status filters', async () => {
+    const user = userEvent.setup()
+    await renderAt('/channel-status', false)
+
+    expect(await screen.findByText('default')).toBeVisible()
+    expect(screen.getByText('media-studio')).toBeVisible()
+    expect(screen.getByText('vip')).toBeVisible()
+
+    const vendorTrigger = screen.getByRole('combobox', {
+      name: 'Filter by manufacturer',
+    })
+    await user.click(vendorTrigger)
+
+    const anthropicOption = await screen.findByRole('option', {
+      name: /Anthropic/,
+    })
+    await user.click(anthropicOption)
+
+    expect(screen.getByText('default')).toBeVisible()
+    expect(screen.getByText('vip')).toBeVisible()
+    expect(screen.queryByText('media-studio')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Monitored groups/ })
+    ).toHaveTextContent('2')
+
+    await user.click(screen.getByRole('button', { name: /^Degraded$/ }))
+    expect(screen.getByText('vip')).toBeVisible()
+    expect(screen.queryByText('default')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^Reset$/ }))
+    expect(screen.getByText('default')).toBeVisible()
+    expect(screen.getByText('media-studio')).toBeVisible()
+    expect(screen.getByText('vip')).toBeVisible()
+    expect(vendorTrigger).toHaveTextContent('All manufacturers')
   })
 })

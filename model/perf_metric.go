@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -295,30 +296,80 @@ func GetEnabledModelsByGroup(groups []string) (map[string][]string, error) {
 }
 
 type ModelCapabilityHint struct {
-	Tags      string
-	Endpoints []string
+	Tags       string
+	Endpoints  []string
+	VendorName string
+	VendorIcon string
 }
 
 // GetModelCapabilityHintsByNames resolves optional Model metadata tags and
-// declared endpoints for the requested model names, matching Model Plaza rules.
+// declared endpoints plus vendor metadata for the requested model names,
+// matching Model Plaza rules.
 func GetModelCapabilityHintsByNames(names []string) map[string]ModelCapabilityHint {
 	hints := make(map[string]ModelCapabilityHint)
-	if DB == nil || len(names) == 0 || !DB.Migrator().HasTable(&Model{}) {
+	if len(names) == 0 {
 		return hints
 	}
-	var allMeta []Model
-	if err := DB.Select("id", "model_name", "tags", "endpoints", "name_rule", "status").Find(&allMeta).Error; err != nil || len(allMeta) == 0 {
-		return hints
+
+	var resolved map[string]*Model
+	vendorByID := make(map[int]*Vendor)
+	vendorByLowerName := make(map[string]*Vendor)
+	if DB != nil {
+		if DB.Migrator().HasTable(&Model{}) {
+			var allMeta []Model
+			if err := DB.Select("id", "model_name", "tags", "endpoints", "vendor_id", "name_rule", "status").Find(&allMeta).Error; err == nil && len(allMeta) > 0 {
+				resolved = resolveModelMetadata(allMeta, names)
+			}
+		}
+		if DB.Migrator().HasTable(&Vendor{}) {
+			var vendors []Vendor
+			if err := DB.Select("id", "name", "icon", "status").Find(&vendors).Error; err == nil {
+				for i := range vendors {
+					vendor := &vendors[i]
+					vendorByID[vendor.Id] = vendor
+					lowerName := strings.ToLower(strings.TrimSpace(vendor.Name))
+					if lowerName != "" {
+						if _, exists := vendorByLowerName[lowerName]; !exists {
+							vendorByLowerName[lowerName] = vendor
+						}
+					}
+				}
+			}
+		}
 	}
-	resolved := resolveModelMetadata(allMeta, names)
-	for modelName, meta := range resolved {
-		if meta == nil {
+
+	for _, modelName := range names {
+		if modelName == "" {
 			continue
 		}
-		endpoints, _ := declaredEndpointNames(meta.Endpoints)
-		hints[modelName] = ModelCapabilityHint{
-			Tags:      meta.Tags,
-			Endpoints: endpoints,
+		if _, exists := hints[modelName]; exists {
+			continue
+		}
+		hint := ModelCapabilityHint{}
+		if meta := resolved[modelName]; meta != nil {
+			endpoints, _ := declaredEndpointNames(meta.Endpoints)
+			hint.Tags = meta.Tags
+			hint.Endpoints = endpoints
+			if meta.VendorID != 0 {
+				if vendor := vendorByID[meta.VendorID]; vendor != nil {
+					hint.VendorName = strings.TrimSpace(vendor.Name)
+					hint.VendorIcon = strings.TrimSpace(vendor.Icon)
+				}
+			}
+		}
+		if hint.VendorName == "" {
+			if defaultName := matchDefaultVendorName(modelName); defaultName != "" {
+				if vendor := vendorByLowerName[strings.ToLower(defaultName)]; vendor != nil && strings.TrimSpace(vendor.Name) != "" {
+					hint.VendorName = strings.TrimSpace(vendor.Name)
+					hint.VendorIcon = strings.TrimSpace(vendor.Icon)
+				} else {
+					hint.VendorName = defaultName
+					hint.VendorIcon = getDefaultVendorIcon(defaultName)
+				}
+			}
+		}
+		if hint.Tags != "" || len(hint.Endpoints) > 0 || hint.VendorName != "" {
+			hints[modelName] = hint
 		}
 	}
 	return hints

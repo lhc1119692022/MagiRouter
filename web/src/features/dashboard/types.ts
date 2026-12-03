@@ -327,6 +327,11 @@ export interface GroupChannelProbeSummary {
   recent_models?: string[]
 }
 
+export interface GroupChannelStatusVendor {
+  name: string
+  icon?: string
+}
+
 export interface GroupChannelStatusItem {
   group: string
   description: string
@@ -336,6 +341,7 @@ export interface GroupChannelStatusItem {
   capabilities?: Array<
     'text' | 'image' | 'video' | 'audio' | 'transcription' | 'other'
   >
+  vendors?: string[]
   media_only?: boolean
   metric_focus?: 'cache_rate' | 'duration'
   enabled_models: number
@@ -374,5 +380,6 @@ export interface GroupChannelStatusResponse {
   bucket_seconds: number
   summary: GroupChannelStatusSummary
   groups: GroupChannelStatusItem[]
+  vendors?: GroupChannelStatusVendor[]
   custom_order?: string[]
 }
