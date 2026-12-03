@@ -41,6 +41,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { api } from '@/lib/api'
 import {
   formatQuotaWithCurrency,
@@ -52,6 +53,7 @@ import {
   parseQuotaFromDollars,
   quotaUnitsToDollars,
 } from '@/lib/format'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 
 import {
   SettingsForm,
@@ -273,6 +275,7 @@ export function CheckinSettingsSection({
     },
     staleTime: 60_000,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const allGroupOptions = useMemo(() => {
     const seen = new Set<string>()
@@ -287,8 +290,8 @@ export function CheckinSettingsSection({
       seen.add(trimmed)
       merged.push(trimmed)
     }
-    return merged
-  }, [availableGroups, selectedGroups, upgradeRuleDrafts])
+    return sortGroupNamesByOrder(merged, configuredGroupOrder)
+  }, [availableGroups, selectedGroups, upgradeRuleDrafts, configuredGroupOrder])
 
   const initialMinAmount = useMemo(
     () => formatInitialQuotaInput(defaultValues.minQuota),

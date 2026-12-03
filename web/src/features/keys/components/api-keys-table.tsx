@@ -41,13 +41,16 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { getUserGroups } from '@/lib/api'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import {
   createServerError,
   requireServerSuccess,
@@ -283,6 +286,7 @@ export function ApiKeysTable() {
     queryFn: async () => requireServerSuccess(await getUserGroups()),
     staleTime: 0,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const shouldSearch = Boolean(globalFilter?.trim() || tokenFilter.trim())
 
@@ -353,8 +357,10 @@ export function ApiKeysTable() {
     for (const item of apiKeys) {
       if (item.group) seen.add(item.group)
     }
-    return [...seen]
-  }, [userGroupsResponse, apiKeys])
+    return sortGroupNamesByOrder([...seen], configuredGroupOrder, {
+      pinFirst: ['auto'],
+    })
+  }, [userGroupsResponse, apiKeys, configuredGroupOrder])
 
   const groupSelectItems = useMemo(
     () => [
@@ -516,11 +522,13 @@ export function ApiKeysTable() {
               <SelectValue placeholder={t('All Groups')} />
             </SelectTrigger>
             <SelectContent align='end'>
-              {groupSelectItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                {groupSelectItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         )}

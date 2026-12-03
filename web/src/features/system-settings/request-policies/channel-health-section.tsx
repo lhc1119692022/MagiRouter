@@ -46,6 +46,8 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortItemsByGroupOrder } from '@/lib/group-order'
 import { handleServerError } from '@/lib/handle-server-error'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 import { cn } from '@/lib/utils'
@@ -544,6 +546,7 @@ export function ChannelHealthSection({
   const excludedInjectionGroupsRaw = form.watch(
     'monitor_setting.prompt_injection_exclude_groups'
   )
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const candidateGroups = useMemo<CandidateGroupOption[]>(() => {
     const options = systemOptionsResponse?.data
@@ -574,13 +577,18 @@ export function ChannelHealthSection({
         ratio: Number.isFinite(parsedRatio) ? parsedRatio : null,
       })
     }
-    return list.sort((left, right) => {
+    const fallbackSorted = list.sort((left, right) => {
       const leftRatio = left.ratio ?? Number.POSITIVE_INFINITY
       const rightRatio = right.ratio ?? Number.POSITIVE_INFINITY
       if (leftRatio !== rightRatio) return leftRatio - rightRatio
       return left.name.localeCompare(right.name)
     })
-  }, [systemOptionsResponse?.data])
+    return sortItemsByGroupOrder(
+      fallbackSorted,
+      (item) => item.name,
+      configuredGroupOrder
+    )
+  }, [systemOptionsResponse?.data, configuredGroupOrder])
 
   const selectedExcludedGroups = useMemo(
     () => parseExcludedGroupList(excludedInjectionGroupsRaw ?? ''),

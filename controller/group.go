@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +16,7 @@ import (
 func GetGroups(c *gin.Context) {
 	var groupNames []string
 	if strings.TrimSpace(c.Query("scope")) == "billing" {
-		groupNames = ratio_setting.GetBillingGroupNames()
+		groupNames = console_setting.SortGroupsByPricingFilterOrder(ratio_setting.GetBillingGroupNames())
 		c.JSON(http.StatusOK, gin.H{
 			"success":     true,
 			"message":     "",
@@ -24,7 +25,7 @@ func GetGroups(c *gin.Context) {
 		})
 		return
 	}
-	groupNames = ratio_setting.GetAllGroupNames()
+	groupNames = console_setting.SortGroupsByPricingFilterOrder(ratio_setting.GetAllGroupNames())
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

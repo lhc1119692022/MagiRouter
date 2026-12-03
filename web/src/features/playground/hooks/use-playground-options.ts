@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { skipToken, useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
 
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortItemsByGroupOrder } from '@/lib/group-order'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getPlaygroundKeyScope, getUserGroups, getUserModels } from '../api'
@@ -69,9 +72,20 @@ export function usePlaygroundOptions(props: UsePlaygroundOptionsParams) {
     queryFn: getUserGroups,
     enabled: !!scope,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
+  const orderedGroups = useMemo(
+    () =>
+      sortItemsByGroupOrder(
+        groups.data ?? [],
+        (group) => group.value,
+        configuredGroupOrder,
+        { pinFirst: ['auto'] }
+      ),
+    [groups.data, configuredGroupOrder]
+  )
   return {
     scope,
-    groups: groups.data ?? [],
+    groups: orderedGroups,
     authorModels:
       authoringGroup !== undefined && authoring.isSuccess
         ? authoring.data

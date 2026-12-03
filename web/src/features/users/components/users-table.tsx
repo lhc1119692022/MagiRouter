@@ -28,8 +28,9 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
-import { useMediaQuery } from '@/hooks'
+import { useConfiguredGroupOrder, useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import {
   createServerError,
   requireServerSuccess,
@@ -106,6 +107,7 @@ export function UsersTable() {
     queryFn: async () => requireServerSuccess(await getGroups()),
     staleTime: 5 * 60 * 1000,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const sortParams = useMemo(() => {
     const activeSort = sorting[0]
@@ -246,7 +248,10 @@ export function UsersTable() {
           {
             columnId: 'group',
             title: t('User Group'),
-            options: (groupsData?.data ?? []).map((group) => ({
+            options: sortGroupNamesByOrder(
+              groupsData?.data ?? [],
+              configuredGroupOrder
+            ).map((group) => ({
               label: group,
               value: group,
             })),

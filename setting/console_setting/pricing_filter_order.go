@@ -1,6 +1,7 @@
 package console_setting
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"sync"
@@ -129,4 +130,36 @@ func GetPricingFilterOrder() PricingFilterOrder {
 		pricingFilterOrderCache.raw = raw
 	}
 	return pricingFilterOrderCache.order
+}
+
+func SortGroupsByPricingFilterOrder(groups []string) []string {
+	if len(groups) <= 1 {
+		return slices.Clone(groups)
+	}
+	order := GetPricingFilterOrder().Groups
+	if len(order) == 0 {
+		return slices.Clone(groups)
+	}
+	rank := make(map[string]int, len(order))
+	for index, groupName := range order {
+		if _, exists := rank[groupName]; !exists {
+			rank[groupName] = index
+		}
+	}
+	sorted := slices.Clone(groups)
+	slices.SortStableFunc(sorted, func(left, right string) int {
+		leftRank, leftHasRank := rank[left]
+		rightRank, rightHasRank := rank[right]
+		if leftHasRank && rightHasRank {
+			return cmp.Compare(leftRank, rightRank)
+		}
+		if leftHasRank {
+			return -1
+		}
+		if rightHasRank {
+			return 1
+		}
+		return 0
+	})
+	return sorted
 }

@@ -30,6 +30,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -70,16 +72,19 @@ export function TagBatchEditDialog({
     queryKey: ['groups', 'billing'],
     queryFn: async () => requireServerSuccess(await getGroups()),
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   // Transform groups to multi-select options
   const groupOptions = useMemo(() => {
     if (!groupsData?.data) return []
     const allGroups = new Set([...groupsData.data, ...groups])
-    return [...allGroups].map((group) => ({
-      value: group,
-      label: group,
-    }))
-  }, [groupsData, groups])
+    return sortGroupNamesByOrder([...allGroups], configuredGroupOrder).map(
+      (group) => ({
+        value: group,
+        label: group,
+      })
+    )
+  }, [groupsData, groups, configuredGroupOrder])
 
   useEffect(() => {
     if (open && currentTag) {

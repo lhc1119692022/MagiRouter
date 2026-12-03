@@ -45,9 +45,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useMediaQuery } from '@/hooks'
+import { useConfiguredGroupOrder, useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { hasPermission } from '@/lib/admin-permissions'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -223,14 +224,17 @@ export function ChannelsTable() {
     queryKey: ['groups', 'billing'],
     queryFn: async () => requireServerSuccess(await getGroups()),
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const groupOptions = useMemo(
     () =>
-      (groupsData?.data || []).map((g) => ({
-        label: g,
-        value: g,
-      })),
-    [groupsData]
+      sortGroupNamesByOrder(groupsData?.data || [], configuredGroupOrder).map(
+        (g) => ({
+          label: g,
+          value: g,
+        })
+      ),
+    [groupsData, configuredGroupOrder]
   )
 
   // Fetch channels data

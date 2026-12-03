@@ -51,6 +51,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 
 const sectionCardClassName = 'min-w-0 shadow-none'
 const sectionHeaderClassName = 'gap-2 border-b'
@@ -140,12 +142,14 @@ type GroupSelectProps = {
 }
 
 function GroupSelect(props: GroupSelectProps) {
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const knownOptions = useMemo(() => {
-    if (props.value && !props.options.includes(props.value)) {
-      return [props.value, ...props.options]
+    const ordered = sortGroupNamesByOrder(props.options, configuredGroupOrder)
+    if (props.value && !ordered.includes(props.value)) {
+      return [props.value, ...ordered]
     }
-    return props.options
-  }, [props.options, props.value])
+    return ordered
+  }, [props.options, props.value, configuredGroupOrder])
 
   return (
     <Combobox

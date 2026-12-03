@@ -20,6 +20,8 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { getGroups } from '@/features/users/api'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { safeNumberFieldProps } from '../utils/numeric-field'
@@ -100,6 +102,7 @@ export function ConcurrencyLimitDialog(props: ConcurrencyLimitDialogProps) {
     enabled: props.open && !isEditMode,
     staleTime: 60_000,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const configuredGroupSet = useMemo(
     () => new Set((props.existingGroups ?? []).map((name) => name.trim())),
@@ -119,17 +122,20 @@ export function ConcurrencyLimitDialog(props: ConcurrencyLimitDialogProps) {
     if (isEditMode && editGroupName && !seen.has(editGroupName)) {
       groupNames.unshift(editGroupName)
     }
-    return groupNames.map((name) => {
-      const isAlreadyConfigured = !isEditMode && configuredGroupSet.has(name)
-      return {
-        value: name,
-        label: name,
-        disabled: isAlreadyConfigured,
-        description: isAlreadyConfigured ? t('Configured') : undefined,
+    return sortGroupNamesByOrder(groupNames, configuredGroupOrder).map(
+      (name) => {
+        const isAlreadyConfigured = !isEditMode && configuredGroupSet.has(name)
+        return {
+          value: name,
+          label: name,
+          disabled: isAlreadyConfigured,
+          description: isAlreadyConfigured ? t('Configured') : undefined,
+        }
       }
-    })
+    )
   }, [
     configuredGroupSet,
+    configuredGroupOrder,
     groupsData?.data,
     isEditMode,
     props.editData?.groupName,

@@ -84,6 +84,9 @@ export function useUpdateOption() {
         }
         if (variables.key === 'console_setting.pricing_filter_order') {
           void queryClient.invalidateQueries({ queryKey: ['pricing'] })
+          void queryClient.invalidateQueries({ queryKey: ['groups'] })
+          void queryClient.invalidateQueries({ queryKey: ['billing-groups'] })
+          void queryClient.invalidateQueries({ queryKey: ['admin-groups-all'] })
         }
         if (variables.key === 'console_setting.docs_config') {
           void queryClient.invalidateQueries({ queryKey: ['docs-config'] })

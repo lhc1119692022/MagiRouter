@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 // System Configuration
 export { useSystemConfig } from './use-system-config'
+export { useConfiguredGroupOrder } from './use-group-order'
 
 // Navigation
 export { useTopNavLinks } from './use-top-nav-links'

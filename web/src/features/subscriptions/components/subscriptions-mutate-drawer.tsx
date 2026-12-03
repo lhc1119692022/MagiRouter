@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { CalendarClock, CreditCard, RefreshCw, Settings2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -63,7 +63,9 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -108,6 +110,11 @@ export function SubscriptionsMutateDrawer({
   const currencyLabel = getCurrencyLabel()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [groupOptions, setGroupOptions] = useState<string[]>([])
+  const configuredGroupOrder = useConfiguredGroupOrder()
+  const orderedGroupOptions = useMemo(
+    () => sortGroupNamesByOrder(groupOptions, configuredGroupOrder),
+    [groupOptions, configuredGroupOrder]
+  )
   const [creatingPancakeProduct, setCreatingPancakeProduct] = useState(false)
   const [pancakeProducts, setPancakeProducts] = useState<
     { id: string; name: string; status: string }[]
@@ -418,7 +425,7 @@ export function SubscriptionsMutateDrawer({
                         <Combobox
                           options={[
                             { value: '__none__', label: t('No Upgrade') },
-                            ...groupOptions.map((g) => ({
+                            ...orderedGroupOptions.map((g) => ({
                               value: g,
                               label: g,
                             })),
@@ -449,7 +456,7 @@ export function SubscriptionsMutateDrawer({
                               value: '__none__',
                               label: t('Downgrade to pre-purchase group'),
                             },
-                            ...groupOptions.map((g) => ({
+                            ...orderedGroupOptions.map((g) => ({
                               value: g,
                               label: g,
                             })),

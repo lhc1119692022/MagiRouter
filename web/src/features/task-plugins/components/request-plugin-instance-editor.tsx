@@ -45,6 +45,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import type { TaskPluginOption } from '@/features/channels/api'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { resolveModelProvider } from '@/lib/model-provider'
@@ -278,13 +280,17 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
     !followsPlugin &&
     ((modelScope === 'chosen' && models.length === 0) ||
       (modelScope === 'excluded' && excludeModels.length === 0))
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const groupOptions = useMemo(() => {
     const selectedGroups = scope === 'exclude_groups' ? excludeGroups : groups
-    return [...new Set([...props.groups, ...selectedGroups])].map((group) => ({
+    return sortGroupNamesByOrder(
+      [...new Set([...props.groups, ...selectedGroups])],
+      configuredGroupOrder
+    ).map((group) => ({
       value: group,
       label: group,
     }))
-  }, [props.groups, scope, groups, excludeGroups])
+  }, [props.groups, scope, groups, excludeGroups, configuredGroupOrder])
   const modelOptions = useMemo(() => {
     const selectedModels = modelScope === 'excluded' ? excludeModels : models
     return [...new Set([...props.models, ...selectedModels])].map((model) => {

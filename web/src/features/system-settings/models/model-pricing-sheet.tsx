@@ -92,6 +92,8 @@ import {
 } from '@/features/pricing/lib/task-expr'
 import type { BillingUsageSchema } from '@/features/pricing/types'
 import { useDebounce } from '@/hooks/use-debounce'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -277,6 +279,7 @@ export const ModelPricingEditorPanel = forwardRef<
     editData?.billingExpr ||
     (initialPricingMode === 'tiered_expr' ? DEFAULT_TOKEN_BILLING_EXPR : '')
   const { models: pricingModels, groupRatio } = usePricingData()
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const billingGroupsQuery = useQuery({
     queryKey: ['billing-groups'],
     queryFn: async () => requireServerSuccess(await getGroups()),
@@ -300,13 +303,19 @@ export const ModelPricingEditorPanel = forwardRef<
           names.add(group)
         }
       }
-      return [...names].sort((left, right) => left.localeCompare(right))
+      return sortGroupNamesByOrder(
+        [...names].sort((left, right) => left.localeCompare(right)),
+        configuredGroupOrder
+      )
     }
     for (const group of Object.keys(groupRatio ?? {})) {
       if (isValidBillingGroupName(group)) names.add(group)
     }
-    return [...names].sort((left, right) => left.localeCompare(right))
-  }, [billingGroupsQuery.data, groupRatio])
+    return sortGroupNamesByOrder(
+      [...names].sort((left, right) => left.localeCompare(right)),
+      configuredGroupOrder
+    )
+  }, [billingGroupsQuery.data, groupRatio, configuredGroupOrder])
 
   const form = useForm<ModelPricingFormValues>({
     resolver: zodResolver(createModelPricingSchema(t)),

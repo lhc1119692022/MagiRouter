@@ -1,0 +1,109 @@
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test } from 'vitest'
+
+import { Combobox } from '../combobox'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../dropdown-menu'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../select'
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('dropdown popup alignment and sizing defaults', () => {
+  test('SelectContent detaches from the trigger and expands to fit long labels without clipping', async () => {
+    const user = userEvent.setup()
+    const longLabel = 'GPT UltraFast 「需传参」'
+
+    render(
+      <Select defaultValue='all'>
+        <SelectTrigger aria-label='Filter by group'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align='end'>
+          <SelectGroup>
+            <SelectItem value='all'>All Groups</SelectItem>
+            <SelectItem value={longLabel}>{longLabel}</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    )
+
+    await user.click(screen.getByRole('combobox', { name: 'Filter by group' }))
+
+    const popup = document.querySelector<HTMLElement>(
+      '[data-slot="select-content"]'
+    )
+    expect(popup).not.toBeNull()
+    expect(popup).toHaveAttribute('data-align-trigger', 'false')
+    expect(popup).not.toHaveClass('w-(--anchor-width)')
+    expect(popup).toHaveClass('w-max')
+
+    const longOption = await screen.findByRole('option', { name: longLabel })
+    const itemText = longOption.querySelector<HTMLElement>(
+      '[data-slot="select-item-text"]'
+    )
+    expect(itemText).not.toBeNull()
+    expect(itemText).not.toHaveClass('shrink-0')
+    expect(itemText).not.toHaveClass('whitespace-nowrap')
+    expect(itemText).toHaveClass('min-w-0')
+  })
+
+  test('DropdownMenuContent expands beyond narrow icon triggers instead of locking to anchor width', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem>Very long menu action label</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Actions' }))
+
+    const popup = document.querySelector<HTMLElement>(
+      '[data-slot="dropdown-menu-content"]'
+    )
+    expect(popup).not.toBeNull()
+    expect(popup).not.toHaveClass('w-(--anchor-width)')
+    expect(popup).toHaveClass('w-max', 'min-w-32')
+  })
+
+  test('ComboboxContent expands beyond narrow triggers instead of locking to anchor width', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <Combobox
+        aria-label='Group'
+        value='a'
+        options={[
+          { value: 'a', label: 'Claude Max 「0注 企业」' },
+          { value: 'b', label: 'GPT UltraFast 「需传参」' },
+        ]}
+      />
+    )
+
+    await user.click(screen.getByRole('combobox', { name: 'Group' }))
+
+    const popup = document.querySelector<HTMLElement>(
+      '[data-slot="combobox-content"]'
+    )
+    expect(popup).not.toBeNull()
+    expect(popup).not.toHaveClass('w-(--anchor-width)')
+    expect(popup).toHaveClass('w-max')
+  })
+})

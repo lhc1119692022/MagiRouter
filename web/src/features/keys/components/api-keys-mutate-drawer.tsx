@@ -61,10 +61,12 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { useStatus } from '@/hooks/use-status'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { sortItemsByGroupOrder } from '@/lib/group-order'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -155,6 +157,7 @@ export function ApiKeysMutateDrawer({
     enabled: open,
     staleTime: 0,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const {
     data: apiKeyData,
@@ -187,22 +190,28 @@ export function ApiKeysMutateDrawer({
     : ''
   const groups = useMemo<ApiKeyGroupOption[]>(
     () =>
-      Object.entries(groupsData?.data || {})
-        .filter(
-          ([key, info]) =>
-            (info.has_models !== false && info.has_active_channels !== false) ||
-            (isUpdate && key === currentKeyGroup)
-        )
-        .map(([key, info]) => ({
-          value: key,
-          label: key,
-          desc: info.desc ? translateServerText(t, info.desc) : key,
-          ratio: info.ratio,
-          hasActiveChannels: info.has_active_channels,
-          selectable:
-            info.has_models !== false && info.has_active_channels !== false,
-        })),
-    [groupsData, isUpdate, currentKeyGroup, t]
+      sortItemsByGroupOrder(
+        Object.entries(groupsData?.data || {})
+          .filter(
+            ([key, info]) =>
+              (info.has_models !== false &&
+                info.has_active_channels !== false) ||
+              (isUpdate && key === currentKeyGroup)
+          )
+          .map(([key, info]) => ({
+            value: key,
+            label: key,
+            desc: info.desc ? translateServerText(t, info.desc) : key,
+            ratio: info.ratio,
+            hasActiveChannels: info.has_active_channels,
+            selectable:
+              info.has_models !== false && info.has_active_channels !== false,
+          })),
+        (group) => group.value,
+        configuredGroupOrder,
+        { pinFirst: ['auto'] }
+      ),
+    [groupsData, isUpdate, currentKeyGroup, t, configuredGroupOrder]
   )
   const availableGroups = useMemo(
     () => groups.filter((group) => group.selectable !== false),

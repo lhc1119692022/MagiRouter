@@ -92,8 +92,10 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 
 import { safeJsonParse } from '../utils/json-parser'
 import {
@@ -172,12 +174,14 @@ type GroupNameSelectProps = {
 }
 
 function GroupNameSelect(props: GroupNameSelectProps) {
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const options = useMemo(() => {
-    if (props.value && !props.options.includes(props.value)) {
-      return [props.value, ...props.options]
+    const ordered = sortGroupNamesByOrder(props.options, configuredGroupOrder)
+    if (props.value && !ordered.includes(props.value)) {
+      return [props.value, ...ordered]
     }
-    return props.options
-  }, [props.options, props.value])
+    return ordered
+  }, [props.options, props.value, configuredGroupOrder])
 
   return (
     <Combobox

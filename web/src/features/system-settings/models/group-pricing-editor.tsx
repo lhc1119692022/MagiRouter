@@ -25,6 +25,8 @@ import {
   splitBillingExprAndRequestRules,
 } from '@/features/pricing/lib/billing-expr'
 import { isValidBillingGroupName } from '@/features/pricing/lib/group-pricing'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 
 import { TieredPricingEditor } from './tiered-pricing-editor'
 
@@ -46,9 +48,13 @@ type GroupPricingEditorProps = {
 export function GroupPricingEditor(props: GroupPricingEditorProps) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState(DEFAULT_TAB)
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
-  const configuredGroups = Object.keys(props.expressions).sort((left, right) =>
-    left.localeCompare(right)
+  const configuredGroups = sortGroupNamesByOrder(
+    Object.keys(props.expressions).sort((left, right) =>
+      left.localeCompare(right)
+    ),
+    configuredGroupOrder
   )
   const activeGroupSet = new Set(props.groups)
   const hasActiveGroups = props.groups.length > 0
@@ -57,13 +63,16 @@ export function GroupPricingEditor(props: GroupPricingEditorProps) {
       ? selected
       : DEFAULT_TAB
 
-  const addableGroups = props.groups
-    .filter(
-      (group) =>
-        isValidBillingGroupName(group) &&
-        !Object.hasOwn(props.expressions, group)
-    )
-    .sort((left, right) => left.localeCompare(right))
+  const addableGroups = sortGroupNamesByOrder(
+    props.groups
+      .filter(
+        (group) =>
+          isValidBillingGroupName(group) &&
+          !Object.hasOwn(props.expressions, group)
+      )
+      .sort((left, right) => left.localeCompare(right)),
+    configuredGroupOrder
+  )
 
   const handleAddGroup = (group: string) => {
     if (

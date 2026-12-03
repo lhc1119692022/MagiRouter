@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -80,6 +81,49 @@ func TestGetGroupsScopesBillingVsAll(t *testing.T) {
 	require.NoError(t, json.Unmarshal(billingRecorder.Body.Bytes(), &billingResp))
 	assert.True(t, billingResp.Success)
 	assert.Equal(t, []string{"fast", "standard"}, billingResp.Data)
+}
+
+func TestGetGroupsFollowsPricingFilterGroupOrder(t *testing.T) {
+	configureUserManagementGroupControllerTest(t)
+	gin.SetMode(gin.TestMode)
+
+	common.OptionMapRWMutex.Lock()
+	originalFilterOrder := console_setting.GetConsoleSetting().PricingFilterOrder
+	console_setting.GetConsoleSetting().PricingFilterOrder = `{"groups":["standard","fast"]}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		console_setting.GetConsoleSetting().PricingFilterOrder = originalFilterOrder
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	billingRecorder := httptest.NewRecorder()
+	billingCtx, _ := gin.CreateTestContext(billingRecorder)
+	billingCtx.Request = httptest.NewRequest(http.MethodGet, "/api/group/?scope=billing", nil)
+	GetGroups(billingCtx)
+	require.Equal(t, http.StatusOK, billingRecorder.Code)
+
+	var billingResp struct {
+		Success bool     `json:"success"`
+		Data    []string `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(billingRecorder.Body.Bytes(), &billingResp))
+	assert.True(t, billingResp.Success)
+	assert.Equal(t, []string{"standard", "fast"}, billingResp.Data)
+
+	allRecorder := httptest.NewRecorder()
+	allCtx, _ := gin.CreateTestContext(allRecorder)
+	allCtx.Request = httptest.NewRequest(http.MethodGet, "/api/group/", nil)
+	GetGroups(allCtx)
+	require.Equal(t, http.StatusOK, allRecorder.Code)
+
+	var allResp struct {
+		Success bool     `json:"success"`
+		Data    []string `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(allRecorder.Body.Bytes(), &allResp))
+	assert.True(t, allResp.Success)
+	assert.Equal(t, []string{"standard", "fast", "default", "vip"}, allResp.Data)
 }
 
 func TestGetUserGroupsExcludesUserManagementGroupsAndFlagsExplicitSelection(t *testing.T) {

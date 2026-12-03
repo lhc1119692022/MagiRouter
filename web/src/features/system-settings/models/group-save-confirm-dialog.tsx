@@ -16,8 +16,10 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { getServerMessage } from '@/lib/server-error-message'
 
 import type {
@@ -79,6 +81,7 @@ function buildInitialJsonMappings(
 export function GroupSaveConfirmDialog(props: GroupSaveConfirmDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const [draftRows, setDraftRows] = useState<GroupPricingRow[]>([])
   const [trackedConflictIds, setTrackedConflictIds] = useState<string[]>([])
   const [syncEnabledByOld, setSyncEnabledByOld] = useState<
@@ -610,16 +613,17 @@ export function GroupSaveConfirmDialog(props: GroupSaveConfirmDialogProps) {
                     value: JSON_SKIP_SYNC_VALUE,
                     label: t('Do not sync (delete old group)'),
                   },
-                  ...(props.jsonAddedGroups ?? [])
-                    .filter(
+                  ...sortGroupNamesByOrder(
+                    (props.jsonAddedGroups ?? []).filter(
                       (candidate) =>
                         candidate === selected ||
                         !usedJsonTargets.has(candidate)
-                    )
-                    .map((candidate) => ({
-                      value: candidate,
-                      label: candidate,
-                    })),
+                    ),
+                    configuredGroupOrder
+                  ).map((candidate) => ({
+                    value: candidate,
+                    label: candidate,
+                  })),
                 ]
                 return (
                   <div

@@ -1,6 +1,11 @@
 package console_setting
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+)
 
 func TestParsePricingFilterOrderValidAndInvalid(t *testing.T) {
 	valid := `{"vendors":["Anthropic","OpenAI","Anthropic"],"groups":["「限时」特惠","Claude Cursor"],"capabilities":["text","image"],"quota_types":["token","request"]}`
@@ -36,5 +41,34 @@ func TestParsePricingFilterOrderValidAndInvalid(t *testing.T) {
 		if _, err := ParsePricingFilterOrder(raw); err == nil {
 			t.Fatalf("expected error for %s", raw)
 		}
+	}
+}
+
+func TestSortGroupsByPricingFilterOrder(t *testing.T) {
+	common.OptionMapRWMutex.Lock()
+	original := GetConsoleSetting().PricingFilterOrder
+	GetConsoleSetting().PricingFilterOrder = `{"groups":["GPT Pro 「企业」","Claude Max 「0注 企业」"]}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		GetConsoleSetting().PricingFilterOrder = original
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	input := []string{
+		"Claude AWS 「逆向」",
+		"Claude Max 「0注 企业」",
+		"GPT Fast 「企业」",
+		"GPT Pro 「企业」",
+	}
+	got := SortGroupsByPricingFilterOrder(input)
+	want := []string{
+		"GPT Pro 「企业」",
+		"Claude Max 「0注 企业」",
+		"Claude AWS 「逆向」",
+		"GPT Fast 「企业」",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected group order: got=%v want=%v", got, want)
 	}
 }

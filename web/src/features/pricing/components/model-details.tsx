@@ -71,7 +71,9 @@ import type {
   PerformanceMetricsData,
 } from '@/features/performance-metrics/types'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
+import { useConfiguredGroupOrder } from '@/hooks/use-group-order'
 import { formatTimestampToDate } from '@/lib/format'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -91,12 +93,12 @@ import {
   type DynamicPriceEntry,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import type { SupportedParameter } from '../lib/mock-stats'
-import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
 import {
   hasGroupBillingOverrides,
   withGroupPricing,
 } from '../lib/group-pricing'
+import type { SupportedParameter } from '../lib/mock-stats'
+import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
 import {
   buildHourlyMonitorSlots,
   isMeasuredRate,
@@ -1255,10 +1257,15 @@ function UnifiedProviderPricingSection(props: UnifiedPricingSectionProps) {
   const { t, i18n } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
   const currency = useSystemConfigStore((state) => state.config.currency)
+  const configuredGroupOrder = useConfiguredGroupOrder()
 
   const availableGroups = useMemo(
-    () => getAvailableGroups(props.model, props.usableGroup || {}),
-    [props.model, props.usableGroup]
+    () =>
+      sortGroupNamesByOrder(
+        getAvailableGroups(props.model, props.usableGroup || {}),
+        configuredGroupOrder
+      ),
+    [props.model, props.usableGroup, configuredGroupOrder]
   )
 
   const hasGroupOverrides = useMemo(

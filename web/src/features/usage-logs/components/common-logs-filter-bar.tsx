@@ -48,8 +48,9 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getGroups } from '@/features/users/api'
-import { useMediaQuery } from '@/hooks'
+import { useConfiguredGroupOrder, useMediaQuery } from '@/hooks'
 import { getUserGroups } from '@/lib/api'
+import { sortGroupNamesByOrder } from '@/lib/group-order'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -151,14 +152,16 @@ export function CommonLogsFilterBar<TData>(
     queryFn: async () => requireServerSuccess(await getUserGroups()),
     enabled: !isAdmin,
   })
+  const configuredGroupOrder = useConfiguredGroupOrder()
   const groupOptions = useMemo(() => {
     const groups = isAdmin
       ? (adminGroups?.data ?? [])
       : Object.keys(userGroups?.data ?? {})
-    return groups
-      .filter((group) => group !== 'auto')
-      .map((group) => ({ label: group, value: group }))
-  }, [isAdmin, adminGroups, userGroups])
+    return sortGroupNamesByOrder(
+      groups.filter((group) => group !== 'auto'),
+      configuredGroupOrder
+    ).map((group) => ({ label: group, value: group }))
+  }, [isAdmin, adminGroups, userGroups, configuredGroupOrder])
 
   const searchState = useMemo<CommonLogDraft>(() => {
     const { start, end } = getDefaultTimeRange()
