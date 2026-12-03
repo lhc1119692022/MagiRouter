@@ -2,6 +2,8 @@ import { cn } from '@/lib/utils'
 
 import { parseTaskProgressPercent, type LogsStatusTone } from '../lib/editorial'
 
+export type { LogsStatusTone }
+
 export interface LogsStatItem {
   label: string
   value: string

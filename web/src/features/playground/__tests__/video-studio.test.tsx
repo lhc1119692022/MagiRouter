@@ -233,12 +233,12 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: { key: 'restricted-key' } },
     })
-    let capturedBody: Record<string, unknown> | null = null
+    const capturedBodies: Array<Record<string, unknown>> = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
         if (typeof init?.body === 'string') {
-          capturedBody = JSON.parse(init.body) as Record<string, unknown>
+          capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>)
         }
         return new Response(
           JSON.stringify({
@@ -257,8 +257,11 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     )
     await user.click(screen.getByRole('button', { name: /^Generate/ }))
 
-    await waitFor(() => expect(capturedBody).not.toBeNull())
-    const metadata = (capturedBody?.metadata ?? {}) as Record<string, unknown>
+    await waitFor(() => expect(capturedBodies.length).toBeGreaterThan(0))
+    const metadata = (capturedBodies.at(-1)?.metadata ?? {}) as Record<
+      string,
+      unknown
+    >
     expect('generate_audio' in metadata).toBe(false)
     expect('camera_fixed' in metadata).toBe(false)
     expect(metadata.resolution).toBe('720p')

@@ -102,7 +102,11 @@ function AudioClipCard({ clip }: { clip: AudioClip }) {
               variant='outline'
               size='sm'
               className='h-7 gap-1 text-xs'
-              onClick={() => window.open(audioUrl, '_blank')}
+              onClick={() => {
+                if (isSafeHttpUrl(audioUrl)) {
+                  window.open(audioUrl, '_blank', 'noopener,noreferrer')
+                }
+              }}
             >
               <ExternalLink className='h-3 w-3' />
               {t('Open in new tab')}
@@ -183,3 +187,13 @@ export function AudioPreviewDialog(props: AudioPreviewDialogProps) {
     </Dialog>
   )
 }
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw, window.location.origin)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+

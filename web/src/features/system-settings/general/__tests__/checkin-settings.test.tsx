@@ -28,15 +28,19 @@ vi.mock('../../components/settings-page-context', async (original) => ({
 }))
 
 beforeEach(() => {
-  useSystemConfigStore.setState({
-    currency: {
-      quotaPerUnit: 500_000,
-      quotaDisplayType: 'USD',
-      usdExchangeRate: 1,
-      customCurrencySymbol: '¤',
-      customCurrencyExchangeRate: 1,
+  useSystemConfigStore.setState((state) => ({
+    config: {
+      ...state.config,
+      currency: {
+        ...state.config.currency,
+        quotaPerUnit: 500_000,
+        quotaDisplayType: 'USD',
+        usdExchangeRate: 1,
+        customCurrencySymbol: '¤',
+        customCurrencyExchangeRate: 1,
+      },
     },
-  })
+  }))
 })
 
 afterEach(() => {
@@ -218,7 +222,11 @@ test('displays decimal check-in totals accurately on the profile check-in card',
 
   render(
     <QueryClientProvider client={client}>
-      <CheckinCalendarCard checkinEnabled />
+      <CheckinCalendarCard
+        checkinEnabled
+        turnstileEnabled={false}
+        turnstileSiteKey=''
+      />
     </QueryClientProvider>
   )
 

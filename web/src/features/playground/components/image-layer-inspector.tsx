@@ -138,7 +138,7 @@ export function ImageLayerInspector(props: ImageLayerInspectorProps) {
     () =>
       indexedItems
         .filter((entry) => entry.item.id !== baseEntry?.item.id)
-        .toSorted(
+        .sort(
           (left, right) =>
             (left.item.zIndex ?? left.originalIndex) -
             (right.item.zIndex ?? right.originalIndex)
@@ -147,7 +147,7 @@ export function ImageLayerInspector(props: ImageLayerInspectorProps) {
   )
 
   const stackDescending = useMemo(() => {
-    const ordered = [...foregroundAscending].toReversed()
+    const ordered = [...foregroundAscending].reverse()
     if (baseEntry) ordered.push(baseEntry)
     return ordered
   }, [foregroundAscending, baseEntry])

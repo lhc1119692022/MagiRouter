@@ -28,6 +28,12 @@ import (
 
 func RelayMidjourneyImage(c *gin.Context) {
 	taskId := c.Param("id")
+	if common.CryptoSecret != "" && !service.VerifyMidjourneyImageAccess(c.Query(service.TaskArtifactAccessQueryParameter), taskId) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "midjourney_image_access_denied",
+		})
+		return
+	}
 	midjourneyTask := model.GetByOnlyMJId(taskId)
 	if midjourneyTask == nil {
 		c.JSON(400, gin.H{
@@ -76,26 +82,39 @@ func RelayMidjourneyImage(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		responseBody, _ := io.ReadAll(resp.Body)
+		responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		c.JSON(resp.StatusCode, gin.H{
 			"error": string(responseBody),
 		})
 		return
 	}
-	// 从Content-Type头获取MIME类型
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		// 如果无法确定内容类型，则默认为jpeg
-		contentType = "image/jpeg"
+	contentType := sanitizeMidjourneyImageContentType(resp.Header.Get("Content-Type"))
+	c.Writer.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	c.Writer.Header().Set("Referrer-Policy", "no-referrer")
+	c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
+	c.Writer.Header().Set("Cache-Control", "private, no-store")
+	if contentType == "application/octet-stream" {
+		c.Writer.Header().Set("Content-Disposition", "attachment")
 	}
-	// 设置响应的内容类型
 	c.Writer.Header().Set("Content-Type", contentType)
-	// 将图片流式传输到响应体
-	_, err = io.Copy(c.Writer, resp.Body)
+	const maxMidjourneyImageBytes = 64 << 20
+	_, err = io.Copy(c.Writer, io.LimitReader(resp.Body, maxMidjourneyImageBytes))
 	if err != nil {
 		log.Println(common.LogText("Failed to stream image: %v", err))
 	}
 	return
+}
+
+func sanitizeMidjourneyImageContentType(raw string) string {
+	mediaType, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ";")
+	switch mediaType {
+	case "", "image/jpeg", "image/jpg":
+		return "image/jpeg"
+	case "image/png", "image/webp", "image/gif", "image/bmp", "image/avif":
+		return mediaType
+	default:
+		return "application/octet-stream"
+	}
 }
 
 func RelayMidjourneyNotify(c *gin.Context) *dto.MidjourneyResponse {
@@ -151,9 +170,13 @@ func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjo
 	midjourneyTask.FinishTime = originTask.FinishTime
 	midjourneyTask.ImageUrl = ""
 	if originTask.ImageUrl != "" && setting.MjForwardUrlEnabled {
-		midjourneyTask.ImageUrl = system_setting.ServerAddress + "/mj/image/" + originTask.MjId
+		midjourneyTask.ImageUrl = service.BuildMidjourneyImageURL(originTask.MjId)
 		if originTask.Status != "SUCCESS" {
-			midjourneyTask.ImageUrl += "?rand=" + strconv.FormatInt(time.Now().UnixNano(), 10)
+			separator := "?"
+			if strings.Contains(midjourneyTask.ImageUrl, "?") {
+				separator = "&"
+			}
+			midjourneyTask.ImageUrl += separator + "rand=" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		}
 	} else {
 		midjourneyTask.ImageUrl = originTask.ImageUrl
@@ -714,13 +737,15 @@ type taskChangeParams struct {
 }
 
 func getMjRequestPath(path string) string {
-	requestURL := path
-	if strings.Contains(requestURL, "/mj-") {
-		urls := strings.Split(requestURL, "/mj/")
-		if len(urls) < 2 {
-			return requestURL
-		}
-		requestURL = "/mj/" + urls[1]
+	pathOnly, rawQuery, hasQuery := strings.Cut(path, "?")
+	if mjIndex := strings.Index(pathOnly, "/mj/"); mjIndex > 0 {
+		pathOnly = pathOnly[mjIndex:]
 	}
-	return requestURL
+	if relaycommon.HasUnsafeRequestPath(pathOnly) {
+		return "/mj/invalid"
+	}
+	if hasQuery {
+		return pathOnly + "?" + rawQuery
+	}
+	return pathOnly
 }

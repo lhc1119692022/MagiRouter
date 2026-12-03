@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -48,6 +49,10 @@ func Distribute() func(c *gin.Context) {
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
 		if err != nil {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+			return
+		}
+		if err := relaycommon.ValidateRelayModelName(modelRequest.Model); err != nil {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
 		_, pinned, _ := constraints.ResolvedPin()
@@ -514,7 +519,10 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	} else if strings.HasPrefix(c.Request.URL.Path, "/v1beta/models/") || strings.HasPrefix(c.Request.URL.Path, "/v1/models/") {
 		// Gemini API 路径处理: /v1beta/models/gemini-2.0-flash:generateContent
 		relayMode := relayconstant.RelayModeGemini
-		modelName := extractModelNameFromGeminiPath(c.Request.URL.Path)
+		modelName, parseErr := parseAndValidateGeminiModelPath(c.Request.URL.Path, c.Request.URL.RawPath)
+		if parseErr != nil {
+			return nil, false, parseErr
+		}
 		if modelName != "" {
 			modelRequest.Model = modelName
 		}
@@ -768,6 +776,44 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 		c.Set("bot_id", channel.Other)
 	}
 	return nil
+}
+
+var allowedGeminiPathActions = map[string]struct{}{
+	"generateContent":       {},
+	"streamGenerateContent": {},
+	"embedContent":          {},
+	"batchEmbedContents":    {},
+	"predict":               {},
+	"predictLongRunning":    {},
+	"countTokens":           {},
+}
+
+func parseAndValidateGeminiModelPath(requestPath string, rawPath string) (string, error) {
+	if relaycommon.HasUnsafeRequestPath(requestPath) || relaycommon.HasUnsafeRequestPath(rawPath) {
+		return "", errors.New("invalid gemini request path")
+	}
+	const modelsPrefix = "/models/"
+	modelsIndex := strings.Index(requestPath, modelsPrefix)
+	if modelsIndex == -1 {
+		return "", errors.New("invalid gemini request path")
+	}
+	rest := requestPath[modelsIndex+len(modelsPrefix):]
+	if rest == "" || strings.Contains(rest, "/") {
+		return "", errors.New("invalid gemini request path")
+	}
+	modelName, action, hasColon := strings.Cut(rest, ":")
+	if modelName == "" {
+		return "", errors.New("invalid gemini model name")
+	}
+	if err := relaycommon.ValidateUpstreamModelForURL(modelName, false); err != nil {
+		return "", err
+	}
+	if hasColon {
+		if _, ok := allowedGeminiPathActions[action]; !ok {
+			return "", errors.New("unsupported gemini action")
+		}
+	}
+	return modelName, nil
 }
 
 // extractModelNameFromGeminiPath 从 Gemini API URL 路径中提取模型名

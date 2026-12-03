@@ -96,6 +96,9 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 	if modelName == "" {
 		modelName = ModelFlux11Pro
 	}
+	if err := relaycommon.ValidateUpstreamModelForURL(modelName, true); err != nil {
+		return nil, err
+	}
 	info.UpstreamModelName = modelName
 
 	info.RequestURLPath = fmt.Sprintf("/v1/models/%s/predictions", modelName)

@@ -53,12 +53,16 @@ RUN --mount=type=cache,id=new-api-gomod,target=/go/pkg/mod \
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
     && rm -rf /var/lib/apt/lists/* \
-    && update-ca-certificates
+    && update-ca-certificates \
+    && useradd -r -u 10001 -m -d /data -s /sbin/nologin appuser \
+    && mkdir -p /data /app/logs \
+    && chown -R appuser:appuser /data /app/logs
 
 COPY --from=builder2 /build/new-api /
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000
 WORKDIR /data
+USER 10001:10001
 ENTRYPOINT ["/new-api"]

@@ -157,6 +157,7 @@ func (s *mediaRelayTaskArtifactStore) Persist(
 	if mimeType == "" {
 		mimeType = fallbackTaskArtifactMimeType(artifact.Type)
 	}
+	mimeType = sanitizeServedArtifactContentType(mimeType)
 
 	now := time.Now()
 	dateKey, _ := operation_setting.MediaTrafficDayWindow(now)
@@ -220,6 +221,13 @@ func (s *mediaRelayTaskArtifactStore) Serve(c *gin.Context, _ *model.Task, ref *
 	if dst.Get("Content-Type") == "" && strings.TrimSpace(ref.MimeType) != "" {
 		dst.Set("Content-Type", ref.MimeType)
 	}
+	safeContentType := sanitizeServedArtifactContentType(dst.Get("Content-Type"))
+	dst.Set("Content-Type", safeContentType)
+	if safeContentType == "application/octet-stream" {
+		dst.Set("Content-Disposition", "attachment")
+	}
+	dst.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	dst.Set("Referrer-Policy", "no-referrer")
 	dst.Set("X-Content-Type-Options", "nosniff")
 	dst.Set("Cache-Control", "private, max-age=3600")
 	c.Status(resp.StatusCode)
@@ -229,6 +237,18 @@ func (s *mediaRelayTaskArtifactStore) Serve(c *gin.Context, _ *model.Task, ref *
 	}
 	_, copyErr := io.Copy(c.Writer, resp.Body)
 	return copyErr
+}
+
+func sanitizeServedArtifactContentType(raw string) string {
+	mediaType, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ";")
+	switch mediaType {
+	case "", "text/html", "application/xhtml+xml", "image/svg+xml",
+		"text/xml", "application/xml", "text/javascript", "application/javascript",
+		"application/ecmascript", "text/ecmascript":
+		return "application/octet-stream"
+	default:
+		return mediaType
+	}
 }
 
 // ReadStoredTaskArtifactBytes downloads raw bytes of a persisted task artifact from object storage.

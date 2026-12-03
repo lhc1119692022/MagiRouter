@@ -279,11 +279,13 @@ export function ViewDetailsDialog({
                             {status ? `${t('Status')}: ${status}` : ''}
                           </div>
                         </div>
-                        {url ? (
+                        {url && isSafeHttpUrl(url) ? (
                           <Button
                             variant='outline'
                             size='sm'
-                            onClick={() => window.open(url, '_blank')}
+                            onClick={() =>
+                              window.open(url, '_blank', 'noopener,noreferrer')
+                            }
                           >
                             <ExternalLink className='mr-2 h-4 w-4' />
                             {t('Open')}
@@ -312,3 +314,13 @@ export function ViewDetailsDialog({
     </Dialog>
   )
 }
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+

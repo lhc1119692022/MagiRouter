@@ -37,10 +37,6 @@ func generateCreemSignature(payload string, secret string) string {
 func verifyCreemSignature(payload string, signature string, secret string) bool {
 	if secret == "" {
 		logger.LogWarn(context.Background(), common.LogText("Creem webhook secret is not configured test_mode=%t signature=%q body=%q", setting.CreemTestMode, signature, payload))
-		if setting.CreemTestMode {
-			logger.LogInfo(context.Background(), common.LogText("Creem webhook signature check skipped reason=test_mode signature=%q body=%q", signature, payload))
-			return true
-		}
 		return false
 	}
 
@@ -347,6 +343,15 @@ func handleCheckoutCompleted(c *gin.Context, event *CreemWebhookEvent) {
 		logger.LogInfo(c.Request.Context(), common.LogText("Creem top-up order not pending, ignored trade_no=%s status=%s creem_order_id=%s", referenceId, topUp.Status, event.Object.Order.Id))
 		c.Status(http.StatusOK) // 已处理过的订单，返回成功避免重复处理
 		return
+	}
+
+	if topUp.Money > 0 {
+		paidAmount := float64(event.Object.Order.AmountPaid) / 100.0
+		if paidAmount+0.01 < topUp.Money {
+			logger.LogWarn(c.Request.Context(), common.LogText("Creem callback amount mismatch trade_no=%s expected=%.2f actual=%.2f creem_order_id=%s", referenceId, topUp.Money, paidAmount, event.Object.Order.Id))
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 处理充值，传入客户邮箱和姓名信息

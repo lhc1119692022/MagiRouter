@@ -540,6 +540,14 @@ func EpayNotify(c *gin.Context) {
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
+		if topUp := model.GetTopUpByTradeNo(verifyInfo.ServiceTradeNo); topUp != nil && topUp.Money > 0 {
+			paidMoney, parseErr := strconv.ParseFloat(strings.TrimSpace(verifyInfo.Money), 64)
+			if parseErr != nil || paidMoney+0.01 < topUp.Money {
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay callback amount mismatch trade_no=%s expected=%.2f actual=%q client_ip=%s", verifyInfo.ServiceTradeNo, topUp.Money, verifyInfo.Money, c.ClientIP()))
+				_, _ = c.Writer.Write([]byte("fail"))
+				return
+			}
+		}
 		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP())
 		if err != nil {
 			switch {
@@ -659,6 +667,22 @@ func AdminCompleteTopUp(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil || req.TradeNo == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
+	}
+
+	if topUp := model.GetTopUpByTradeNo(req.TradeNo); topUp != nil {
+		operatorID := c.GetInt("id")
+		myRole := c.GetInt("role")
+		if myRole < common.RoleRootUser {
+			if topUp.UserId == operatorID {
+				common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+				return
+			}
+			targetUser, userErr := model.GetUserById(topUp.UserId, false)
+			if userErr != nil || !canManageTargetRole(myRole, targetUser.Role) {
+				common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+				return
+			}
+		}
 	}
 
 	// 订单级互斥，防止并发补单

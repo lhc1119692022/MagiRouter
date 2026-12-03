@@ -350,9 +350,10 @@ func PresignMediaUpload(c *gin.Context) {
 	}
 
 	now := time.Now()
-	contentType := strings.TrimSpace(req.ContentType)
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	contentType, mimeErr := service.ValidateMediaRelayContentType(req.ContentType)
+	if mimeErr != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid upload parameters"))
+		return
 	}
 	normalizedSHA := strings.ToLower(strings.TrimSpace(req.SHA256))
 
@@ -375,7 +376,7 @@ func PresignMediaUpload(c *gin.Context) {
 
 	dateKey, _ := operation_setting.MediaTrafficDayWindow(now)
 	objectKey := service.BuildMediaRelayObjectKey(cfg.KeyPrefix, userId, dateKey, normalizedSHA, req.FileName, contentType)
-	presigned, err := service.PresignMediaPutUpload(cfg, objectKey, contentType, now)
+	presigned, err := service.PresignMediaPutUploadWithSize(cfg, objectKey, contentType, req.SizeBytes, now)
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to generate upload signature"))
 		return
@@ -434,6 +435,36 @@ func CompleteMediaUpload(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid upload parameters"))
 		return
 	}
+	existing, lookupErr := model.GetUserMediaRelayObject(userId, req.ObjectId)
+	if lookupErr != nil {
+		if errors.Is(lookupErr, model.ErrMediaRelayObjectNotFound) {
+			common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Upload record not found"))
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to load upload record"))
+		return
+	}
+	if existing.Status == model.MediaRelayObjectStatusPending {
+		cfg := operation_setting.GetMediaRelaySettingSnapshot()
+		if cfg.IsReady() {
+			exists, actualSize, _, headErr := service.HeadMediaRelayObject(c.Request.Context(), cfg, existing.ObjectKey)
+			if headErr != nil {
+				common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage("Failed to verify uploaded media object"))
+				return
+			}
+			maxBytes := int64(cfg.MaxFileSizeMB) * operation_setting.BytesPerMiB
+			if !exists {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Uploaded media object not found"))
+				return
+			}
+			if actualSize > existing.SizeBytes || (maxBytes > 0 && actualSize > maxBytes) {
+				_ = service.DeleteMediaRelayObject(c.Request.Context(), cfg, existing.ObjectKey)
+				_, _ = model.AbortUserMediaRelayObject(userId, req.ObjectId, time.Now())
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("File size exceeds allowed single-file limit"))
+				return
+			}
+		}
+	}
 	obj, quota, err := model.CompleteUserMediaRelayObject(userId, req.ObjectId, time.Now())
 	if err != nil {
 		if errors.Is(err, model.ErrMediaRelayObjectNotFound) {
@@ -459,6 +490,24 @@ func AbortMediaUpload(c *gin.Context) {
 	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil || req.ObjectId <= 0 {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid upload parameters"))
 		return
+	}
+	existing, lookupErr := model.GetUserMediaRelayObject(userId, req.ObjectId)
+	if lookupErr != nil {
+		if errors.Is(lookupErr, model.ErrMediaRelayObjectNotFound) {
+			common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Upload record not found"))
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to abort upload reservation"))
+		return
+	}
+	if existing.Status == model.MediaRelayObjectStatusPending {
+		cfg := operation_setting.GetMediaRelaySettingSnapshot()
+		if cfg.IsReady() {
+			if delErr := service.DeleteMediaRelayObject(c.Request.Context(), cfg, existing.ObjectKey); delErr != nil {
+				common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage("Failed to abort upload reservation"))
+				return
+			}
+		}
 	}
 	quota, err := model.AbortUserMediaRelayObject(userId, req.ObjectId, time.Now())
 	if err != nil {

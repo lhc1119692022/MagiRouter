@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"net/mail"
 	"net/smtp"
 	"slices"
 	"strings"
@@ -100,6 +101,25 @@ func SendEmail(subject string, receiver string, content string) error {
 	if SMTPServer == "" && SMTPAccount == "" {
 		return NewMessage("SMTP server is not configured")
 	}
+	if strings.ContainsAny(receiver, "\r\n\x00") {
+		return NewMessage("Invalid email address")
+	}
+	rawRecipients := strings.Split(receiver, ";")
+	to := make([]string, 0, len(rawRecipients))
+	for _, rawRecipient := range rawRecipients {
+		trimmed := strings.TrimSpace(rawRecipient)
+		if trimmed == "" {
+			continue
+		}
+		parsedAddr, parseErr := mail.ParseAddress(trimmed)
+		if parseErr != nil || parsedAddr.Address == "" || strings.ContainsAny(parsedAddr.Address, "\r\n,;") || len(to) >= 50 {
+			return NewMessage("Invalid email address")
+		}
+		to = append(to, parsedAddr.Address)
+	}
+	if len(to) == 0 {
+		return NewMessage("Invalid email address")
+	}
 	encodedSubject := fmt.Sprintf("=?UTF-8?B?%s?=", base64.StdEncoding.EncodeToString([]byte(subject)))
 	mail := []byte(fmt.Sprintf("To: %s\r\n"+
 		"From: %s <%s>\r\n"+
@@ -107,10 +127,9 @@ func SendEmail(subject string, receiver string, content string) error {
 		"Date: %s\r\n"+
 		"Message-ID: %s\r\n"+ // 添加 Message-ID 头
 		"Content-Type: text/html; charset=UTF-8\r\n\r\n%s\r\n",
-		receiver, SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
+		strings.Join(to, ", "), SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
 	auth := getSMTPAuth()
 	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)
-	to := strings.Split(receiver, ";")
 	var err error
 	client, err := newSMTPClient(addr)
 	if err != nil {

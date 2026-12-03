@@ -727,7 +727,7 @@ func downloadOpenAIImageAsBase64(ctx context.Context, rawURL string) (string, er
 	if err != nil {
 		return "", err
 	}
-	resp, err := service.GetHttpClient().Do(req)
+	resp, err := service.GetSSRFProtectedHTTPClient().Do(req)
 	if err != nil {
 		return "", err
 	}

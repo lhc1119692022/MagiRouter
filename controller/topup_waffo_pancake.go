@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -456,6 +457,14 @@ func WaffoPancakeWebhook(c *gin.Context) {
 			expectedEnv, c.Request.RequestURI, c.ClientIP(),
 		))
 		c.String(http.StatusNotFound, "unknown env")
+		return
+	}
+	if expectedEnv == "test" && !strings.EqualFold(strings.TrimSpace(os.Getenv("WAFFO_PANCAKE_ALLOW_TEST_WEBHOOK")), "true") {
+		logger.LogWarn(c.Request.Context(), common.LogText(
+			"Waffo Pancake test webhook rejected in production mode path=%q client_ip=%s",
+			c.Request.RequestURI, c.ClientIP(),
+		))
+		c.String(http.StatusForbidden, "test webhook disabled")
 		return
 	}
 

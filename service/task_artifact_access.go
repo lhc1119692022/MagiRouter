@@ -19,6 +19,7 @@ const (
 	taskArtifactAccessLength         = 43
 	maxTaskArtifactTaskIDLength      = 191
 	maxTaskArtifactKeyLength         = 128
+	midjourneyImageAccessArtifactKey = "mj_image"
 )
 
 var ErrTaskArtifactAccessInvalid = errors.New("task artifact access is invalid")
@@ -63,6 +64,19 @@ func VerifyTaskArtifactAccess(access, taskID, artifactKey string) bool {
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
 	_, _ = mac.Write(taskArtifactAccessMessage(taskID, artifactKey))
 	return hmac.Equal(actualSignature, mac.Sum(nil))
+}
+
+func BuildMidjourneyImageURL(mjID string) string {
+	base := strings.TrimRight(system_setting.ServerAddress, "/") + "/mj/image/" + url.PathEscape(mjID)
+	access, err := IssueTaskArtifactAccess(mjID, midjourneyImageAccessArtifactKey)
+	if err != nil || access == "" {
+		return base
+	}
+	return base + "?" + TaskArtifactAccessQueryParameter + "=" + url.QueryEscape(access)
+}
+
+func VerifyMidjourneyImageAccess(access, mjID string) bool {
+	return VerifyTaskArtifactAccess(access, mjID, midjourneyImageAccessArtifactKey)
 }
 
 // ValidateTaskArtifactBaseURL validates configuration syntax only. It

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -100,11 +101,107 @@ func isSensitiveURLQueryKey(key string) bool {
 
 func GetAPIVersion(c *gin.Context) string {
 	query := c.Request.URL.Query()
-	apiVersion := query.Get("api-version")
+	apiVersion := strings.TrimSpace(query.Get("api-version"))
+	if apiVersion != "" && !isSafeAPIVersion(apiVersion) {
+		apiVersion = ""
+	}
 	if apiVersion == "" {
 		apiVersion = c.GetString("api_version")
 	}
 	return apiVersion
+}
+
+func isSafeAPIVersion(version string) bool {
+	if version == "" || len(version) > 64 || strings.Contains(version, "..") {
+		return false
+	}
+	for _, r := range version {
+		valid := (r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '.' || r == '_' || r == '-'
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+func ValidateRelayModelName(modelName string) error {
+	if modelName == "" {
+		return nil
+	}
+	if strings.Contains(modelName, "..") || strings.Contains(modelName, "//") || strings.Contains(modelName, "://") {
+		return errors.New("invalid model name")
+	}
+	for _, r := range modelName {
+		if r <= 0x20 || r == 0x7f {
+			return errors.New("invalid model name")
+		}
+		switch r {
+		case '?', '#', '\\', '%':
+			return errors.New("invalid model name")
+		}
+	}
+	for segment := range strings.SplitSeq(modelName, "/") {
+		if segment == "." || segment == ".." {
+			return errors.New("invalid model name")
+		}
+	}
+	return nil
+}
+
+func ValidateUpstreamModelForURL(modelName string, allowSlash bool) error {
+	if strings.TrimSpace(modelName) == "" {
+		return errors.New("invalid upstream model name")
+	}
+	if err := ValidateRelayModelName(modelName); err != nil {
+		return err
+	}
+	if !allowSlash && strings.Contains(modelName, "/") {
+		return errors.New("invalid upstream model name")
+	}
+	return nil
+}
+
+func HasUnsafeRequestPath(rawPath string) bool {
+	if rawPath == "" {
+		return false
+	}
+	if strings.ContainsAny(rawPath, "\\#") {
+		return true
+	}
+	lower := strings.ToLower(rawPath)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return true
+	}
+	for segment := range strings.SplitSeq(rawPath, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+		lowerSeg := strings.ToLower(segment)
+		if lowerSeg == "%2e" || lowerSeg == "%2e%2e" || lowerSeg == ".%2e" || lowerSeg == "%2e." {
+			return true
+		}
+	}
+	return false
+}
+
+func ValidateCleanRequestPath(rawURL string) error {
+	if rawURL == "" {
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return errors.New("invalid request path")
+	}
+	if parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil || parsed.Fragment != "" {
+		return errors.New("invalid request path")
+	}
+	if HasUnsafeRequestPath(parsed.Path) || HasUnsafeRequestPath(parsed.RawPath) || strings.HasPrefix(parsed.Path, "//") {
+		return errors.New("invalid request path")
+	}
+	return nil
 }
 
 func createTaskError(err error, code string, statusCode int, localError bool) *dto.TaskError {

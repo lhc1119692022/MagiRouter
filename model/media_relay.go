@@ -305,6 +305,18 @@ func ReserveUserMediaDailyTraffic(
 	return &summary, nil
 }
 
+// GetUserMediaRelayObject 按用户归属查询单条媒体上传记录
+func GetUserMediaRelayObject(userId int, objectId int) (*MediaRelayObject, error) {
+	var obj MediaRelayObject
+	if err := DB.Where("id = ? AND user_id = ?", objectId, userId).First(&obj).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMediaRelayObjectNotFound
+		}
+		return nil, err
+	}
+	return &obj, nil
+}
+
 // CompleteUserMediaRelayObject 将直传成功的对象标记为 ready
 func CompleteUserMediaRelayObject(userId int, objectId int, now time.Time) (*MediaRelayObject, *MediaTrafficQuotaSummary, error) {
 	var obj MediaRelayObject

@@ -296,6 +296,19 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
+	rawAmountTotal := strings.TrimSpace(event.GetObjectValue("amount_total"))
+	paidTotalCents, paidAmountErr := strconv.ParseFloat(rawAmountTotal, 64)
+	if subOrder := model.GetSubscriptionOrderByTradeNo(referenceId); subOrder != nil {
+		if subOrder.Money > 0 && (paidAmountErr != nil || paidTotalCents/100.0+0.01 < subOrder.Money) {
+			logger.LogWarn(ctx, common.LogText("Stripe subscription callback amount mismatch trade_no=%s expected=%.2f actual_cents=%q client_ip=%s", referenceId, subOrder.Money, rawAmountTotal, callerIp))
+			return
+		}
+	} else if topUp := model.GetTopUpByTradeNo(referenceId); topUp != nil {
+		if topUp.Money > 0 && (paidAmountErr != nil || paidTotalCents/100.0+0.01 < topUp.Money) {
+			logger.LogWarn(ctx, common.LogText("Stripe top-up callback amount mismatch trade_no=%s expected=%.2f actual_cents=%q client_ip=%s", referenceId, topUp.Money, rawAmountTotal, callerIp))
+			return
+		}
+	}
 	payload := map[string]any{
 		"customer":     customerId,
 		"amount_total": event.GetObjectValue("amount_total"),

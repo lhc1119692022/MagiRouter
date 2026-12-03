@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 
 	"github.com/gin-gonic/gin"
@@ -51,12 +52,19 @@ type UptimeGroupResult struct {
 }
 
 func getAndDecode(ctx context.Context, client *http.Client, url string, dest any) error {
+	if err := service.ValidateSSRFProtectedFetchURL(url); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 
-	resp, err := client.Do(req)
+	ssrfClient := *service.GetSSRFProtectedHTTPClient()
+	if client != nil && client.Timeout > 0 {
+		ssrfClient.Timeout = client.Timeout
+	}
+	resp, err := ssrfClient.Do(req)
 	if err != nil {
 		return err
 	}

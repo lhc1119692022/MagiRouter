@@ -218,6 +218,7 @@ test('renders compact billing balance hero with rate badge and invoicing note', 
           aff_quota: 0,
           aff_history_quota: 0,
           aff_count: 0,
+          group: 'default',
         }}
       />
     ),

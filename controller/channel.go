@@ -1386,6 +1386,13 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
+	if strings.TrimSpace(originChannel.Key) != "" &&
+		strings.TrimSpace(channel.Key) == "" &&
+		channelRedirectsStoredSecret(&channel, originChannel, requestData, proxyChanged) &&
+		c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+		return
+	}
 
 	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
 	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
@@ -1707,6 +1714,10 @@ type fetchModelsRequest struct {
 
 func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Channel, error) {
 	var channel *model.Channel
+	var savedBaseURL string
+	var savedProxy string
+	var savedHeaderOverride string
+	var savedAdvancedCustomJSON string
 	if req.ChannelID > 0 {
 		savedChannel, err := model.GetChannelById(req.ChannelID, true)
 		if err != nil {
@@ -1714,6 +1725,16 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 		}
 		if savedChannel.Type != constant.ChannelTypeAdvancedCustom {
 			return nil, fmt.Errorf("channel %d is not an advanced custom channel", req.ChannelID)
+		}
+		savedBaseURL = strings.TrimSpace(savedChannel.GetBaseURL())
+		savedProxy, _ = service.NormalizeProxyURL(savedChannel.GetSetting().Proxy)
+		if savedChannel.HeaderOverride != nil {
+			savedHeaderOverride = strings.TrimSpace(*savedChannel.HeaderOverride)
+		}
+		if savedCfg := savedChannel.GetOtherSettings().AdvancedCustom; savedCfg != nil {
+			if raw, marshalErr := common.Marshal(savedCfg); marshalErr == nil {
+				savedAdvancedCustomJSON = string(raw)
+			}
 		}
 		channel = savedChannel
 	} else {
@@ -1765,6 +1786,32 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 		channelSettings := channel.GetSetting()
 		channelSettings.Proxy = strings.TrimSpace(*req.Proxy)
 		channel.SetSetting(channelSettings)
+	}
+
+	if req.ChannelID > 0 && strings.TrimSpace(channel.Key) != "" {
+		currentProxy, _ := service.NormalizeProxyURL(channel.GetSetting().Proxy)
+		currentHeaderOverride := ""
+		if channel.HeaderOverride != nil {
+			currentHeaderOverride = strings.TrimSpace(*channel.HeaderOverride)
+		}
+		currentAdvancedCustomJSON := ""
+		if currentCfg := channel.GetOtherSettings().AdvancedCustom; currentCfg != nil {
+			if raw, marshalErr := common.Marshal(currentCfg); marshalErr == nil {
+				currentAdvancedCustomJSON = string(raw)
+			}
+		}
+		destinationChanged := strings.TrimSpace(channel.GetBaseURL()) != savedBaseURL ||
+			currentProxy != savedProxy ||
+			currentHeaderOverride != savedHeaderOverride ||
+			currentAdvancedCustomJSON != savedAdvancedCustomJSON
+		if destinationChanged {
+			suppliedKey := strings.TrimSpace(req.Key)
+			if suppliedKey == "" {
+				return nil, errors.New("changing upstream target or headers on a saved channel requires providing an API key")
+			}
+			channel.Key = strings.Split(suppliedKey, "\n")[0]
+			channel.ChannelInfo = model.ChannelInfo{}
+		}
 	}
 
 	if err := validateChannel(channel, false); err != nil {

@@ -1036,7 +1036,9 @@ export function convertStreamEvent() { throw new Error("a native response skips 
 	}
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 	assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "vendor said slow down")
+	assert.Contains(t, outcome.body, "Upstream service is temporarily busy, please try again later")
+	assert.Contains(t, outcome.body, `"rate_limit_error"`)
+	assert.NotContains(t, outcome.body, "vendor said slow down")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1129,10 +1131,10 @@ func respondWith(status int, contentType, body string) func(w http.ResponseWrite
 func TestPluginConverterMapsVendorErrors(t *testing.T) {
 	const rateLimited = `{"code":1302,"msg":"too many requests"}`
 	protocols := map[string]struct{ path, body, format string }{
-		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"1302"`},
-		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"1302"`},
+		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"rate_limit_exceeded"`},
+		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"rate_limit_exceeded"`},
 		"messages":  {path: "/v1/messages", body: `{"model":"` + relayTestModel + `","max_tokens":32,"messages":[{"role":"user","content":"hello there"}]}`, format: `"type":"error"`},
-		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"1302"`},
+		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"rate_limit_exceeded"`},
 	}
 	for name, protocol := range protocols {
 		t.Run("200 with an error code on "+name, func(t *testing.T) {
@@ -1144,7 +1146,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			outcome := harness.post(t, protocol.path, protocol.body)
 
 			assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "too many requests")
+			assert.Contains(t, outcome.body, "Upstream service is temporarily busy, please try again later")
+			assert.NotContains(t, outcome.body, "too many requests")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")

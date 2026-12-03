@@ -352,6 +352,22 @@ type AdminBindSubscriptionRequest struct {
 	PlanId int `json:"plan_id"`
 }
 
+func canAdminManageSubscriptionUser(c *gin.Context, targetUserID int) bool {
+	myRole := c.GetInt("role")
+	if myRole >= common.RoleRootUser {
+		return true
+	}
+	operatorID := c.GetInt("id")
+	if targetUserID <= 0 || targetUserID == operatorID {
+		return false
+	}
+	targetUser, err := model.GetUserById(targetUserID, false)
+	if err != nil || targetUser == nil {
+		return false
+	}
+	return canManageTargetRole(myRole, targetUser.Role)
+}
+
 func AdminBindSubscription(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
@@ -360,6 +376,10 @@ func AdminBindSubscription(c *gin.Context) {
 	var req AdminBindSubscriptionRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.UserId <= 0 || req.PlanId <= 0 {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if !canAdminManageSubscriptionUser(c, req.UserId) {
+		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
 	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "")
@@ -443,6 +463,10 @@ func AdminCreateUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	if !canAdminManageSubscriptionUser(c, userId) {
+		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+		return
+	}
 	msg, err := model.AdminBindSubscription(userId, req.PlanId, "")
 	if err != nil {
 		common.ApiError(c, err)
@@ -466,6 +490,10 @@ func AdminResetUserSubscriptionsByPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	if !canAdminManageSubscriptionUser(c, userId) {
+		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+		return
+	}
 	advanceResetTime := resolveAdvanceResetTime(req.AdvanceResetTime)
 	result, err := model.AdminResetUserSubscriptionsByPlan(userId, req.PlanId, advanceResetTime)
 	if err != nil {
@@ -485,6 +513,10 @@ func AdminResetUserSubscriptionsByPlan(c *gin.Context) {
 }
 
 func AdminResetPlanSubscriptions(c *gin.Context) {
+	if c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+		return
+	}
 	planId, _ := strconv.Atoi(c.Param("id"))
 	if planId <= 0 {
 		common.ApiErrorT(c, "Invalid ID")
@@ -521,6 +553,13 @@ func AdminInvalidateUserSubscription(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid subscription ID")
 		return
 	}
+	var sub model.UserSubscription
+	if err := model.DB.Select("id, user_id").First(&sub, subId).Error; err == nil {
+		if !canAdminManageSubscriptionUser(c, sub.UserId) {
+			common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+			return
+		}
+	}
 	msg, err := model.AdminInvalidateUserSubscription(subId)
 	if err != nil {
 		common.ApiError(c, err)
@@ -535,6 +574,13 @@ func AdminDeleteUserSubscription(c *gin.Context) {
 	if subId <= 0 {
 		common.ApiErrorT(c, "Invalid subscription ID")
 		return
+	}
+	var sub model.UserSubscription
+	if err := model.DB.Select("id, user_id").First(&sub, subId).Error; err == nil {
+		if !canAdminManageSubscriptionUser(c, sub.UserId) {
+			common.ApiErrorT(c, "Unauthorized, insufficient privileges")
+			return
+		}
 	}
 	msg, err := model.AdminDeleteUserSubscription(subId)
 	if err != nil {

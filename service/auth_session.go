@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -337,7 +338,7 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: true,
-		Secure:   common.SessionCookieSecure,
+		Secure:   effectiveSessionCookieSecure(),
 		SameSite: http.SameSiteStrictMode,
 	})
 	writeSessionHintCookie(c, maxAge, expiresAt)
@@ -351,7 +352,7 @@ func ClearRefreshCookie(c *gin.Context) {
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
-		Secure:   common.SessionCookieSecure,
+		Secure:   effectiveSessionCookieSecure(),
 		SameSite: http.SameSiteStrictMode,
 	})
 	clearSessionHintCookie(c)
@@ -382,7 +383,7 @@ func writeSessionHintCookie(c *gin.Context, maxAge int, expiresAt time.Time) {
 		MaxAge:   maxAge,
 		Expires:  expiresAt,
 		HttpOnly: false,
-		Secure:   common.SessionCookieSecure,
+		Secure:   effectiveSessionCookieSecure(),
 		SameSite: http.SameSiteStrictMode,
 	})
 }
@@ -395,7 +396,7 @@ func clearSessionHintCookie(c *gin.Context) {
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 		HttpOnly: false,
-		Secure:   common.SessionCookieSecure,
+		Secure:   effectiveSessionCookieSecure(),
 		SameSite: http.SameSiteStrictMode,
 	})
 }
@@ -490,4 +491,10 @@ func FormatAuthError(err error) string {
 		return ""
 	}
 	return fmt.Sprintf("authentication failed: %v", err)
+}
+func effectiveSessionCookieSecure() bool {
+	if common.SessionCookieSecure {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(system_setting.ServerAddress)), "https://")
 }

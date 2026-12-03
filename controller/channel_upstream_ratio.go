@@ -162,15 +162,24 @@ func FetchChannelUpstreamRatios(c *gin.Context) {
 		return
 	}
 
-	sharedClient, err := service.GetHttpClientWithProxySettings(channelSettings.Proxy, channelSettings)
-	if err != nil {
-		common.ApiError(c, err)
-		return
+	var client http.Client
+	if channelSettings.Proxy != "" {
+		sharedClient, proxyErr := service.GetHttpClientWithProxySettings(channelSettings.Proxy, channelSettings)
+		if proxyErr != nil {
+			common.ApiError(c, proxyErr)
+			return
+		}
+		client = *sharedClient
+	} else {
+		client = *service.GetSSRFProtectedHTTPClient()
 	}
-	client := *sharedClient
 	client.Timeout = time.Duration(defaultTimeoutSeconds) * time.Second
 
 	for _, candidateURL := range candidates {
+		if validateErr := service.ValidateSSRFProtectedFetchURL(candidateURL); validateErr != nil {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Request blocked by SSRF protection"))
+			return
+		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(defaultTimeoutSeconds)*time.Second)
 		httpReq, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, candidateURL, nil)
 		if reqErr != nil {

@@ -1,6 +1,32 @@
 package controller
 
-import "github.com/QuantumNous/new-api/model"
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+)
+
+func channelRedirectsStoredSecret(channel *PatchChannel, origin *model.Channel, requestData map[string]any, proxyChanged bool) bool {
+	if proxyChanged {
+		return true
+	}
+	if _, ok := requestData["base_url"]; ok && !equalStringPtr(channel.BaseURL, origin.BaseURL) {
+		return true
+	}
+	if _, ok := requestData["header_override"]; ok && !equalStringPtr(channel.HeaderOverride, origin.HeaderOverride) {
+		return true
+	}
+	if _, ok := requestData["other"]; ok && channel.Other != origin.Other {
+		return true
+	}
+	if _, ok := requestData["settings"]; ok && channel.OtherSettings != origin.OtherSettings {
+		originBytes, _ := common.Marshal(origin.GetOtherSettings().AdvancedCustom)
+		nextBytes, _ := common.Marshal(channel.GetOtherSettings().AdvancedCustom)
+		if string(originBytes) != string(nextBytes) {
+			return true
+		}
+	}
+	return false
+}
 
 func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, requestData map[string]any) bool {
 	if _, ok := requestData["type"]; ok && channel.Type != origin.Type {

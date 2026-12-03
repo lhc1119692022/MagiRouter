@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
@@ -530,6 +531,10 @@ func relaxNoticeDelivery(t *testing.T, onNotice func(title string)) {
 	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
 	fetch := system_setting.GetFetchSetting()
 	previousFetch := *fetch
+	monitorSetting := operation_setting.GetMonitorSetting()
+	previousMonitor := *monitorSetting
+	ResetChannelNotifyCooldownForTest()
+	ResetChannelAlertDigestStateForTest()
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload WebhookPayload
 		if err := common.DecodeJson(r.Body, &payload); err == nil {
@@ -542,10 +547,17 @@ func relaxNoticeDelivery(t *testing.T, onNotice func(title string)) {
 		constant.NotifyLimitCount = previousLimit
 		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
 		*fetch = previousFetch
+		*monitorSetting = previousMonitor
+		ResetChannelNotifyCooldownForTest()
+		ResetChannelAlertDigestStateForTest()
 	})
 	constant.NotifyLimitCount = 100
 	httpClient, system_setting.WorkerUrl = receiver.Client(), ""
 	fetch.EnableSSRFProtection = false
+	monitorSetting.ChannelNotifyOnlyCritical = false
+	monitorSetting.ChannelNotifyOnEnable = true
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
+	monitorSetting.ChannelNotifyGraceMinutes = 0
 	admin := &model.User{Username: "root", Password: "password", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Email: "root@example.com"}
 	admin.SetSetting(dto.UserSetting{NotifyType: dto.NotifyTypeWebhook, WebhookUrl: receiver.URL})
 	require.NoError(t, model.DB.Create(admin).Error)

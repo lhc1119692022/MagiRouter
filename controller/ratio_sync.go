@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -314,27 +313,7 @@ func FetchUpstreamRatios(c *gin.Context) {
 
 	sem := make(chan struct{}, maxConcurrentFetches)
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConns: 100, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 1 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
-	defer transport.CloseIdleConnections()
-	if common.TLSInsecureSkipVerify {
-		transport.TLSClientConfig = common.InsecureTLSConfig.Clone()
-	}
-	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(addr)
-		if err != nil {
-			host = addr
-		}
-		// 对 github.io 优先尝试 IPv4，失败则回退 IPv6
-		if strings.HasSuffix(host, "github.io") {
-			if conn, err := dialer.DialContext(ctx, "tcp4", addr); err == nil {
-				return conn, nil
-			}
-			return dialer.DialContext(ctx, "tcp6", addr)
-		}
-		return dialer.DialContext(ctx, network, addr)
-	}
-	publicClient := &http.Client{Transport: transport}
+	publicClient := service.GetSSRFProtectedHTTPClient()
 
 	for _, chn := range upstreams {
 		wg.Add(1)
@@ -381,6 +360,12 @@ func FetchUpstreamRatios(c *gin.Context) {
 			if err != nil {
 				ch <- upstreamResult{Name: uniqueName, Err: err.Error()}
 				return
+			}
+			if client == publicClient {
+				if ssrfErr := service.ValidateSSRFProtectedFetchURL(fullURL); ssrfErr != nil {
+					ch <- upstreamResult{Name: uniqueName, Err: ssrfErr.Error()}
+					return
+				}
 			}
 
 			// 简单重试：最多 3 次，指数退避

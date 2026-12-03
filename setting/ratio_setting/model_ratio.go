@@ -720,8 +720,27 @@ func HasConfiguredModelRatio(name string) bool {
 	return ok
 }
 
+func isSafeWildcardMatchModelName(name string) bool {
+	if name == "" || strings.Contains(name, "..") {
+		return false
+	}
+	for _, r := range name {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+		switch r {
+		case '/', '\\', '?', '#', '%', '@':
+			return false
+		}
+	}
+	return true
+}
+
 // 转换模型名，减少渠道必须配置各种带参数模型
 func FormatMatchingModelName(name string) string {
+	if !isSafeWildcardMatchModelName(name) {
+		return name
+	}
 	if strings.HasPrefix(name, "gemini-2.5-flash-lite") {
 		name = handleThinkingBudgetModel(name, "gemini-2.5-flash-lite", "gemini-2.5-flash-lite-thinking-*")
 	} else if strings.HasPrefix(name, "gemini-2.5-flash") {

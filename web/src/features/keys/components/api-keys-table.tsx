@@ -400,7 +400,7 @@ export function ApiKeysTable() {
         columnVisibility.activity_time === true)
     ) {
       table.setColumnVisibility((previous) => {
-        const next = {
+        const next: Record<string, boolean> = {
           ...previous,
           created_time: true,
           accessed_time: true,

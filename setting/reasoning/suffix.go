@@ -77,7 +77,20 @@ func BaseModelName(modelName string) string {
 	if model_setting.ShouldPreserveThinkingSuffix(modelName) {
 		return modelName
 	}
-	base := kitreasoning.ParseModelModifiers(modelName).Base
+	spec := kitreasoning.ParseModelModifiers(modelName)
+	base := modelName
+	if spec.HasModifiers() {
+		allSupported := true
+		for _, modifier := range spec.Modifiers {
+			if !kitreasoning.IsSupportedModelModifierKey(modifier.Key) {
+				allSupported = false
+				break
+			}
+		}
+		if allSupported {
+			base = spec.Base
+		}
+	}
 	if model_setting.ShouldPreserveThinkingSuffix(base) {
 		return base
 	}

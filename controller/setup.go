@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -43,7 +44,12 @@ func GetSetup(c *gin.Context) {
 	})
 }
 
+var setupMu sync.Mutex
+
 func PostSetup(c *gin.Context) {
+	setupMu.Lock()
+	defer setupMu.Unlock()
+
 	// Check if setup is already completed
 	if constant.Setup {
 		common.ApiErrorT(c, "The system is already initialized")

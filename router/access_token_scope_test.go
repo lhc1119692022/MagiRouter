@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/console_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,6 +216,11 @@ func TestUptimeStatusRequiresAdminReadAccess(t *testing.T) {
 	t.Cleanup(func() { *settings = previous })
 	settings.UptimeKumaEnabled = true
 	settings.UptimeKumaGroups = `[{"categoryName":"External Probe","url":"` + monitor.URL + `","slug":"probe"}]`
+
+	fetchSetting := system_setting.GetFetchSetting()
+	previousFetch := *fetchSetting
+	t.Cleanup(func() { *fetchSetting = previousFetch })
+	fetchSetting.EnableSSRFProtection = false
 
 	engine := gin.New()
 	SetApiRouter(engine)

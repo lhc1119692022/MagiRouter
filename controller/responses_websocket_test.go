@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	channelrouting "github.com/QuantumNous/new-api/pkg/channel_routing"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -331,6 +332,7 @@ func waitPerfCounters(t *testing.T, wantRequests int64) (requests, successes int
 
 func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*websocket.Conn, *http.Request), httpEvents ...string) *responsesWSBillingTest {
 	t.Helper()
+	require.NoError(t, i18n.Init())
 	user, token := setupResponsesWSRequestTest(t)
 	previousTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
@@ -363,10 +365,16 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	require.NoError(t, model.DB.Model(token).Update("remain_quota", 3000).Error)
 
 	fixture := &responsesWSBillingTest{user: user, token: token, done: make(chan struct{}), upstreamDone: make(chan struct{}), httpDone: make(chan struct{}, 1)}
+	previousRDB, previousRedis := common.RDB, common.RedisEnabled
+	perfmetrics.ResetHotBucketsForTest()
 	redisServer := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
 	common.RDB, common.RedisEnabled = redisClient, true
-	t.Cleanup(func() { require.NoError(t, redisClient.Close()) })
+	t.Cleanup(func() {
+		perfmetrics.ResetHotBucketsForTest()
+		common.RDB, common.RedisEnabled = previousRDB, previousRedis
+		require.NoError(t, redisClient.Close())
+	})
 	var upstreamClosed sync.Once
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !websocket.IsWebSocketUpgrade(r) {
@@ -688,6 +696,11 @@ func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, 
 }
 
 func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
+	affinity := operation_setting.GetChannelAffinitySetting()
+	previousAffinity := *affinity
+	affinity.Enabled = false
+	t.Cleanup(func() { *affinity = previousAffinity })
+
 	type upstreamRequest struct {
 		Authorization      string
 		Type               string `json:"type"`
@@ -807,6 +820,11 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 // Both transports must reach the same upstream target with the same
 // credential placement and settle identically for every supported channel type.
 func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
+	affinity := operation_setting.GetChannelAffinitySetting()
+	previousAffinity := *affinity
+	affinity.Enabled = false
+	t.Cleanup(func() { *affinity = previousAffinity })
+
 	type upstreamTarget struct {
 		Path, Authorization, QueryKey string
 	}

@@ -36,14 +36,14 @@ type PresignedMediaUpload struct {
 
 // MediaRelayConnectivityResult 描述后台测试存储桶连接的结果
 type MediaRelayConnectivityResult struct {
-	Reachable   bool   `json:"reachable"`
-	StatusCode  int    `json:"status_code"`
-	Provider    string `json:"provider"`
-	Region      string `json:"region"`
-	Endpoint    string `json:"endpoint"`
-	PublicBase  string `json:"public_base"`
-	LatencyMS   int64  `json:"latency_ms"`
-	Diagnostic  string `json:"diagnostic"`
+	Reachable  bool   `json:"reachable"`
+	StatusCode int    `json:"status_code"`
+	Provider   string `json:"provider"`
+	Region     string `json:"region"`
+	Endpoint   string `json:"endpoint"`
+	PublicBase string `json:"public_base"`
+	LatencyMS  int64  `json:"latency_ms"`
+	Diagnostic string `json:"diagnostic"`
 }
 
 // BuildMediaRelayObjectKey 为上传素材生成安全、隔离且可按日期清理的对象路径
@@ -160,16 +160,78 @@ func resolveMediaExtension(fileName string, contentType string) string {
 	return ".bin"
 }
 
-func isSafeMediaExt(ext string) bool {
-	if len(ext) < 2 || len(ext) > 10 || ext[0] != '.' {
+var allowedMediaRelayExtensions = map[string]struct{}{
+	".png":  {},
+	".jpg":  {},
+	".jpeg": {},
+	".webp": {},
+	".gif":  {},
+	".bmp":  {},
+	".avif": {},
+	".mp4":  {},
+	".mov":  {},
+	".webm": {},
+	".mkv":  {},
+	".m4v":  {},
+	".mp3":  {},
+	".wav":  {},
+	".m4a":  {},
+	".ogg":  {},
+	".flac": {},
+	".aac":  {},
+	".opus": {},
+	".pdf":  {},
+	".bin":  {},
+}
+
+func ValidateMediaRelayContentType(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "application/octet-stream", nil
+	}
+	mediaType, _, err := mime.ParseMediaType(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid content type")
+	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/bmp", "image/avif",
+		"application/pdf", "application/octet-stream":
+		if mediaType == "image/jpg" {
+			return "image/jpeg", nil
+		}
+		return mediaType, nil
+	}
+	if strings.HasPrefix(mediaType, "video/") || strings.HasPrefix(mediaType, "audio/") {
+		return mediaType, nil
+	}
+	return "", fmt.Errorf("unsupported media content type %q", mediaType)
+}
+
+func IsUserMediaRelayObjectKey(prefix string, userID int, objectKey string) bool {
+	if userID <= 0 {
 		return false
 	}
-	for _, r := range ext[1:] {
-		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+	cleanKey := strings.TrimLeft(strings.TrimSpace(objectKey), "/")
+	if cleanKey == "" || strings.Contains(cleanKey, "\\") {
+		return false
+	}
+	for segment := range strings.SplitSeq(cleanKey, "/") {
+		if segment == "" || segment == "." || segment == ".." {
 			return false
 		}
 	}
-	return true
+	cleanPrefix := strings.Trim(strings.TrimSpace(prefix), "/")
+	if cleanPrefix == "" {
+		cleanPrefix = operation_setting.DefaultMediaRelayKeyPrefix
+	}
+	requiredPrefix := fmt.Sprintf("%s/u%d/", cleanPrefix, userID)
+	return strings.HasPrefix(cleanKey, requiredPrefix)
+}
+
+func isSafeMediaExt(ext string) bool {
+	_, ok := allowedMediaRelayExtensions[strings.ToLower(strings.TrimSpace(ext))]
+	return ok
 }
 
 // BuildMediaPublicURL 根据自定义公网域名或存储桶默认域名拼接公网只读地址
@@ -346,14 +408,18 @@ func awsURIEncode(s string) string {
 
 // PresignMediaPutUpload 签发浏览器直传 PUT 预签名地址（原生支持阿里云 OSS 与标准 S3 V4）
 func PresignMediaPutUpload(cfg operation_setting.MediaRelaySetting, objectKey string, contentType string, now time.Time) (*PresignedMediaUpload, error) {
+	return PresignMediaPutUploadWithSize(cfg, objectKey, contentType, 0, now)
+}
+
+func PresignMediaPutUploadWithSize(cfg operation_setting.MediaRelaySetting, objectKey string, contentType string, sizeBytes int64, now time.Time) (*PresignedMediaUpload, error) {
 	normalized := cfg.Normalized()
 	if !normalized.IsReady() {
 		return nil, fmt.Errorf("media relay storage is not fully configured")
 	}
 	cleanKey := strings.TrimLeft(objectKey, "/")
-	mimeType := strings.TrimSpace(contentType)
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
+	mimeType, err := ValidateMediaRelayContentType(contentType)
+	if err != nil {
+		return nil, err
 	}
 	publicURL, err := BuildMediaPublicURL(normalized, cleanKey)
 	if err != nil {
@@ -363,7 +429,7 @@ func PresignMediaPutUpload(cfg operation_setting.MediaRelaySetting, objectKey st
 
 	var uploadURL string
 	if normalized.Provider == operation_setting.MediaRelayProviderS3 {
-		uploadURL, err = presignS3V4Put(normalized, cleanKey, now.UTC(), normalized.PresignTTLSeconds)
+		uploadURL, err = presignS3V4Put(normalized, cleanKey, mimeType, sizeBytes, now.UTC(), normalized.PresignTTLSeconds)
 	} else {
 		uploadURL, err = presignAliyunOSSV1Put(normalized, cleanKey, mimeType, expiresAt.Unix())
 	}
@@ -401,7 +467,7 @@ func presignAliyunOSSV1Put(cfg operation_setting.MediaRelaySetting, objectKey st
 	return fmt.Sprintf("%s://%s/%s?%s", scheme, host, encodeObjectPath(objectKey), query.Encode()), nil
 }
 
-func presignS3V4Put(cfg operation_setting.MediaRelaySetting, objectKey string, nowUTC time.Time, ttlSeconds int) (string, error) {
+func presignS3V4Put(cfg operation_setting.MediaRelaySetting, objectKey string, contentType string, sizeBytes int64, nowUTC time.Time, ttlSeconds int) (string, error) {
 	host, scheme, err := resolveBucketEndpoint(cfg)
 	if err != nil {
 		return "", err
@@ -414,21 +480,27 @@ func presignS3V4Put(cfg operation_setting.MediaRelaySetting, objectKey string, n
 		canonicalURI = "/" + awsURIEncode(cfg.Bucket) + "/" + encodeObjectPath(objectKey)
 	}
 
+	signedHeaders := "content-type;host"
+	canonicalHeaders := fmt.Sprintf("content-type:%s\nhost:%s\n", contentType, host)
+	if sizeBytes > 0 {
+		signedHeaders = "content-length;content-type;host"
+		canonicalHeaders = fmt.Sprintf("content-length:%d\ncontent-type:%s\nhost:%s\n", sizeBytes, contentType, host)
+	}
+
 	params := map[string]string{
 		"X-Amz-Algorithm":     "AWS4-HMAC-SHA256",
 		"X-Amz-Credential":    cfg.AccessKeyId + "/" + credentialScope,
 		"X-Amz-Date":          amzDate,
 		"X-Amz-Expires":       strconv.Itoa(ttlSeconds),
-		"X-Amz-SignedHeaders": "host",
+		"X-Amz-SignedHeaders": signedHeaders,
 	}
 	canonicalQuery := buildAWSV4CanonicalQuery(params)
-	canonicalHeaders := "host:" + host + "\n"
 	canonicalRequest := strings.Join([]string{
 		http.MethodPut,
 		canonicalURI,
 		canonicalQuery,
 		canonicalHeaders,
-		"host",
+		signedHeaders,
 		"UNSIGNED-PAYLOAD",
 	}, "\n")
 
@@ -689,6 +761,61 @@ func BuildSignedMediaRelayObjectRequest(
 		}
 	}
 	return req, nil
+}
+
+func HeadMediaRelayObject(ctx context.Context, cfg operation_setting.MediaRelaySetting, objectKey string) (bool, int64, string, error) {
+	req, err := BuildSignedMediaRelayObjectRequest(ctx, cfg, http.MethodHead, objectKey, nil)
+	if err != nil {
+		return false, 0, "", err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, 0, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return false, 0, "", nil
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return false, 0, "", fmt.Errorf("object storage HEAD returned HTTP %d", resp.StatusCode)
+	}
+	return true, resp.ContentLength, strings.TrimSpace(resp.Header.Get("Content-Type")), nil
+}
+
+func DeleteMediaRelayObject(ctx context.Context, cfg operation_setting.MediaRelaySetting, objectKey string) error {
+	normalized := cfg.Normalized()
+	if !normalized.IsReady() {
+		return nil
+	}
+	cleanKey := strings.TrimLeft(strings.TrimSpace(objectKey), "/")
+	if cleanKey == "" {
+		return nil
+	}
+	host, scheme, err := resolveBucketEndpoint(normalized)
+	if err != nil {
+		return err
+	}
+	nowUTC := time.Now().UTC()
+	var req *http.Request
+	if normalized.Provider == operation_setting.MediaRelayProviderS3 {
+		req, err = buildSignedS3V4ReadRequest(ctx, normalized, http.MethodDelete, host, scheme, cleanKey, nowUTC)
+	} else {
+		req, err = buildSignedAliyunOSSV1ReadRequest(ctx, normalized, http.MethodDelete, host, scheme, cleanKey, nowUTC)
+	}
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices) {
+		return nil
+	}
+	return fmt.Errorf("object storage DELETE returned HTTP %d", resp.StatusCode)
 }
 
 func buildSignedAliyunOSSV1PutRequest(

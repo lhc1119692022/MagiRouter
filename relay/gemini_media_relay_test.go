@@ -67,12 +67,18 @@ func TestResolveGeminiMediaRelayFileDataRewritesOwnedOSSOnly(t *testing.T) {
 							FileUri:  "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
 						},
 					},
+					{
+						FileData: &dto.GeminiFileData{
+							MimeType: "image/png",
+							FileUri:  "https://media-oss.magirouter.com/magicanva/media/u2/20261202/other-user.png",
+						},
+					},
 				},
 			},
 		},
 	}
 
-	resolved, err := resolveGeminiMediaRelayFileData(t.Context(), req)
+	resolved, err := resolveGeminiMediaRelayFileData(t.Context(), 1, req)
 	require.NoError(t, err)
 	require.True(t, resolved)
 
@@ -86,4 +92,8 @@ func TestResolveGeminiMediaRelayFileDataRewritesOwnedOSSOnly(t *testing.T) {
 	require.NotNil(t, externalPart.FileData)
 	assert.True(t, strings.Contains(externalPart.FileData.FileUri, "youtube.com"))
 	assert.Nil(t, externalPart.InlineData)
+
+	otherUserPart := req.Contents[0].Parts[3]
+	require.NotNil(t, otherUserPart.FileData)
+	assert.Nil(t, otherUserPart.InlineData)
 }

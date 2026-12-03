@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
@@ -117,6 +118,10 @@ func SubscriptionRequestEpay(c *gin.Context) {
 }
 
 func SubscriptionEpayNotify(c *gin.Context) {
+	if !isEpayWebhookEnabled() {
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
 	var params map[string]string
 
 	if c.Request.Method == "POST" {
@@ -166,6 +171,15 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	LockOrder(verifyInfo.ServiceTradeNo)
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
+	if order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo); order != nil && order.Money > 0 {
+		paidMoney, parseErr := strconv.ParseFloat(strings.TrimSpace(verifyInfo.Money), 64)
+		if parseErr != nil || paidMoney+0.01 < order.Money {
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback amount mismatch trade_no=%s expected=%.2f actual=%q client_ip=%s", verifyInfo.ServiceTradeNo, order.Money, verifyInfo.Money, c.ClientIP()))
+			_, _ = c.Writer.Write([]byte("fail"))
+			return
+		}
+	}
+
 	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
@@ -177,6 +191,10 @@ func SubscriptionEpayNotify(c *gin.Context) {
 // SubscriptionEpayReturn handles browser return after payment.
 // It verifies the payload and completes the order, then redirects to console.
 func SubscriptionEpayReturn(c *gin.Context) {
+	if !isEpayWebhookEnabled() {
+		c.Redirect(http.StatusFound, paymentReturnPathForRequest(c, "/wallet?pay=fail"))
+		return
+	}
 	var params map[string]string
 
 	if c.Request.Method == "POST" {
@@ -220,6 +238,14 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
+		if order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo); order != nil && order.Money > 0 {
+			paidMoney, parseErr := strconv.ParseFloat(strings.TrimSpace(verifyInfo.Money), 64)
+			if parseErr != nil || paidMoney+0.01 < order.Money {
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return amount mismatch trade_no=%s expected=%.2f actual=%q client_ip=%s", verifyInfo.ServiceTradeNo, order.Money, verifyInfo.Money, c.ClientIP()))
+				c.Redirect(http.StatusFound, paymentReturnPathForRequest(c, "/wallet?pay=fail"))
+				return
+			}
+		}
 		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
 			c.Redirect(http.StatusFound, paymentReturnPathForRequest(c, "/wallet?pay=fail"))
 			return

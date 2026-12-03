@@ -72,7 +72,14 @@ function Chat2LinkPage() {
     })
 
     if (url) {
-      window.location.href = url
+      try {
+        const parsed = new URL(url)
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          window.location.href = parsed.toString()
+        }
+      } catch {
+        // ignore malformed or disallowed scheme URLs
+      }
     }
   }, [
     firstWebPreset,

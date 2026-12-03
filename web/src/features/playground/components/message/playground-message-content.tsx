@@ -197,7 +197,7 @@ export function PlaygroundMessageContent({
             <div
               className={cn(
                 'pg-message-attachments',
-                alignment === 'end' && 'justify-end'
+                alignment === 'right' && 'justify-end'
               )}
             >
               {attachmentItems.map(({ attachment, key }) => (

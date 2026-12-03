@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 )
@@ -64,6 +65,27 @@ func TestSessionCookieOriginGuard(t *testing.T) {
 			assert.Empty(t, response.Header().Get("Access-Control-Allow-Origin"))
 		})
 	}
+}
+
+func TestSessionCookieOriginGuardAutoEnablesForHTTPSServerAddress(t *testing.T) {
+	previousSecure := common.SessionCookieSecure
+	previousTrustedURLs := common.SessionCookieTrustedURLs
+	previousServerAddr := system_setting.ServerAddress
+	t.Cleanup(func() {
+		common.SessionCookieSecure = previousSecure
+		common.SessionCookieTrustedURLs = previousTrustedURLs
+		system_setting.ServerAddress = previousServerAddr
+	})
+
+	common.SessionCookieSecure = false
+	common.SessionCookieTrustedURLs = nil
+	system_setting.ServerAddress = "https://panel.example.com"
+
+	allowed := runOriginGuardRequest(t, "https://panel.example.com", "")
+	assert.Equal(t, http.StatusNoContent, allowed.Code)
+
+	blocked := runOriginGuardRequest(t, "https://evil.example.com", "")
+	assert.Equal(t, http.StatusForbidden, blocked.Code)
 }
 
 func TestSessionCookieOriginGuardDevelopmentCompatibility(t *testing.T) {

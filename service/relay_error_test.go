@@ -68,6 +68,10 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
 	fetch := system_setting.GetFetchSetting()
 	previousFetch := *fetch
+	monitorSetting := operation_setting.GetMonitorSetting()
+	previousMonitor := *monitorSetting
+	ResetChannelNotifyCooldownForTest()
+	ResetChannelAlertDigestStateForTest()
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.SetMainDatabaseType(previousType)
@@ -76,6 +80,9 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 		constant.NotifyLimitCount = previousNotifyLimit
 		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
 		*fetch = previousFetch
+		*monitorSetting = previousMonitor
+		ResetChannelNotifyCooldownForTest()
+		ResetChannelAlertDigestStateForTest()
 	})
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -100,6 +107,10 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 	t.Cleanup(server.Close)
 	httpClient, system_setting.WorkerUrl = server.Client(), ""
 	fetch.EnableSSRFProtection = false
+	monitorSetting.ChannelNotifyOnlyCritical = false
+	monitorSetting.ChannelNotifyOnEnable = true
+	monitorSetting.ChannelNotifyCooldownMinutes = 0
+	monitorSetting.ChannelNotifyGraceMinutes = 0
 	settings, err := common.Marshal(kitdto.UserSetting{NotifyType: kitdto.NotifyTypeWebhook, WebhookUrl: server.URL})
 	require.NoError(t, err)
 	root := &model.User{Username: "notification-test-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Setting: string(settings)}

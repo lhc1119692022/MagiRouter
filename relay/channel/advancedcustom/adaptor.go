@@ -441,13 +441,38 @@ func (a *Adaptor) routeURL(info *relaycommon.RelayInfo) (string, error) {
 // {model} is not replaced in it. A non-empty upstreamURL takes the place of
 // the whole address.
 func buildRouteURL(route dto.AdvancedCustomRoute, converter string, info *relaycommon.RelayInfo, upstreamPath, upstreamURL string) (string, error) {
-	routePath := applyUpstreamPathTemplate(strings.TrimSpace(route.UpstreamPath), info)
+	rawTemplate := strings.TrimSpace(route.UpstreamPath)
+	if strings.Contains(rawTemplate, advancedCustomModelPlaceholder) && info != nil {
+		if err := relaycommon.ValidateUpstreamModelForURL(info.UpstreamModelName, true); err != nil {
+			return "", err
+		}
+	}
+	routePath := applyUpstreamPathTemplate(rawTemplate, info)
 	if upstreamURL != "" {
 		routePath = upstreamURL
 	}
 	parsedURL, err := resolveUpstreamTargetURL(routePath, info)
 	if err != nil {
 		return "", err
+	}
+	if upstreamURL == "" && strings.Contains(rawTemplate, advancedCustomModelPlaceholder) {
+		baselinePath := strings.ReplaceAll(rawTemplate, advancedCustomModelPlaceholder, "model-placeholder")
+		baselineURL, baseErr := resolveUpstreamTargetURL(baselinePath, info)
+		if baseErr != nil {
+			return "", baseErr
+		}
+		if info != nil && strings.Contains(baselineURL.Host, "model-placeholder") && strings.ContainsAny(info.UpstreamModelName, "/:@") {
+			return "", errors.New("model name cannot alter upstream host")
+		}
+		if !strings.EqualFold(baselineURL.Scheme, parsedURL.Scheme) || parsedURL.User != nil {
+			return "", errors.New("model name cannot alter upstream URL origin")
+		}
+		if !strings.Contains(baselineURL.Host, "model-placeholder") && !strings.EqualFold(baselineURL.Host, parsedURL.Host) {
+			return "", errors.New("model name cannot alter upstream host")
+		}
+		if relaycommon.HasUnsafeRequestPath(parsedURL.Path) || relaycommon.HasUnsafeRequestPath(parsedURL.RawPath) || parsedURL.Fragment != "" {
+			return "", errors.New("model name cannot inject URL path or fragment")
+		}
 	}
 	if upstreamPath != "" {
 		baseURL := info.ChannelBaseUrl

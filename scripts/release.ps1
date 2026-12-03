@@ -11,7 +11,7 @@ Version format:
 
 Examples:
     .\scripts\release.ps1
-    .\scripts\release.ps1 -Image ghcr.io/lhc1119692022/magirouter -PushImage
+    .\scripts\release.ps1 -Image ghcr.io/lhc1119692022/new-api -PushImage
 #>
 [CmdletBinding()]
 param(

@@ -42,6 +42,9 @@ func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
+	if err := relaycommon.ValidateUpstreamModelForURL(info.UpstreamModelName, false); err != nil {
+		return "", err
+	}
 	method := "invoke"
 	if info.IsStream {
 		method = "sse-invoke"

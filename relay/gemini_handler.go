@@ -92,7 +92,7 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		}
 	}
 
-	resolvedMediaRelay, mediaRelayErr := resolveGeminiMediaRelayFileData(c.Request.Context(), request)
+	resolvedMediaRelay, mediaRelayErr := resolveGeminiMediaRelayFileData(c.Request.Context(), info.UserId, request)
 	if mediaRelayErr != nil {
 		return types.NewErrorWithStatusCode(mediaRelayErr, types.ErrorCodeInvalidRequest, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 	}
@@ -179,7 +179,7 @@ const maxGeminiMediaRelayInlineBytes = 32 << 20
 // resolveGeminiMediaRelayFileData rewrites fileData references pointing to our
 // own configured media relay OSS bucket into inlineData so Gemini upstreams
 // (AI Studio and Vertex AI alike) can consume images uploaded directly to OSS.
-func resolveGeminiMediaRelayFileData(ctx context.Context, request *dto.GeminiChatRequest) (bool, error) {
+func resolveGeminiMediaRelayFileData(ctx context.Context, userID int, request *dto.GeminiChatRequest) (bool, error) {
 	if request == nil || len(request.Contents) == 0 {
 		return false, nil
 	}
@@ -196,7 +196,7 @@ func resolveGeminiMediaRelayFileData(ctx context.Context, request *dto.GeminiCha
 				continue
 			}
 			objectKey, ok := service.ExtractMediaRelayObjectKeyFromPublicURL(cfg, fileData.FileUri)
-			if !ok {
+			if !ok || !service.IsUserMediaRelayObjectKey(cfg.KeyPrefix, userID, objectKey) {
 				continue
 			}
 			rawBytes, detectedMime, err := service.ReadMediaRelayObjectBytes(ctx, cfg, objectKey, maxGeminiMediaRelayInlineBytes)

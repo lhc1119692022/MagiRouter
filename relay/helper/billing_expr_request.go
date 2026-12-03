@@ -1,9 +1,11 @@
 package helper
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"math"
+	"mime"
 	"strconv"
 	"strings"
 
@@ -97,6 +99,7 @@ func ResolveVideoBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 	if len(bodyBytes) > 0 {
+		bodyBytes = canonicalizeBillingJSONBody(bodyBytes)
 		for _, path := range []string{"seconds", "duration", "parameters.seconds", "parameters.duration", "metadata.seconds", "metadata.duration"} {
 			result := ojson.GetBytes(bodyBytes, path)
 			if !result.Exists() || result.Type == ojson.Null {
@@ -199,13 +202,6 @@ func readIncomingBillingExprBody(c *gin.Context) ([]byte, error) {
 		return nil, nil
 	}
 	contentType := c.Request.Header.Get("Content-Type")
-	if isJSONContentType(contentType) {
-		storage, err := common.GetBodyStorage(c)
-		if err != nil {
-			return nil, err
-		}
-		return storage.Bytes()
-	}
 	if isMultipartContentType(contentType) {
 		form, err := common.ParseMultipartFormReusable(c)
 		if err != nil {
@@ -232,7 +228,37 @@ func readIncomingBillingExprBody(c *gin.Context) ([]byte, error) {
 		}
 		return common.Marshal(fields)
 	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := storage.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	if isJSONContentType(contentType) || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		return canonicalizeBillingJSONBody(raw), nil
+	}
 	return nil, nil
+}
+
+func canonicalizeBillingJSONBody(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return raw
+	}
+	var decoded map[string]any
+	if err := common.Unmarshal(trimmed, &decoded); err != nil || decoded == nil {
+		return raw
+	}
+	canonical, err := common.Marshal(decoded)
+	if err != nil {
+		return raw
+	}
+	return canonical
 }
 
 // CompactTaskBillingRequestBody keeps only compact control fields from a
@@ -301,8 +327,13 @@ func cloneRequestInput(src billingexpr.RequestInput) billingexpr.RequestInput {
 }
 
 func isJSONContentType(contentType string) bool {
-	contentType = strings.ToLower(strings.TrimSpace(contentType))
-	return strings.HasPrefix(contentType, "application/json")
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(contentType))
+	if err != nil {
+		lower := strings.ToLower(strings.TrimSpace(contentType))
+		return strings.HasPrefix(lower, "application/json")
+	}
+	mediaType = strings.ToLower(mediaType)
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }
 
 func isMultipartContentType(contentType string) bool {

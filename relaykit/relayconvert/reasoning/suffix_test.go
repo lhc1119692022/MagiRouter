@@ -187,6 +187,22 @@ func TestParseThinkingModifier(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestParseModelModifiersRejectsInjectionPayloads(t *testing.T) {
+	t.Parallel()
+
+	for _, payload := range []string{
+		"text-embedding-3-small@x:../../evil#",
+		"gpt-4o@thinking:on/../../admin",
+		"imagen-3@effort:high?foo=bar",
+		"gpt-4o@evil:127.0.0.1:8080/pwn#",
+		"gpt-4o@thinking:..",
+	} {
+		spec := ParseModelModifiers(payload)
+		assert.False(t, spec.HasModifiers(), payload)
+		assert.Equal(t, payload, spec.Base, payload)
+	}
+}
+
 func intPtr(v int) *int {
 	return &v
 }

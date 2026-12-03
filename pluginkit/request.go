@@ -16,6 +16,9 @@ func ValidateRequestURL(requestURL, baseURL string, allowedHosts []string) error
 	if err != nil || request.Scheme == "" || request.Host == "" {
 		return fmt.Errorf("plugin request URL must be absolute")
 	}
+	if err := validatePluginURLSafety(request); err != nil {
+		return err
+	}
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Host == "" {
 		return fmt.Errorf("channel base URL is invalid")
@@ -33,10 +36,49 @@ func ValidateServiceURL(requestURL string, hosts []string) error {
 	if err != nil || request.Scheme == "" || request.Host == "" {
 		return fmt.Errorf("plugin request URL must be absolute")
 	}
+	if err := validatePluginURLSafety(request); err != nil {
+		return err
+	}
 	if hostAllowed(request, hosts) {
 		return nil
 	}
 	return fmt.Errorf("plugin request host %q is not allowed", request.Host)
+}
+
+func validatePluginURLSafety(request *url.URL) error {
+	if !strings.EqualFold(request.Scheme, "http") && !strings.EqualFold(request.Scheme, "https") {
+		return fmt.Errorf("plugin request scheme %q is not allowed", request.Scheme)
+	}
+	if request.User != nil || request.Opaque != "" || request.Fragment != "" {
+		return fmt.Errorf("plugin request URL components are not allowed")
+	}
+	if hasPluginDotPathSegment(request.Path) || hasPluginDotPathSegment(request.RawPath) {
+		return fmt.Errorf("plugin request URL path segments are not allowed")
+	}
+	return nil
+}
+
+func hasPluginDotPathSegment(rawPath string) bool {
+	if rawPath == "" {
+		return false
+	}
+	if strings.Contains(rawPath, "\\") {
+		return true
+	}
+	lower := strings.ToLower(rawPath)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return true
+	}
+	for segment := range strings.SplitSeq(rawPath, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+		lowerSeg := strings.ToLower(segment)
+		if lowerSeg == "%2e" || lowerSeg == "%2e%2e" || lowerSeg == ".%2e" || lowerSeg == "%2e." {
+			return true
+		}
+	}
+	return false
 }
 
 func hostAllowed(request *url.URL, allowedHosts []string) bool {

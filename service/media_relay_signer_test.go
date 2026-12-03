@@ -62,3 +62,39 @@ func TestPresignS3V4Put(t *testing.T) {
 	assert.NotEmpty(t, parsed.Query().Get("X-Amz-Signature"))
 	assert.Equal(t, "https://s3.example.com/media-bucket/magicanva/media/u1/20261125/test.png", presigned.PublicURL)
 }
+
+func TestMediaRelaySecurityConstraints(t *testing.T) {
+	_, err := ValidateMediaRelayContentType("text/html")
+	assert.Error(t, err)
+	_, err = ValidateMediaRelayContentType("image/svg+xml")
+	assert.Error(t, err)
+	mimeType, err := ValidateMediaRelayContentType("image/png; charset=utf-8")
+	require.NoError(t, err)
+	assert.Equal(t, "image/png", mimeType)
+
+	assert.False(t, isSafeMediaExt(".html"))
+	assert.False(t, isSafeMediaExt(".svg"))
+	assert.True(t, isSafeMediaExt(".mp4"))
+
+	assert.True(t, IsUserMediaRelayObjectKey("magicanva/media", 42, "magicanva/media/u42/20261125/file.png"))
+	assert.False(t, IsUserMediaRelayObjectKey("magicanva/media", 42, "magicanva/media/u7/20261125/file.png"))
+	assert.False(t, IsUserMediaRelayObjectKey("magicanva/media", 42, "magicanva/media/task-artifacts/20261125/a.png"))
+
+	cfg := operation_setting.MediaRelaySetting{
+		Enabled:           true,
+		Provider:          operation_setting.MediaRelayProviderS3,
+		Endpoint:          "https://s3.example.com",
+		Region:            "auto",
+		Bucket:            "media-bucket",
+		ForcePathStyle:    true,
+		KeyPrefix:         "magicanva/media",
+		AccessKeyId:       "AKIAEXAMPLE",
+		AccessKeySecret:   "SECRETEXAMPLE",
+		PresignTTLSeconds: 600,
+	}
+	presigned, err := PresignMediaPutUploadWithSize(cfg, "magicanva/media/u1/20261125/test.png", "image/png", 1024, time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	parsed, err := url.Parse(presigned.UploadURL)
+	require.NoError(t, err)
+	assert.Equal(t, "content-length;content-type;host", parsed.Query().Get("X-Amz-SignedHeaders"))
+}

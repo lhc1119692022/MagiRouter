@@ -3,7 +3,9 @@ package service
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strings"
 
@@ -150,14 +152,27 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 }
 
 func sendEmailNotify(userEmail string, data dto.Notify) error {
-	content := data.Content
+	trimmedEmail := strings.TrimSpace(userEmail)
+	if trimmedEmail == "" || strings.ContainsAny(trimmedEmail, ";,\r\n\x00") {
+		return fmt.Errorf("invalid notification email address")
+	}
+	parsedAddr, err := mail.ParseAddress(trimmedEmail)
+	if err != nil || parsedAddr.Address != trimmedEmail {
+		return fmt.Errorf("invalid notification email address")
+	}
+	var content string
 	if data.HTMLContent != "" {
 		content = data.HTMLContent
+		for _, value := range data.Values {
+			content = strings.Replace(content, dto.ContentValueParam, fmt.Sprintf("%v", value), 1)
+		}
+	} else {
+		content = html.EscapeString(data.Content)
+		for _, value := range data.Values {
+			content = strings.Replace(content, dto.ContentValueParam, html.EscapeString(fmt.Sprintf("%v", value)), 1)
+		}
 	}
-	for _, value := range data.Values {
-		content = strings.Replace(content, dto.ContentValueParam, fmt.Sprintf("%v", value), 1)
-	}
-	return common.SendEmail(data.Title, userEmail, content)
+	return common.SendEmail(data.Title, parsedAddr.Address, content)
 }
 
 func sendBarkNotify(barkURL string, data dto.Notify) error {
@@ -175,6 +190,10 @@ func sendBarkNotify(barkURL string, data dto.Notify) error {
 	var req *http.Request
 	var resp *http.Response
 	var err error
+
+	if err := ValidateSSRFProtectedFetchURL(finalURL); err != nil {
+		return fmt.Errorf("request reject: %v", err)
+	}
 
 	if system_setting.EnableWorker() {
 		// 使用worker发送请求
@@ -198,11 +217,6 @@ func sendBarkNotify(barkURL string, data dto.Notify) error {
 			return fmt.Errorf("bark request failed with status code: %d", resp.StatusCode)
 		}
 	} else {
-		// SSRF防护：验证Bark URL（非Worker模式）
-		if err := ValidateSSRFProtectedFetchURL(finalURL); err != nil {
-			return fmt.Errorf("request reject: %v", err)
-		}
-
 		// 直接发送请求
 		req, err = http.NewRequest(http.MethodGet, finalURL, nil)
 		if err != nil {
@@ -267,6 +281,10 @@ func sendGotifyNotify(gotifyUrl string, gotifyToken string, priority int, data d
 	var req *http.Request
 	var resp *http.Response
 
+	if err := ValidateSSRFProtectedFetchURL(finalURL); err != nil {
+		return fmt.Errorf("request reject: %v", err)
+	}
+
 	if system_setting.EnableWorker() {
 		// 使用worker发送请求
 		workerReq := &WorkerRequest{
@@ -291,11 +309,6 @@ func sendGotifyNotify(gotifyUrl string, gotifyToken string, priority int, data d
 			return fmt.Errorf("gotify request failed with status code: %d", resp.StatusCode)
 		}
 	} else {
-		// SSRF防护：验证Gotify URL（非Worker模式）
-		if err := ValidateSSRFProtectedFetchURL(finalURL); err != nil {
-			return fmt.Errorf("request reject: %v", err)
-		}
-
 		// 直接发送请求
 		req, err = http.NewRequest(http.MethodPost, finalURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {

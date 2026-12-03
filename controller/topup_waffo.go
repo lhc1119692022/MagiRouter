@@ -415,6 +415,24 @@ func handleWaffoPayment(c *gin.Context, wh *core.WebhookHandler, result *core.Pa
 	LockOrder(merchantOrderId)
 	defer UnlockOrder(merchantOrderId)
 
+	if topUp := model.GetTopUpByTradeNo(merchantOrderId); topUp != nil {
+		expectedCurrency := strings.ToUpper(strings.TrimSpace(getWaffoCurrency()))
+		actualCurrency := strings.ToUpper(strings.TrimSpace(result.OrderCurrency))
+		if actualCurrency != "" && expectedCurrency != "" && actualCurrency != expectedCurrency {
+			logger.LogWarn(c.Request.Context(), common.LogText("Waffo callback currency mismatch trade_no=%s expected=%s actual=%s client_ip=%s", merchantOrderId, expectedCurrency, actualCurrency, c.ClientIP()))
+			sendWaffoWebhookResponse(c, wh, false, "currency mismatch")
+			return
+		}
+		if topUp.Money > 0 {
+			paidAmount, parseErr := strconv.ParseFloat(strings.TrimSpace(result.OrderAmount), 64)
+			if parseErr != nil || paidAmount+0.01 < topUp.Money {
+				logger.LogWarn(c.Request.Context(), common.LogText("Waffo callback amount mismatch trade_no=%s expected=%.2f actual=%q client_ip=%s", merchantOrderId, topUp.Money, result.OrderAmount, c.ClientIP()))
+				sendWaffoWebhookResponse(c, wh, false, "amount mismatch")
+				return
+			}
+		}
+	}
+
 	if err := model.RechargeWaffo(merchantOrderId, c.ClientIP()); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Waffo top-up processing failed trade_no=%s client_ip=%s error=%q", merchantOrderId, c.ClientIP(), err.Error()))
 		sendWaffoWebhookResponse(c, wh, false, err.Error())

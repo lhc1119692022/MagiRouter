@@ -126,3 +126,41 @@ func TestCompactTaskBillingRequestBodyStripsLargeFields(t *testing.T) {
 	assert.False(t, ojson.GetBytes(compacted, "image").Exists())
 	assert.False(t, ojson.GetBytes(compacted, "metadata.content").Exists())
 }
+
+func TestBillingExprReadsPlusJSONAndCanonicalizesDuplicateKeys(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("accepts plus-json content type", func(t *testing.T) {
+		body := []byte(`{"model":"sora-2","seconds":12,"resolution":"1080p"}`)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/problem+json")
+		t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+		input, err := ResolveIncomingBillingExprRequestInput(ctx, &relaycommon.RelayInfo{}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "1080p", ojson.GetBytes(input.Body, "resolution").String())
+
+		videoInput, err := ResolveVideoBillingRequestInput(ctx, &relaycommon.RelayInfo{}, input)
+		require.NoError(t, err)
+		require.NotNil(t, videoInput.VideoSeconds)
+		assert.InDelta(t, 12.0, *videoInput.VideoSeconds, 1e-9)
+	})
+
+	t.Run("duplicate keys use last key matching upstream json decode", func(t *testing.T) {
+		body := []byte(`{"model":"sora-2","seconds":1,"seconds":15,"resolution":"480p","resolution":"1080p"}`)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+		input, err := ResolveIncomingBillingExprRequestInput(ctx, &relaycommon.RelayInfo{}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "1080p", ojson.GetBytes(input.Body, "resolution").String())
+
+		videoInput, err := ResolveVideoBillingRequestInput(ctx, &relaycommon.RelayInfo{}, input)
+		require.NoError(t, err)
+		require.NotNil(t, videoInput.VideoSeconds)
+		assert.InDelta(t, 15.0, *videoInput.VideoSeconds, 1e-9)
+	})
+}

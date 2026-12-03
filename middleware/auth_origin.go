@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,12 +18,13 @@ import (
 // relay routes.
 func SessionCookieOriginGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !common.SessionCookieSecure {
+		httpsServerOrigin, hasHTTPSServerOrigin := normalizedHTTPSServerOrigin()
+		if !common.SessionCookieSecure && !hasHTTPSServerOrigin {
 			c.Next()
 			return
 		}
 		origin, ok := requestBrowserOrigin(c.Request)
-		if !ok || !isAllowedSessionOrigin(c.Request, origin) {
+		if !ok || !isAllowedSessionOrigin(c.Request, origin, httpsServerOrigin) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"success": false,
 				"code":    "AUTH_ORIGIN_FORBIDDEN",
@@ -32,6 +34,18 @@ func SessionCookieOriginGuard() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func normalizedHTTPSServerOrigin() (string, bool) {
+	raw := strings.TrimSpace(system_setting.ServerAddress)
+	if raw == "" || !strings.HasPrefix(strings.ToLower(raw), "https://") {
+		return "", false
+	}
+	origin, err := common.NormalizeOrigin(raw)
+	if err != nil || !strings.HasPrefix(origin, "https://") {
+		return "", false
+	}
+	return origin, true
 }
 
 func requestBrowserOrigin(request *http.Request) (string, bool) {
@@ -58,13 +72,16 @@ func requestBrowserOrigin(request *http.Request) (string, bool) {
 	return origin, err == nil
 }
 
-func isAllowedSessionOrigin(request *http.Request, origin string) bool {
+func isAllowedSessionOrigin(request *http.Request, origin string, httpsServerOrigin string) bool {
 	requestScheme := "http"
 	if request.TLS != nil {
 		requestScheme = "https"
 	}
 	requestOrigin, err := common.NormalizeOrigin(requestScheme + "://" + request.Host)
 	if err == nil && subtle.ConstantTimeCompare([]byte(origin), []byte(requestOrigin)) == 1 {
+		return true
+	}
+	if httpsServerOrigin != "" && subtle.ConstantTimeCompare([]byte(origin), []byte(httpsServerOrigin)) == 1 {
 		return true
 	}
 	for _, trustedOrigin := range common.SessionCookieTrustedURLs {

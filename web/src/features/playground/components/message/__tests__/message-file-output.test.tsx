@@ -49,7 +49,7 @@ describe('PlaygroundMessageContent attachments and output files', () => {
     render(
       <PlaygroundMessageContent
         actions={null}
-        alignment='end'
+        alignment='right'
         message={message}
         versionContent=''
       />
@@ -92,7 +92,7 @@ describe('PlaygroundMessageContent attachments and output files', () => {
     const view = render(
       <PlaygroundMessageContent
         actions={null}
-        alignment='start'
+        alignment='left'
         message={streamingMessage}
         versionContent={content}
       />
@@ -107,7 +107,7 @@ describe('PlaygroundMessageContent attachments and output files', () => {
     view.rerender(
       <PlaygroundMessageContent
         actions={<MessageActions message={completeMessage} alwaysVisible />}
-        alignment='start'
+        alignment='left'
         message={completeMessage}
         versionContent={content}
       />

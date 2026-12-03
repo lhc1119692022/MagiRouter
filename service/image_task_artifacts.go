@@ -126,28 +126,42 @@ func validateImageArtifactFilename(name string) bool {
 		imageArtifactSafeNamePattern.MatchString(name)
 }
 
+func normalizeSafeRasterImageMime(raw string) (string, bool) {
+	mediaType, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ";")
+	switch mediaType {
+	case "image/png":
+		return "image/png", true
+	case "image/jpeg", "image/jpg":
+		return "image/jpeg", true
+	case "image/webp":
+		return "image/webp", true
+	case "image/gif":
+		return "image/gif", true
+	default:
+		return "", false
+	}
+}
+
 func imageExtAndMime(raw []byte, hintMime string) (string, string) {
-	mimeType := strings.TrimSpace(hintMime)
-	if mimeType == "" && len(raw) > 0 {
-		detected := http.DetectContentType(raw)
-		if strings.HasPrefix(detected, "image/") {
+	mimeType, ok := normalizeSafeRasterImageMime(hintMime)
+	if !ok && len(raw) > 0 {
+		if detected, safe := normalizeSafeRasterImageMime(http.DetectContentType(raw)); safe {
 			mimeType = detected
+			ok = true
 		}
 	}
-	if mimeType == "" {
+	if !ok {
 		mimeType = "image/png"
 	}
-	switch strings.ToLower(mimeType) {
-	case "image/jpeg", "image/jpg":
+	switch mimeType {
+	case "image/jpeg":
 		return ".jpg", "image/jpeg"
 	case "image/webp":
 		return ".webp", "image/webp"
 	case "image/gif":
 		return ".gif", "image/gif"
-	case "image/svg+xml":
-		return ".svg", "image/svg+xml"
 	default:
-		return ".png", mimeType
+		return ".png", "image/png"
 	}
 }
 
@@ -162,7 +176,7 @@ func decodeBase64ImagePayload(encoded string) ([]byte, string, error) {
 		if !hasComma {
 			return nil, "", errors.New("malformed data url")
 		}
-		if mediaType, _, _ := strings.Cut(meta, ";"); strings.HasPrefix(mediaType, "image/") {
+		if mediaType, safe := normalizeSafeRasterImageMime(meta); safe {
 			hintMime = mediaType
 		}
 		trimmed = body
@@ -324,17 +338,21 @@ func ServeLocalImageArtifact(c *gin.Context, fileName, mimeType string) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(mimeType) == "" {
-		_, mimeType = imageExtAndMime(raw, "")
+	safeMime, ok := normalizeSafeRasterImageMime(mimeType)
+	if !ok {
+		_, safeMime = imageExtAndMime(raw, "")
 	}
 	c.Header("Cache-Control", "private, max-age=3600")
-	c.Header("Content-Type", mimeType)
+	c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Type", safeMime)
 	c.Header("Content-Length", strconv.Itoa(len(raw)))
 	if c.Request.Method == http.MethodHead {
 		c.Status(http.StatusOK)
 		return nil
 	}
-	c.Data(http.StatusOK, mimeType, raw)
+	c.Data(http.StatusOK, safeMime, raw)
 	return nil
 }
 

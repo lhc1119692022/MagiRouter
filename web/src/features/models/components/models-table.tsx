@@ -44,7 +44,12 @@ import { getModels, searchModels, getVendors } from '../api'
 import { DEFAULT_PAGE_SIZE } from '../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../lib'
 import { evaluateModelHealth } from '../lib/model-health'
-import type { ModelSortBy, ModelSortOrder, ModelSquareState } from '../types'
+import type {
+  Model,
+  ModelSortBy,
+  ModelSortOrder,
+  ModelSquareState,
+} from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useModelsColumns } from './models-columns'
 import { useModels } from './models-provider'

@@ -1519,6 +1519,10 @@ func UpdateUserSetting(c *gin.Context) {
 			common.ApiErrorT(c, "Webhook URL cannot be empty")
 			return
 		}
+		if !strings.HasPrefix(req.WebhookUrl, "https://") && !strings.HasPrefix(req.WebhookUrl, "http://") {
+			common.ApiErrorT(c, "URL must start with http:// or https://")
+			return
+		}
 		// 验证URL格式
 		if _, err := url.ParseRequestURI(req.WebhookUrl); err != nil {
 			common.ApiErrorT(c, "Invalid Webhook URL")
@@ -1527,12 +1531,13 @@ func UpdateUserSetting(c *gin.Context) {
 	}
 
 	// 如果是邮件类型，验证邮箱地址
-	if req.QuotaWarningType == dto.NotifyTypeEmail && req.NotificationEmail != "" {
-		// 验证邮箱格式
-		if !strings.Contains(req.NotificationEmail, "@") {
+	if req.NotificationEmail != "" {
+		normalizedEmail, emailErr := service.ValidateAccountEmail(req.NotificationEmail)
+		if emailErr != nil {
 			common.ApiErrorT(c, "Invalid email address")
 			return
 		}
+		req.NotificationEmail = normalizedEmail
 	}
 
 	// 如果是Bark类型，验证Bark URL

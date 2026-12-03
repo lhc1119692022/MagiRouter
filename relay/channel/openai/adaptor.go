@@ -130,13 +130,16 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 			apiVersion = constant.AzureDefaultAPIVersion
 		}
 		// https://learn.microsoft.com/en-us/azure/cognitive-services/openai/chatgpt-quickstart?pivots=rest-api&tabs=command-line#rest-api
+		if err := relaycommon.ValidateCleanRequestPath(info.RequestURLPath); err != nil {
+			return "", err
+		}
+		escapedAPIVersion := url.QueryEscape(apiVersion)
 		requestURL := strings.Split(info.RequestURLPath, "?")[0]
-		requestURL = fmt.Sprintf("%s?api-version=%s", requestURL, apiVersion)
+		requestURL = fmt.Sprintf("%s?api-version=%s", requestURL, escapedAPIVersion)
 		task := strings.TrimPrefix(requestURL, "/v1/")
 
-		if info.RelayFormat == types.RelayFormatClaude {
-			task = strings.TrimPrefix(task, "messages")
-			task = "chat/completions" + task
+		if info.RelayFormat == types.RelayFormatClaude || info.RelayFormat == types.RelayFormatGemini {
+			task = "chat/completions?api-version=" + escapedAPIVersion
 		}
 
 		// 特殊处理 responses API（包含 compact）
@@ -158,35 +161,72 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 				subUrl = subUrl + "/compact"
 			}
 
-			requestURL = fmt.Sprintf("%s?api-version=%s", subUrl, responsesApiVersion)
+			requestURL = fmt.Sprintf("%s?api-version=%s", subUrl, url.QueryEscape(responsesApiVersion))
 			return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, requestURL, info.ChannelType), nil
 		}
 
 		model_ := info.UpstreamModelName
+		if err := relaycommon.ValidateUpstreamModelForURL(model_, false); err != nil {
+			return "", err
+		}
 		// 2025年5月10日后创建的渠道不移除.
 		if info.ChannelCreateTime < constant.AzureNoRemoveDotTime {
 			model_ = strings.Replace(model_, ".", "", -1)
 		}
 		// https://github.com/songquanpeng/one-api/issues/67
-		requestURL = fmt.Sprintf("/openai/deployments/%s/%s", model_, task)
+		requestURL = fmt.Sprintf("/openai/deployments/%s/%s", url.PathEscape(model_), task)
 		if info.RelayMode == relayconstant.RelayModeRealtime {
-			requestURL = fmt.Sprintf("/openai/realtime?deployment=%s&api-version=%s", model_, apiVersion)
+			requestURL = fmt.Sprintf("/openai/realtime?deployment=%s&api-version=%s", url.QueryEscape(model_), escapedAPIVersion)
 		}
 		return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, requestURL, info.ChannelType), nil
 	//case constant.ChannelTypeMiniMax:
 	//	return minimax.GetRequestURL(info)
 	case constant.ChannelTypeCustom:
-		url := info.ChannelBaseUrl
-		url = strings.Replace(url, "{model}", info.UpstreamModelName, -1)
-		return url, nil
+		if err := relaycommon.ValidateUpstreamModelForURL(info.UpstreamModelName, true); err != nil {
+			return "", err
+		}
+		renderedURL := strings.ReplaceAll(info.ChannelBaseUrl, "{model}", info.UpstreamModelName)
+		if strings.Contains(info.ChannelBaseUrl, "{model}") {
+			if err := validateCustomModelURLTemplate(info.ChannelBaseUrl, renderedURL, info.UpstreamModelName); err != nil {
+				return "", err
+			}
+		}
+		return renderedURL, nil
 	default:
 		if (info.RelayFormat == types.RelayFormatClaude || info.RelayFormat == types.RelayFormatGemini) &&
 			info.RelayMode != relayconstant.RelayModeResponses &&
 			info.RelayMode != relayconstant.RelayModeResponsesCompact {
 			return fmt.Sprintf("%s/v1/chat/completions", info.ChannelBaseUrl), nil
 		}
+		if err := relaycommon.ValidateCleanRequestPath(info.RequestURLPath); err != nil {
+			return "", err
+		}
 		return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, info.RequestURLPath, info.ChannelType), nil
 	}
+}
+
+func validateCustomModelURLTemplate(templateURL string, renderedURL string, modelName string) error {
+	baseline, err := url.Parse(strings.ReplaceAll(templateURL, "{model}", "model-placeholder"))
+	if err != nil {
+		return errors.New("invalid channel base URL template")
+	}
+	if strings.Contains(baseline.Host, "model-placeholder") && strings.ContainsAny(modelName, "/:@") {
+		return errors.New("model name cannot alter upstream host")
+	}
+	rendered, err := url.Parse(renderedURL)
+	if err != nil {
+		return errors.New("invalid rendered upstream URL")
+	}
+	if !strings.EqualFold(baseline.Scheme, rendered.Scheme) || rendered.User != nil {
+		return errors.New("model name cannot alter upstream URL origin")
+	}
+	if !strings.Contains(baseline.Host, "model-placeholder") && !strings.EqualFold(baseline.Host, rendered.Host) {
+		return errors.New("model name cannot alter upstream host")
+	}
+	if relaycommon.HasUnsafeRequestPath(rendered.Path) || relaycommon.HasUnsafeRequestPath(rendered.RawPath) || rendered.Fragment != "" {
+		return errors.New("model name cannot inject URL path or fragment")
+	}
+	return nil
 }
 
 func (a *Adaptor) SetupRequestHeader(c *gin.Context, header *http.Header, info *relaycommon.RelayInfo) error {

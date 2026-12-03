@@ -201,6 +201,26 @@ func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string)
 	}, nil
 }
 
+func validateWaffoPancakePaidAmount(event *WaffoPancakeWebhookEvent, expectedMoney float64) error {
+	expectedCurrency := setting.GetWaffoPancakeCurrency()
+	actualCurrency := strings.ToUpper(strings.TrimSpace(event.Data.Currency))
+	if actualCurrency != "" && expectedCurrency != "" && actualCurrency != expectedCurrency {
+		return fmt.Errorf("waffo pancake currency mismatch: expected=%q actual=%q", expectedCurrency, actualCurrency)
+	}
+	rawAmount := strings.TrimSpace(event.Data.Amount)
+	if rawAmount == "" {
+		return fmt.Errorf("missing webhook amount")
+	}
+	paidAmount, err := strconv.ParseFloat(rawAmount, 64)
+	if err != nil || paidAmount <= 0 {
+		return fmt.Errorf("invalid webhook amount %q", rawAmount)
+	}
+	if expectedMoney > 0 && paidAmount+0.01 < expectedMoney {
+		return fmt.Errorf("waffo pancake paid amount %.2f is less than expected %.2f", paidAmount, expectedMoney)
+	}
+	return nil
+}
+
 // ResolveWaffoPancakeTradeNo maps a verified webhook event to a local TopUp
 // trade_no via OrderMerchantExternalID, and rejects buyer-identity mismatches.
 func ResolveWaffoPancakeTradeNo(event *WaffoPancakeWebhookEvent) (string, error) {
@@ -224,6 +244,9 @@ func ResolveWaffoPancakeTradeNo(event *WaffoPancakeWebhookEvent) (string, error)
 			expectedIdentity,
 			actualIdentity,
 		)
+	}
+	if err := validateWaffoPancakePaidAmount(event, topUp.Money); err != nil {
+		return "", fmt.Errorf("%w (tradeNo=%s)", err, tradeNo)
 	}
 	return tradeNo, nil
 }
@@ -251,6 +274,9 @@ func ResolveWaffoPancakeSubscriptionTradeNo(event *WaffoPancakeWebhookEvent) (st
 			expectedIdentity,
 			actualIdentity,
 		)
+	}
+	if err := validateWaffoPancakePaidAmount(event, order.Money); err != nil {
+		return "", fmt.Errorf("%w (tradeNo=%s)", err, tradeNo)
 	}
 	return tradeNo, nil
 }

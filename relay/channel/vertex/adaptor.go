@@ -188,6 +188,9 @@ func (a *Adaptor) getRequestUrl(info *relaycommon.RelayInfo, modelName, suffix s
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	suffix := ""
 	if a.RequestMode == RequestModeGemini {
+		if err := relaycommon.ValidateUpstreamModelForURL(info.UpstreamModelName, false); err != nil {
+			return "", err
+		}
 		if info.IsStream {
 			suffix = "streamGenerateContent?alt=sse"
 		} else {
@@ -207,6 +210,9 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 		model := info.UpstreamModelName
 		if v, ok := claudeModelMap[info.UpstreamModelName]; ok {
 			model = v
+		}
+		if err := relaycommon.ValidateUpstreamModelForURL(model, false); err != nil {
+			return "", err
 		}
 		return a.getRequestUrl(info, model, suffix)
 	} else if a.RequestMode == RequestModeOpenSource {

@@ -965,11 +965,11 @@ describe('Image Playground Studio', () => {
     vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: { key: 'live-stage-key' } },
     })
-    let resolveFetch: ((response: Response) => void) | null = null
+    const fetchResolvers: Array<(response: Response) => void> = []
     const gateway = vi.fn().mockImplementation(
       () =>
         new Promise<Response>((resolve) => {
-          resolveFetch = resolve
+          fetchResolvers.push(resolve)
         })
     )
     vi.stubGlobal('fetch', gateway)
@@ -1015,7 +1015,7 @@ describe('Image Playground Studio', () => {
 
     await user.click(screen.getByRole('button', { name: /^Generate/ }))
     await screen.findByTestId('pg-stage-running-overlay')
-    resolveFetch?.(
+    fetchResolvers.at(-1)?.(
       new Response(
         JSON.stringify({
           data: [{ url: 'https://cdn.example.test/lighthouse.png' }],

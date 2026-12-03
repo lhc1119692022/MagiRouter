@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,11 @@ import (
 
 func TestFetchChannelUpstreamRatios(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	fetchSetting := system_setting.GetFetchSetting()
+	oldFetchSetting := *fetchSetting
+	t.Cleanup(func() {
+		*fetchSetting = oldFetchSetting
+	})
 
 	pricingServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/pricing" {
@@ -34,7 +40,24 @@ func TestFetchChannelUpstreamRatios(t *testing.T) {
 	}))
 	defer pricingServer.Close()
 
+	t.Run("blocks private loopback address by default SSRF policy", func(t *testing.T) {
+		fetchSetting.EnableSSRFProtection = true
+		fetchSetting.AllowPrivateIp = false
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(
+			http.MethodPost,
+			"/api/channel/fetch_upstream_ratios",
+			bytes.NewBufferString(`{"type":1,"base_url":"`+pricingServer.URL+`/v1"}`),
+		)
+		ctx.Request.Header.Set("Content-Type", "application/json")
+
+		FetchChannelUpstreamRatios(ctx)
+		assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	})
+
 	t.Run("fetches and sorts upstream group ratios when base_url ends with /v1", func(t *testing.T) {
+		fetchSetting.EnableSSRFProtection = false
 		rec := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(rec)
 		ctx.Request = httptest.NewRequest(
