@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LineSparkline } from '../stat-card'
@@ -41,5 +41,79 @@ describe('LineSparkline', () => {
     )
     expect(singlePath?.getAttribute('d')).toMatch(/^M 0 18 L 160 18$/)
     expect(singleDot?.style.top).toBe('50%')
+  })
+
+  it('shows vertical guide, active point, and detail tooltip on pointer hover and keyboard navigation', () => {
+    const points = [
+      {
+        label: 'Dec 2, 2026',
+        headline: '$0.12',
+        rows: [
+          { label: 'Spend', value: '$0.12', color: '#00B894' },
+          { label: 'Requests', value: '5', color: '#2E8CFF' },
+        ],
+      },
+      {
+        label: 'Dec 3, 2026',
+        headline: '$0.48',
+        rows: [
+          { label: 'Spend', value: '$0.48', color: '#00B894' },
+          { label: 'Requests', value: '18', color: '#2E8CFF' },
+        ],
+      },
+      {
+        label: 'Dec 4, 2026',
+        headline: '$0',
+        rows: [
+          { label: 'Spend', value: '$0', color: '#00B894' },
+          { label: 'Requests', value: '0', color: '#2E8CFF' },
+        ],
+      },
+    ]
+
+    const { container, getByRole, queryByRole } = render(
+      <LineSparkline
+        values={[12, 48, 0]}
+        points={points}
+        ariaLabel='Today spend trend'
+        tone='accent-1'
+      />
+    )
+
+    const group = getByRole('group', { name: 'Today spend trend' })
+    group.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 204,
+        bottom: 34,
+        width: 204,
+        height: 34,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      }) as DOMRect
+
+    expect(queryByRole('tooltip')).toBeNull()
+
+    fireEvent.pointerMove(group, { clientX: 100 })
+    const tooltip = getByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Dec 3, 2026')
+    expect(tooltip).toHaveTextContent('$0.48')
+    expect(tooltip).toHaveTextContent('Requests')
+    expect(tooltip).toHaveTextContent('18')
+    expect(
+      container.querySelector('[data-sparkline-guide="true"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('[data-sparkline-active-dot="true"]')
+    ).not.toBeNull()
+
+    fireEvent.keyDown(group, { key: 'ArrowRight' })
+    expect(getByRole('tooltip')).toHaveTextContent('Dec 4, 2026')
+    expect(getByRole('tooltip')).toHaveTextContent('$0')
+
+    fireEvent.pointerLeave(group)
+    expect(queryByRole('tooltip')).toBeNull()
   })
 })

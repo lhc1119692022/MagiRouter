@@ -87,28 +87,28 @@ export function getBgColorClass(color?: string): string {
 }
 
 /**
- * Chart color palette - Luminous modern web SaaS palette inspired by OpenAI
- * Platform and MagiRouter coral accent. Dark ink is intentionally placed at
- * the very end (lowest priority) so primary data series never default to black.
+ * Chart color palette - MagiRouter coral-orange led modern web SaaS palette.
+ * Dark charcoal is intentionally placed at the very end (lowest priority) so
+ * primary data series never default to black.
  */
 export const CHART_COLORS = [
-  '#6E62F5', // electric indigo-violet
-  '#00B894', // luminous mint-teal
-  '#E12D75', // vibrant raspberry-rose
-  '#FA5232', // magi coral-orange
-  '#2E8CFF', // crisp azure blue
-  '#F5A623', // luminous marigold-amber
-  '#9B5CFF', // vivid orchid-purple
-  '#06B6D4', // bright electric cyan
-  '#22C57E', // fresh spring emerald
-  '#FF6B8A', // soft neon coral-pink
-  '#38BDF8', // luminous sky blue
-  '#FB8C24', // vibrant tangerine
-  '#C084FC', // digital lavender
-  '#2DD4BF', // aqua mint
-  '#84CC16', // fresh lime-chartreuse
-  '#EC4899', // hot magenta
-  '#60A5FA', // periwinkle blue
+  '#FA5428', // magi coral-orange (primary)
+  '#267BFF', // luminous azure blue
+  '#00B578', // crisp mint-emerald
+  '#F59E0B', // luminous marigold-amber
+  '#06B6D4', // electric cyan
+  '#F43F5E', // cherry rose
+  '#22C55E', // fresh emerald
+  '#38BDF8', // glacier sky blue
+  '#FB923C', // sunlit tangerine
+  '#14B8A6', // jade teal
+  '#EAB308', // sunflower gold
+  '#60A5FA', // cloud sky blue
+  '#FB7185', // warm coral-pink
+  '#84CC16', // fresh lime
+  '#0284C7', // deep ocean blue
+  '#EA580C', // blazing ember orange
+  '#6366F1', // distant indigo
   '#334155', // charcoal slate (lowest priority)
 ] as const
 

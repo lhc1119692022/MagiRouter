@@ -69,6 +69,9 @@ export type OverviewModelSummary = OverviewModelUsage & {
 
 export type OverviewTrendBucket = TrendBucket & {
   models: ReadonlyMap<string, OverviewModelUsage>
+  cacheRead: number
+  cacheCreation: number
+  officialQuota?: number
 }
 
 export const overviewModelColors = CHART_COLORS
@@ -155,6 +158,10 @@ export function buildOverviewBuckets(
       quota: 0,
       count: 0,
       token: 0,
+      cacheRead: 0,
+      cacheCreation: 0,
+      officialQuotaSum: 0,
+      hasOfficialQuota: false,
       models: new Map<string, OverviewModelUsage>(),
     })
   )
@@ -167,9 +174,22 @@ export function buildOverviewBuckets(
     const quota = Number(row.quota) || 0
     const countValue = Number(row.count) || 0
     const token = Number(row.token_used) || 0
+    const cacheRead = Number(row.cache_read_tokens) || 0
+    const cacheCreation = Number(row.cache_creation_tokens) || 0
     bucket.quota += quota
     bucket.count += countValue
     bucket.token += token
+    bucket.cacheRead += cacheRead
+    bucket.cacheCreation += cacheCreation
+    if (
+      typeof row.official_quota === 'number' &&
+      Number.isFinite(row.official_quota)
+    ) {
+      bucket.officialQuotaSum += Math.max(0, row.official_quota)
+      bucket.hasOfficialQuota = true
+    } else if (bucket.hasOfficialQuota) {
+      bucket.officialQuotaSum += Math.max(0, quota)
+    }
     const modelName = row.model_name?.trim() ?? ''
     const existing = bucket.models.get(modelName)
     if (existing) {
@@ -184,7 +204,18 @@ export function buildOverviewBuckets(
       })
     }
   }
-  return buckets
+  return buckets.map((bucket) => ({
+    startedAt: bucket.startedAt,
+    quota: bucket.quota,
+    count: bucket.count,
+    token: bucket.token,
+    cacheRead: bucket.cacheRead,
+    cacheCreation: bucket.cacheCreation,
+    officialQuota: bucket.hasOfficialQuota
+      ? bucket.officialQuotaSum
+      : undefined,
+    models: bucket.models,
+  }))
 }
 
 export function useOverviewReport() {

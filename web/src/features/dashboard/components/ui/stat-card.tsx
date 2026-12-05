@@ -17,7 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { LucideIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import {
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -36,6 +41,18 @@ export interface StatCardDetail {
   label: string
   value: string
   tone?: StatCardDetailTone
+}
+
+export interface SparklineTooltipRow {
+  label: string
+  value: string
+  color?: string
+}
+
+export interface SparklinePointDetail {
+  label: string
+  headline: string
+  rows: SparklineTooltipRow[]
 }
 
 interface StatCardProps {
@@ -220,9 +237,17 @@ function buildLineSparkline(values?: number[]) {
   const lastPoint = points.at(-1)
   if (!lastPoint) return null
   const linePath = buildMonotonePath(points, minY, maxY)
+  const coords =
+    sanitized.length === 1
+      ? [{ xPercent: 100, yPercent: (lastPoint.y / height) * 100 }]
+      : points.map((point) => ({
+          xPercent: (point.x / width) * 100,
+          yPercent: (point.y / height) * 100,
+        }))
 
   return {
     linePath,
+    coords,
     endYPercent: (lastPoint.y / height) * 100,
   }
 }
@@ -231,42 +256,193 @@ export function LineSparkline(props: {
   values?: number[]
   tone: StatCardTone
   className?: string
+  points?: SparklinePointDetail[]
+  ariaLabel?: string
 }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const sparkline = buildLineSparkline(props.values)
 
   if (!sparkline) {
     return <div className={cn('h-8', props.className)} aria-hidden='true' />
   }
 
+  const interactive =
+    Boolean(props.points?.length) &&
+    props.points?.length === sparkline.coords.length
+  const clampedIndex =
+    interactive &&
+    activeIndex !== null &&
+    activeIndex >= 0 &&
+    activeIndex < sparkline.coords.length
+      ? activeIndex
+      : null
+  const activeCoord =
+    clampedIndex !== null ? sparkline.coords[clampedIndex] : null
+  const activeDetail =
+    clampedIndex !== null && props.points ? props.points[clampedIndex] : null
+
+  const selectFromPointer = (event: PointerEvent<HTMLDivElement>) => {
+    if (!interactive) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const trackWidth = Math.max(1, rect.width - 4)
+    const ratio = Math.max(
+      0,
+      Math.min(1, (event.clientX - rect.left) / trackWidth)
+    )
+    const count = sparkline.coords.length
+    const nextIndex = count <= 1 ? 0 : Math.round(ratio * (count - 1))
+    setActiveIndex(nextIndex)
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!interactive) return
+    const last = sparkline.coords.length - 1
+    if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      setActiveIndex((current) =>
+        current === null ? 0 : Math.min(last, current + 1)
+      )
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      setActiveIndex((current) =>
+        current === null ? last : Math.max(0, current - 1)
+      )
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setActiveIndex(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setActiveIndex(last)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setActiveIndex(null)
+    }
+  }
+
+  let tooltipAlignStyle:
+    | { left?: string; right?: string; transform?: string }
+    | undefined
+  if (activeCoord) {
+    if (activeCoord.xPercent <= 24) {
+      tooltipAlignStyle = { left: '0%' }
+    } else if (activeCoord.xPercent >= 76) {
+      tooltipAlignStyle = { right: '0%' }
+    } else {
+      tooltipAlignStyle = {
+        left: `${activeCoord.xPercent}%`,
+        transform: 'translateX(-50%)',
+      }
+    }
+  }
+
   return (
     <div
       className={cn(
-        'relative h-8 overflow-visible',
+        'relative h-8 overflow-visible select-none',
+        interactive &&
+          'cursor-crosshair rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink-strong)] focus-visible:ring-offset-2',
         LINE_TONE_CLASSES[props.tone],
         props.className
       )}
-      aria-hidden='true'
+      role={interactive ? 'group' : undefined}
+      aria-label={interactive ? props.ariaLabel : undefined}
+      aria-hidden={interactive ? undefined : true}
+      tabIndex={interactive ? 0 : undefined}
+      onPointerMove={interactive ? selectFromPointer : undefined}
+      onPointerDown={interactive ? selectFromPointer : undefined}
+      onPointerLeave={interactive ? () => setActiveIndex(null) : undefined}
+      onBlur={interactive ? () => setActiveIndex(null) : undefined}
+      onKeyDown={interactive ? handleKeyDown : undefined}
     >
-      <svg
-        viewBox='0 0 160 36'
-        preserveAspectRatio='none'
-        className='block h-full w-[calc(100%-4px)] overflow-visible'
-      >
-        <path
-          d={sparkline.linePath}
-          fill='none'
-          stroke='currentColor'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-          strokeWidth='2'
-          vectorEffect='non-scaling-stroke'
+      {interactive && (
+        <span className='absolute inset-x-0 -inset-y-2' aria-hidden='true' />
+      )}
+      <div className='relative h-full w-[calc(100%-4px)]'>
+        <svg
+          viewBox='0 0 160 36'
+          preserveAspectRatio='none'
+          className='pointer-events-none block size-full overflow-visible'
+        >
+          <path
+            d={sparkline.linePath}
+            fill='none'
+            stroke='currentColor'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            strokeWidth='2'
+            vectorEffect='non-scaling-stroke'
+          />
+        </svg>
+        {activeCoord && activeDetail && (
+          <>
+            <span
+              aria-hidden='true'
+              data-sparkline-guide='true'
+              className='dash-spark-guide pointer-events-none absolute -top-2.5 w-px'
+              style={{
+                left: `${activeCoord.xPercent}%`,
+                height: `calc(${activeCoord.yPercent}% + 10px)`,
+              }}
+            />
+            <span
+              aria-hidden='true'
+              data-sparkline-active-dot='true'
+              className='pointer-events-none absolute z-10 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-[var(--spark-dot-bg,var(--card))]'
+              style={{
+                left: `${activeCoord.xPercent}%`,
+                top: `${activeCoord.yPercent}%`,
+              }}
+            />
+            <div
+              role='tooltip'
+              data-sparkline-tooltip='true'
+              className='dash-spark-tooltip pointer-events-none absolute bottom-[calc(100%+10px)] z-30'
+              style={tooltipAlignStyle}
+            >
+              <div className='dash-spark-tooltip-date'>
+                {activeDetail.label}
+              </div>
+              <div className='dash-spark-tooltip-head tabular-nums'>
+                {activeDetail.headline}
+              </div>
+              {activeDetail.rows.length > 0 && (
+                <div className='dash-spark-tooltip-rows'>
+                  {activeDetail.rows.map((row) => (
+                    <div
+                      key={row.label}
+                      className='dash-spark-tooltip-row tabular-nums'
+                    >
+                      <span className='dash-spark-tooltip-row-label'>
+                        <span
+                          className='dash-spark-tooltip-swatch'
+                          aria-hidden='true'
+                          style={{
+                            backgroundColor: row.color ?? 'currentColor',
+                          }}
+                        />
+                        <span>{row.label}</span>
+                      </span>
+                      <span className='dash-spark-tooltip-row-val'>
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+        <span
+          data-sparkline-dot='true'
+          className={cn(
+            'pointer-events-none absolute right-0 size-2 translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current bg-[var(--spark-dot-bg,var(--card))]',
+            activeCoord &&
+              clampedIndex === sparkline.coords.length - 1 &&
+              'opacity-0'
+          )}
+          style={{ top: `${sparkline.endYPercent}%` }}
         />
-      </svg>
-      <span
-        data-sparkline-dot='true'
-        className='pointer-events-none absolute right-0 size-2 -translate-y-1/2 rounded-full border-2 border-current bg-[var(--spark-dot-bg,var(--card))]'
-        style={{ top: `${sparkline.endYPercent}%` }}
-      />
+      </div>
     </div>
   )
 }

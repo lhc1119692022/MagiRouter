@@ -23,11 +23,13 @@ import { useTranslation } from 'react-i18next'
 
 import { getUserQuotaDates } from '@/features/dashboard/api'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatQuotedAmount } from '@/lib/currency'
 import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { LineSparkline } from '../ui/stat-card'
+import { LineSparkline, type SparklinePointDetail } from '../ui/stat-card'
 import { BalanceCard } from './balance-card'
 import { RouteLinesPanel } from './route-lines-panel'
 import type { OverviewReport } from './use-overview-report'
@@ -39,6 +41,9 @@ export function SummaryCards(props: {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const user = useAuthStore((state) => state.auth.user)
+  const quotaPerUnit = useSystemConfigStore(
+    (state) => state.config.currency.quotaPerUnit || 500000
+  )
   const report = props.report
   const recentWindow = useMemo(() => {
     const end = Math.floor(Date.now() / 1000)
@@ -72,11 +77,115 @@ export function SummaryCards(props: {
     const periodSpend = spent.reduce((total, value) => total + value, 0)
     const periodRequests = requests.reduce((total, value) => total + value, 0)
     const periodTokens = tokens.reduce((total, value) => total + value, 0)
+    const hasCacheRead = report.buckets.some((bucket) => bucket.cacheRead > 0)
     let cumulative = (user?.used_quota ?? 0) - periodSpend
     const history = spent.map((value) => {
       cumulative += value
       return Math.max(0, cumulative)
     })
+
+    let dateTimeOptions: Intl.DateTimeFormatOptions = {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }
+    if (report.range === 'today') {
+      dateTimeOptions = {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }
+    } else if (report.range === 'all') {
+      dateTimeOptions = { year: 'numeric', month: 'short' }
+    }
+    const dateTimeFormat = new Intl.DateTimeFormat(locale, dateTimeOptions)
+    const formatBucketTime = (timestamp: number) =>
+      dateTimeFormat.format(timestamp * 1000)
+
+    const spendPoints: SparklinePointDetail[] = report.buckets.map((bucket) => {
+      const rows: SparklinePointDetail['rows'] = [
+        {
+          label: t('Spend'),
+          value: formatQuota(bucket.quota),
+          color: 'var(--overview-accent-1)',
+        },
+        {
+          label: t('Requests'),
+          value: formatNumber(bucket.count, locale),
+          color: 'var(--overview-accent-2)',
+        },
+      ]
+      if (bucket.officialQuota != null && bucket.officialQuota > bucket.quota) {
+        rows.push({
+          label: t('Standard'),
+          value: formatQuotedAmount(
+            bucket.officialQuota / quotaPerUnit,
+            'USD',
+            {
+              locale,
+              digitsLarge: 2,
+              digitsSmall: 4,
+              abbreviate: true,
+            }
+          ),
+          color: 'var(--ink-subtle)',
+        })
+      }
+      return {
+        label: formatBucketTime(bucket.startedAt),
+        headline: formatQuota(bucket.quota),
+        rows,
+      }
+    })
+
+    const lifetimePoints: SparklinePointDetail[] = report.buckets.map(
+      (bucket, index) => ({
+        label: formatBucketTime(bucket.startedAt),
+        headline: formatQuota(history[index] ?? 0),
+        rows: [
+          {
+            label: t('Cumulative'),
+            value: formatQuota(history[index] ?? 0),
+            color: 'var(--overview-accent-2)',
+          },
+          {
+            label: t('Period added'),
+            value: `+${formatQuota(bucket.quota)}`,
+            color: 'var(--overview-accent-1)',
+          },
+        ],
+      })
+    )
+
+    const tokenPoints: SparklinePointDetail[] = report.buckets.map((bucket) => {
+      const rows: SparklinePointDetail['rows'] = [
+        {
+          label: t('Tokens'),
+          value: formatNumber(bucket.token, locale),
+          color: 'var(--overview-accent-3)',
+        },
+        {
+          label: t('Requests'),
+          value: formatNumber(bucket.count, locale),
+          color: 'var(--overview-accent-1)',
+        },
+      ]
+      if (hasCacheRead) {
+        rows.push({
+          label: t('Cache Read'),
+          value: formatCompactNumber(bucket.cacheRead, locale),
+          color: 'var(--overview-accent-2)',
+        })
+      }
+      return {
+        label: formatBucketTime(bucket.startedAt),
+        headline: `${formatCompactNumber(bucket.token, locale)} ${t('Tokens')}`,
+        rows,
+      }
+    })
+
     return {
       periodSpend,
       periodRequests,
@@ -84,8 +193,11 @@ export function SummaryCards(props: {
       history,
       spent,
       tokens,
+      spendPoints,
+      lifetimePoints,
+      tokenPoints,
     }
-  }, [report.buckets, user?.used_quota])
+  }, [locale, quotaPerUnit, report.buckets, report.range, t, user?.used_quota])
   const cards = [
     {
       key: 'spend',
@@ -95,6 +207,7 @@ export function SummaryCards(props: {
       valueTitle: undefined as string | undefined,
       sub: t('Total consumed quota'),
       series: summary.spent,
+      points: summary.spendPoints,
       tone: 'accent-1',
     },
     {
@@ -105,6 +218,7 @@ export function SummaryCards(props: {
       valueTitle: undefined as string | undefined,
       sub: t('Total consumed'),
       series: user?.used_quota == null ? [] : summary.history,
+      points: user?.used_quota == null ? [] : summary.lifetimePoints,
       tone: 'accent-2',
     },
     {
@@ -119,6 +233,7 @@ export function SummaryCards(props: {
         : undefined,
       sub: `${t('Requests')}: ${report.query.isSuccess ? formatNumber(summary.periodRequests, locale) : '—'}`,
       series: summary.tokens,
+      points: summary.tokenPoints,
       tone: 'accent-3',
     },
   ] as const
@@ -145,6 +260,8 @@ export function SummaryCards(props: {
               <div className='dash-spark-wrap'>
                 <LineSparkline
                   values={card.series}
+                  points={card.points}
+                  ariaLabel={card.label}
                   tone={card.tone}
                   className='h-full rounded-none'
                 />

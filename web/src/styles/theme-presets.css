@@ -324,11 +324,11 @@ For commercial licensing, please contact support@quantumnous.com
   --input: oklch(0.82 0 0);
   --ring: oklch(0.22 0 0);
 
-  --chart-1: #5b50e8;
-  --chart-2: #00a884;
-  --chart-3: #d8276d;
-  --chart-4: #e86c1c;
-  --chart-5: #2578f0;
+  --chart-1: #e8481d;
+  --chart-2: #1d6ee8;
+  --chart-3: #009e68;
+  --chart-4: #d98206;
+  --chart-5: #089bb5;
 
   --sidebar: oklch(0.96 0 0);
   --sidebar-foreground: oklch(0.15 0 0);
@@ -384,11 +384,11 @@ For commercial licensing, please contact support@quantumnous.com
   --input: oklch(1 0 0 / 24%);
   --ring: oklch(0.94 0 0);
 
-  --chart-1: #8478ff;
-  --chart-2: #14d4ae;
-  --chart-3: #f25593;
-  --chart-4: #ff8c42;
-  --chart-5: #56a3ff;
+  --chart-1: #ff6e48;
+  --chart-2: #4d94ff;
+  --chart-3: #14d493;
+  --chart-4: #fbbf24;
+  --chart-5: #22d3ee;
 
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.97 0 0);

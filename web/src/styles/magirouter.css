@@ -105,14 +105,14 @@ body[data-theme-preset='default'],
   --mr-code-muted: #71717a;
 
   /* Luminous web SaaS chart tokens (black/ink kept at lowest priority) */
-  --chart-1: #6e62f5;
-  --chart-2: #00b894;
-  --chart-3: #e12d75;
-  --chart-4: #fa5232;
-  --chart-5: #2e8cff;
-  --overview-accent-1: #00b894;
-  --overview-accent-2: #6e62f5;
-  --overview-accent-3: #e12d75;
+  --chart-1: #fa5428;
+  --chart-2: #267bff;
+  --chart-3: #00b578;
+  --chart-4: #f59e0b;
+  --chart-5: #06b6d4;
+  --overview-accent-1: #fa5428;
+  --overview-accent-2: #f59e0b;
+  --overview-accent-3: #267bff;
 }
 
 .magi-public {
@@ -189,14 +189,14 @@ body[data-current-page='console'] .site-header {
   --sidebar-ring: #fdfcfc;
   --table-row: #141210;
 
-  --chart-1: #8478ff;
-  --chart-2: #14d4ae;
-  --chart-3: #f25593;
-  --chart-4: #ff6b4a;
-  --chart-5: #56a3ff;
-  --overview-accent-1: #14d4ae;
-  --overview-accent-2: #8478ff;
-  --overview-accent-3: #f25593;
+  --chart-1: #ff6e48;
+  --chart-2: #4d94ff;
+  --chart-3: #14d493;
+  --chart-4: #fbbf24;
+  --chart-5: #22d3ee;
+  --overview-accent-1: #ff6e48;
+  --overview-accent-2: #fbbf24;
+  --overview-accent-3: #4d94ff;
   --table-header: #1c1917;
   --table-header-hover: #24201d;
   --mr-code-bg: #141416;

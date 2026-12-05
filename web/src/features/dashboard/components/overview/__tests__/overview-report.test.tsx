@@ -194,7 +194,8 @@ it('still reads recorded spending with data export disabled, sharing one persona
     name: /configured-model/,
   })
   expect(configured).toHaveAttribute('href', '/pricing/configured-model')
-  expect(configured).toHaveTextContent('50%')
+  expect(configured).toHaveTextContent('$1')
+  expect(configured).not.toHaveTextContent('%')
   expect(models.queryByRole('link', { name: /retired-model/ })).toBeNull()
   expect(await vendors.findByText('Assigned vendor')).toBeVisible()
   expect(vendors.getByText('Unassigned vendor')).toBeVisible()
@@ -220,7 +221,7 @@ it('still reads recorded spending with data export disabled, sharing one persona
     })
   ).toBeVisible()
   expect(
-    await screen.findByRole('link', { name: /configured-model.*67%/ })
+    await screen.findByRole('link', { name: /configured-model.*\$2/ })
   ).toBeVisible()
   expect(received).toHaveLength(4)
   expect(received[3].start_timestamp).toBe(0)
@@ -502,12 +503,11 @@ it('renders a 24-hour axis for today with stacked per-model bars and interactive
     { created_at: 1, model_name: 'm13', quota: 1, count: 1, token_used: 10 },
   ])
   expect(new Set(summaries.map((item) => item.color)).size).toBe(13)
-  expect(summaries[0].color).not.toBe('var(--ink-strong)')
-  expect(summaries[0].color.toLowerCase()).not.toBe('#000000')
+  expect(summaries[0].color).toBe('#FA5428')
   expect(overviewModelColors.at(-1)).toBe('#334155')
 })
 
-it('places model spending share before the trend chart and enriches it with requests, tokens, and official standard price', async () => {
+it('places model spending share before the trend chart and enriches it with aligned requests, tokens, and Standard price', async () => {
   await loadReport()
   const modelShare = await screen.findByRole('region', {
     name: 'Model spending share',
@@ -523,11 +523,13 @@ it('places model spending share before the trend chart and enriches it with requ
   ).toBe(true)
 
   const share = within(modelShare)
-  expect(await share.findByText(/Official standard\s+\$4\b/)).toBeVisible()
+  expect(await share.findByText(/Standard\s+\$4\b/)).toBeVisible()
+  expect(share.queryByText(/Official standard/)).not.toBeInTheDocument()
   const configuredLink = await share.findByRole('link', {
     name: /configured-model/,
   })
   expect(configuredLink).toHaveTextContent('3 requests')
-  expect(configuredLink).toHaveTextContent('100 Tokens')
-  expect(configuredLink).toHaveTextContent(/Official\s+\$2\b/)
+  expect(configuredLink).toHaveTextContent('100')
+  expect(configuredLink).toHaveTextContent('$2')
+  expect(configuredLink).not.toHaveTextContent('%')
 })

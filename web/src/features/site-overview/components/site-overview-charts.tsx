@@ -150,7 +150,7 @@ export function SiteOverviewCharts(props: SiteOverviewChartsProps) {
             point: { style: { size: 3.5 } },
           },
         ],
-        color: ['#6E62F5', '#00B894'],
+        color: ['#FA5428', '#267BFF'],
         axes: [
           { orient: 'bottom', type: 'band', label: { autoHide: true } },
           {
@@ -261,7 +261,7 @@ export function SiteOverviewCharts(props: SiteOverviewChartsProps) {
           point: { style: { size: 3 } },
         },
       ],
-      color: ['#FA5232', '#6E62F5', '#00B894'],
+      color: ['#FA5428', '#267BFF', '#00B578'],
       axes: [
         { orient: 'bottom', type: 'band', label: { autoHide: true } },
         {
@@ -370,7 +370,7 @@ export function SiteOverviewCharts(props: SiteOverviewChartsProps) {
             point: { style: { size: 3.5 } },
           },
         ],
-        color: ['#00B894', '#E12D75', '#6E62F5'],
+        color: ['#00B578', '#F43F5E', '#FA5428'],
         axes: [
           { orient: 'bottom', type: 'band', label: { autoHide: true } },
           {
@@ -417,7 +417,7 @@ export function SiteOverviewCharts(props: SiteOverviewChartsProps) {
       xField: 'bucket',
       yField: 'value',
       seriesField: 'series',
-      color: ['#6E62F5'],
+      color: ['#FA5428'],
       line: { style: { lineWidth: 2.2 } },
       area: { style: { fillOpacity: 0.14 } },
       point: { style: { size: 3.5 } },
