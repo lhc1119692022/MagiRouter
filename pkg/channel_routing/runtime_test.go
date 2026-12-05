@@ -66,14 +66,14 @@ func TestSoftDemotionAndRecovery(t *testing.T) {
 	peerMedian := PeerMedianTtftMs([]int{10, 20})
 	require.Equal(t, int64(800), peerMedian)
 
-	// Three consecutive slow attempts (>3x peer median and >=5000ms) trigger soft demotion.
+	// Consecutive slow but successful attempts record latency telemetry without soft-demoting the channel.
 	for range 3 {
 		RecordAttempt(20, AttemptSample{TtftMs: 9000, LatencyMs: 9500, Success: true, PeerMedianMs: peerMedian})
 	}
 
 	snap, ok := GetSnapshot(20)
 	require.True(t, ok)
-	assert.True(t, snap.SoftDemoted)
+	assert.False(t, snap.SoftDemoted)
 	assert.Equal(t, int64(9000), snap.P50TtftMs)
 	assert.Equal(t, int64(9000), snap.P95TtftMs)
 
@@ -81,13 +81,20 @@ func TestSoftDemotionAndRecovery(t *testing.T) {
 		{ChannelID: 10, Weight: 100},
 		{ChannelID: 20, Weight: 100},
 	}
-	// Normal traffic avoids soft-demoted channel.
+	// Equal-priority P2C comparison still favors the faster peer without demoting the slow channel.
 	assert.Equal(t, 0, selectCandidateWithRNG(candidates, func(n int) int { return 0 }, func() float64 { return 0.50 }))
-	// Exploration branch (<0.05) still probes the demoted channel.
+
+	// Consecutive failures soft-demote the channel; exploration still probes it and a success clears demotion.
+	for range 3 {
+		RecordAttempt(20, AttemptSample{TtftMs: 0, LatencyMs: 2500, Success: false, PeerMedianMs: peerMedian})
+	}
+	snap, ok = GetSnapshot(20)
+	require.True(t, ok)
+	assert.True(t, snap.SoftDemoted)
+	assert.Equal(t, 0, selectCandidateWithRNG(candidates, func(n int) int { return 0 }, func() float64 { return 0.50 }))
 	assert.Equal(t, 1, selectCandidateWithRNG(candidates, func(n int) int { return 0 }, func() float64 { return 0.01 }))
 
-	// Fast recovery attempt immediately clears soft demotion.
-	RecordAttempt(20, AttemptSample{TtftMs: 900, LatencyMs: 1100, Success: true, PeerMedianMs: peerMedian})
+	RecordAttempt(20, AttemptSample{TtftMs: 18000, LatencyMs: 19000, Success: true, PeerMedianMs: peerMedian})
 	snap, ok = GetSnapshot(20)
 	require.True(t, ok)
 	assert.False(t, snap.SoftDemoted)

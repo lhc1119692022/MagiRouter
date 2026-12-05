@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { LucideIcon } from 'lucide-react'
-import { useId, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -105,44 +105,125 @@ function normalizeSparkline(values?: number[]): SparklineBucket[] {
   }))
 }
 
+interface SparklinePoint {
+  x: number
+  y: number
+}
+
+function formatCoord(value: number): string {
+  return Number(value.toFixed(2)).toString()
+}
+
+function buildMonotonePath(
+  points: SparklinePoint[],
+  minY: number,
+  maxY: number
+): string {
+  const count = points.length
+  if (count === 0) return ''
+  if (count === 1) {
+    return `M ${formatCoord(points[0].x)} ${formatCoord(points[0].y)}`
+  }
+  if (count === 2) {
+    return `M ${formatCoord(points[0].x)} ${formatCoord(points[0].y)} L ${formatCoord(points[1].x)} ${formatCoord(points[1].y)}`
+  }
+
+  const deltas: number[] = []
+  const widths: number[] = []
+  for (let index = 0; index < count - 1; index++) {
+    const dx = points[index + 1].x - points[index].x
+    widths.push(dx)
+    deltas.push(dx > 0 ? (points[index + 1].y - points[index].y) / dx : 0)
+  }
+
+  const tangents = Array.from({ length: count }, () => 0)
+  tangents[0] = deltas[0]
+  tangents[count - 1] = deltas[count - 2]
+  for (let index = 1; index < count - 1; index++) {
+    const prev = deltas[index - 1]
+    const next = deltas[index]
+    if (prev * next <= 0) {
+      tangents[index] = 0
+    } else {
+      tangents[index] = (prev + next) / 2
+    }
+  }
+
+  for (let index = 0; index < count - 1; index++) {
+    const delta = deltas[index]
+    if (delta === 0) {
+      tangents[index] = 0
+      tangents[index + 1] = 0
+      continue
+    }
+    const alpha = tangents[index] / delta
+    const beta = tangents[index + 1] / delta
+    const sumSq = alpha * alpha + beta * beta
+    if (sumSq > 9) {
+      const scale = 3 / Math.sqrt(sumSq)
+      tangents[index] = scale * alpha * delta
+      tangents[index + 1] = scale * beta * delta
+    }
+  }
+
+  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y))
+  const segments = [`M ${formatCoord(points[0].x)} ${formatCoord(points[0].y)}`]
+  for (let index = 0; index < count - 1; index++) {
+    const start = points[index]
+    const end = points[index + 1]
+    const step = widths[index] / 3
+    const cp1x = start.x + step
+    const cp1y = clampY(start.y + tangents[index] * step)
+    const cp2x = end.x - step
+    const cp2y = clampY(end.y - tangents[index + 1] * step)
+    segments.push(
+      `C ${formatCoord(cp1x)} ${formatCoord(cp1y)}, ${formatCoord(cp2x)} ${formatCoord(cp2y)}, ${formatCoord(end.x)} ${formatCoord(end.y)}`
+    )
+  }
+  return segments.join(' ')
+}
+
 function buildLineSparkline(values?: number[]) {
   if (!values?.length) return null
 
   const sanitized = values.map((value) => Math.max(0, Number(value) || 0))
   const width = 160
   const height = 36
-  const padding = 3
+  const paddingY = 6
+  const minY = paddingY
+  const maxY = height - paddingY
   const max = Math.max(...sanitized)
   const min = Math.min(...sanitized)
   const range = max - min
 
-  const points = sanitized.map((value, index) => {
-    const x =
-      sanitized.length === 1
-        ? width / 2
-        : (index / (sanitized.length - 1)) * width
-    let normalized = 0
-    if (range > 0) {
-      normalized = (value - min) / range
-    } else if (max > 0) {
-      normalized = 0.5
-    }
-    const y = height - padding - normalized * (height - padding * 2)
+  const points: SparklinePoint[] =
+    sanitized.length === 1
+      ? (() => {
+          const y = max > 0 ? height / 2 : maxY
+          return [
+            { x: 0, y },
+            { x: width, y },
+          ]
+        })()
+      : sanitized.map((value, index) => {
+          const x = (index / (sanitized.length - 1)) * width
+          let normalized = 0
+          if (range > 0) {
+            normalized = (value - min) / range
+          } else if (max > 0) {
+            normalized = 0.5
+          }
+          const y = maxY - normalized * (maxY - minY)
+          return { x, y }
+        })
 
-    return { x, y }
-  })
-
-  const linePath = points
-    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
-    .join(' ')
-  const firstPoint = points.at(0)
   const lastPoint = points.at(-1)
-  if (!firstPoint || !lastPoint) return null
-  const areaPath = `${linePath} L ${lastPoint.x} ${height} L ${firstPoint.x} ${height} Z`
+  if (!lastPoint) return null
+  const linePath = buildMonotonePath(points, minY, maxY)
 
   return {
-    areaPath,
     linePath,
+    endYPercent: (lastPoint.y / height) * 100,
   }
 }
 
@@ -151,18 +232,16 @@ export function LineSparkline(props: {
   tone: StatCardTone
   className?: string
 }) {
-  const rawGradientId = useId()
-  const gradientId = `stat-card-line-${rawGradientId.replaceAll(':', '')}`
-  const paths = buildLineSparkline(props.values)
+  const sparkline = buildLineSparkline(props.values)
 
-  if (!paths) {
+  if (!sparkline) {
     return <div className={cn('h-8', props.className)} aria-hidden='true' />
   }
 
   return (
     <div
       className={cn(
-        'relative h-8 overflow-hidden rounded-lg',
+        'relative h-8 overflow-visible',
         LINE_TONE_CLASSES[props.tone],
         props.className
       )}
@@ -171,25 +250,23 @@ export function LineSparkline(props: {
       <svg
         viewBox='0 0 160 36'
         preserveAspectRatio='none'
-        className='size-full'
+        className='block h-full w-[calc(100%-4px)] overflow-visible'
       >
-        <defs>
-          <linearGradient id={gradientId} x1='0' x2='0' y1='0' y2='1'>
-            <stop offset='0%' stopColor='currentColor' stopOpacity='0.24' />
-            <stop offset='100%' stopColor='currentColor' stopOpacity='0' />
-          </linearGradient>
-        </defs>
-        <path d={paths.areaPath} fill={`url(#${gradientId})`} />
         <path
-          d={paths.linePath}
+          d={sparkline.linePath}
           fill='none'
           stroke='currentColor'
           strokeLinecap='round'
           strokeLinejoin='round'
-          strokeWidth='2.25'
+          strokeWidth='2'
           vectorEffect='non-scaling-stroke'
         />
       </svg>
+      <span
+        data-sparkline-dot='true'
+        className='pointer-events-none absolute right-0 size-2 -translate-y-1/2 rounded-full border-2 border-current bg-[var(--spark-dot-bg,var(--card))]'
+        style={{ top: `${sparkline.endYPercent}%` }}
+      />
     </div>
   )
 }

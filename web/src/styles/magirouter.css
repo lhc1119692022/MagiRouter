@@ -103,6 +103,16 @@ body[data-theme-preset='default'],
   --mr-code-divider: #ececef;
   --mr-code-ink: #18181b;
   --mr-code-muted: #71717a;
+
+  /* Luminous web SaaS chart tokens (black/ink kept at lowest priority) */
+  --chart-1: #6e62f5;
+  --chart-2: #00b894;
+  --chart-3: #e12d75;
+  --chart-4: #fa5232;
+  --chart-5: #2e8cff;
+  --overview-accent-1: #00b894;
+  --overview-accent-2: #6e62f5;
+  --overview-accent-3: #e12d75;
 }
 
 .magi-public {
@@ -178,6 +188,15 @@ body[data-current-page='console'] .site-header {
   --sidebar-border: rgba(255, 255, 255, 0.09);
   --sidebar-ring: #fdfcfc;
   --table-row: #141210;
+
+  --chart-1: #8478ff;
+  --chart-2: #14d4ae;
+  --chart-3: #f25593;
+  --chart-4: #ff6b4a;
+  --chart-5: #56a3ff;
+  --overview-accent-1: #14d4ae;
+  --overview-accent-2: #8478ff;
+  --overview-accent-3: #f25593;
   --table-header: #1c1917;
   --table-header-hover: #24201d;
   --mr-code-bg: #141416;

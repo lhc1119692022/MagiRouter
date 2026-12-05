@@ -84,7 +84,9 @@ const (
 	DefaultLLMProbeIntervalMinutes             = 60
 	MinLLMProbeIntervalMinutes                 = 60
 	MaxLLMProbeIntervalMinutes                 = 10080
-	DefaultLLMQualityFrequency                 = "every_3_days"
+	LLMQualityFrequencyEvery3Days              = "every_3_days"
+	LLMQualityFrequencyWeekly                  = "weekly"
+	DefaultLLMQualityFrequency                 = LLMQualityFrequencyWeekly
 	DefaultLLMQualitySamplePercent             = 10
 	MinLLMQualitySamplePercent                 = 1
 	MaxLLMQualitySamplePercent                 = 100
@@ -191,16 +193,20 @@ func ValidateLLMProbeIntervalMinutes(value string) error {
 }
 
 func NormalizeLLMQualityFrequency(value string) string {
-	_ = value
-	return DefaultLLMQualityFrequency
+	switch strings.TrimSpace(value) {
+	case LLMQualityFrequencyWeekly, LLMQualityFrequencyEvery3Days:
+		return strings.TrimSpace(value)
+	default:
+		return DefaultLLMQualityFrequency
+	}
 }
 
 func ValidateLLMQualityFrequency(value string) error {
 	switch strings.TrimSpace(value) {
-	case DefaultLLMQualityFrequency, "daily", "weekly":
+	case LLMQualityFrequencyWeekly, LLMQualityFrequencyEvery3Days, "daily":
 		return nil
 	default:
-		return fmt.Errorf("LLM quality report frequency must be %s", DefaultLLMQualityFrequency)
+		return fmt.Errorf("LLM quality report frequency must be %s or %s", LLMQualityFrequencyWeekly, LLMQualityFrequencyEvery3Days)
 	}
 }
 

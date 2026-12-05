@@ -15,14 +15,7 @@ const (
 	errRateAlpha                  = 0.25
 	staleTelemetryWindow          = 15 * time.Minute
 	recentSampleRingSize          = 32
-	minSamplesForSlowRatio        = 3
-	slowAbsoluteFloorMs           = 5000
-	slowHardCeilingMs             = 15000
-	slowPeerRatioThreshold        = 3.0
-	slowConsecutiveThreshold      = 3
 	failureConsecutiveThreshold   = 3
-	baseSoftDemoteCooldown        = 30 * time.Second
-	maxSoftDemoteCooldown         = 5 * time.Minute
 	baseFailureSoftDemoteCooldown = 60 * time.Second
 	maxFailureSoftDemoteCooldown  = 10 * time.Minute
 	explorationProbability        = 0.05
@@ -85,9 +78,6 @@ type channelState struct {
 	ring                [recentSampleRingSize]int64
 	ringLen             int
 	ringNext            int
-	consecutiveSlow     int
-	slowDemoteStreak    int
-	slowDemotedUntil    time.Time
 	consecutiveFailures int
 	failureDemoteStreak int
 	failureDemotedUntil time.Time
@@ -96,10 +86,7 @@ type channelState struct {
 }
 
 func (s *channelState) effectiveSoftDemotedUntilLocked() time.Time {
-	if s.failureDemotedUntil.After(s.slowDemotedUntil) {
-		return s.failureDemotedUntil
-	}
-	return s.slowDemotedUntil
+	return s.failureDemotedUntil
 }
 
 func (s *channelState) storeTelemetryLocked() {
@@ -202,9 +189,6 @@ func RecordAttempt(channelID int, sample AttemptSample) {
 		state.ewmaErrRate = 0
 		state.ringLen = 0
 		state.ringNext = 0
-		state.consecutiveSlow = 0
-		state.slowDemoteStreak = 0
-		state.slowDemotedUntil = time.Time{}
 		state.consecutiveFailures = 0
 		state.failureDemoteStreak = 0
 		state.failureDemotedUntil = time.Time{}
@@ -242,12 +226,6 @@ func RecordAttempt(channelID int, sample AttemptSample) {
 	state.sampleCount++
 	state.lastUpdated = now
 
-	slowRelative := !sample.SkipLatencyDemotion &&
-		sample.PeerMedianMs > 0 &&
-		observedMs >= slowAbsoluteFloorMs &&
-		float64(observedMs) >= float64(sample.PeerMedianMs)*slowPeerRatioThreshold
-	slowAbsolute := !sample.SkipLatencyDemotion && observedMs >= slowHardCeilingMs
-
 	if !sample.Success {
 		if sample.IsTimeout {
 			state.consecutiveFailures += 2
@@ -264,38 +242,9 @@ func RecordAttempt(channelID int, sample AttemptSample) {
 		state.consecutiveFailures = 0
 		state.failureDemoteStreak = 0
 		state.failureDemotedUntil = time.Time{}
-
-		switch {
-		case slowRelative || slowAbsolute:
-			state.consecutiveSlow++
-			if state.consecutiveSlow >= slowConsecutiveThreshold {
-				applySoftDemotionLocked(state, now)
-			}
-		case sample.SkipLatencyDemotion:
-			state.consecutiveSlow = 0
-			state.slowDemoteStreak = 0
-			state.slowDemotedUntil = time.Time{}
-		default:
-			isFastRecovery := observedMs == 0 ||
-				(observedMs < slowAbsoluteFloorMs && (sample.PeerMedianMs <= 0 || float64(observedMs) < float64(sample.PeerMedianMs)*2.0))
-			if isFastRecovery {
-				state.consecutiveSlow = 0
-				state.slowDemoteStreak = 0
-				state.slowDemotedUntil = time.Time{}
-			} else if state.consecutiveSlow > 0 {
-				state.consecutiveSlow--
-			}
-		}
 	}
 
 	state.storeTelemetryLocked()
-}
-
-func applySoftDemotionLocked(state *channelState, now time.Time) {
-	state.slowDemoteStreak++
-	shift := min(state.slowDemoteStreak-1, 4)
-	cooldown := min(baseSoftDemoteCooldown<<shift, maxSoftDemoteCooldown)
-	state.slowDemotedUntil = now.Add(cooldown)
 }
 
 // MarkPendingDisable isolates channelID from routing for ttl while an
@@ -338,9 +287,6 @@ func ClearSoftDemotion(channelID int) {
 		return
 	}
 	state.mu.Lock()
-	state.consecutiveSlow = 0
-	state.slowDemoteStreak = 0
-	state.slowDemotedUntil = time.Time{}
 	state.consecutiveFailures = 0
 	state.failureDemoteStreak = 0
 	state.failureDemotedUntil = time.Time{}
@@ -568,11 +514,7 @@ func selectCandidateWithRNG(
 		if view.pendingDisable {
 			continue
 		}
-		ratioSlow := peerMedianMs > 0 &&
-			view.sampleCount >= minSamplesForSlowRatio &&
-			view.ewmaMs >= slowAbsoluteFloorMs &&
-			view.ewmaMs >= peerMedianMs*slowPeerRatioThreshold
-		if view.softDemoted || ratioSlow {
+		if view.softDemoted {
 			demoted = append(demoted, view)
 		} else {
 			preferred = append(preferred, view)

@@ -446,3 +446,32 @@ func TestSetupApiRequestHeaderDisableImageStream(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupApiRequestHeader_PropagatesChannelTestClientHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-4-neon:generateContent", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("User-Agent", "google-genai-sdk/1.12.0")
+	c.Request.Header.Set("X-Goog-Api-Client", "google-genai-sdk/1.12.0")
+
+	info := &relaycommon.RelayInfo{
+		RelayMode:     relayconstant.RelayModeGemini,
+		IsChannelTest: true,
+	}
+	header := make(http.Header)
+	SetupApiRequestHeader(info, c, &header)
+	assert.Equal(t, "google-genai-sdk/1.12.0", header.Get("User-Agent"))
+	assert.Equal(t, "google-genai-sdk/1.12.0", header.Get("X-Goog-Api-Client"))
+
+	// Non-test requests rely on explicit header passthrough rules rather than SetupApiRequestHeader.
+	nonTestInfo := &relaycommon.RelayInfo{
+		RelayMode:     relayconstant.RelayModeGemini,
+		IsChannelTest: false,
+	}
+	nonTestHeader := make(http.Header)
+	SetupApiRequestHeader(nonTestInfo, c, &nonTestHeader)
+	assert.Empty(t, nonTestHeader.Get("User-Agent"))
+	assert.Empty(t, nonTestHeader.Get("X-Goog-Api-Client"))
+}

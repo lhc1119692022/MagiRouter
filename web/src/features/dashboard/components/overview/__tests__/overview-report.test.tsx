@@ -24,6 +24,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { UsageTrendPanel } from '../usage-trend-panel'
 import {
   buildOverviewBuckets,
+  overviewModelColors,
   summarizeOverviewModels,
   useOverviewReport,
 } from '../use-overview-report'
@@ -108,6 +109,7 @@ async function loadReport(
                 created_at: range.end_timestamp,
                 model_name: 'configured-model',
                 quota,
+                official_quota: quota * 2,
                 count: 3,
                 token_used: 100,
               },
@@ -115,6 +117,7 @@ async function loadReport(
                 created_at: range.end_timestamp,
                 model_name: 'retired-model',
                 quota: 500000,
+                official_quota: 1000000,
                 count: 2,
                 token_used: 50,
               },
@@ -265,7 +268,7 @@ it('keeps a truthful empty state without model lookups, fabricated bars or place
   const share = within(
     await screen.findByRole('region', { name: 'Model spending share' })
   )
-  expect(share.getByText('No data available')).toBeVisible()
+  expect(await share.findByText('No data available')).toBeVisible()
   expect(screen.queryByRole('slider')).not.toBeInTheDocument()
   expect(screen.queryByText('Unassigned vendor')).not.toBeInTheDocument()
   expect(get.mock.calls.some(([url]) => url === '/api/pricing')).toBe(false)
@@ -499,4 +502,32 @@ it('renders a 24-hour axis for today with stacked per-model bars and interactive
     { created_at: 1, model_name: 'm13', quota: 1, count: 1, token_used: 10 },
   ])
   expect(new Set(summaries.map((item) => item.color)).size).toBe(13)
+  expect(summaries[0].color).not.toBe('var(--ink-strong)')
+  expect(summaries[0].color.toLowerCase()).not.toBe('#000000')
+  expect(overviewModelColors.at(-1)).toBe('#334155')
+})
+
+it('places model spending share before the trend chart and enriches it with requests, tokens, and official standard price', async () => {
+  await loadReport()
+  const modelShare = await screen.findByRole('region', {
+    name: 'Model spending share',
+  })
+  const trend = await screen.findByRole('region', {
+    name: 'Today’s spending and requests',
+  })
+  expect(
+    Boolean(
+      modelShare.compareDocumentPosition(trend) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  ).toBe(true)
+
+  const share = within(modelShare)
+  expect(await share.findByText(/Official standard\s+\$4\b/)).toBeVisible()
+  const configuredLink = await share.findByRole('link', {
+    name: /configured-model/,
+  })
+  expect(configuredLink).toHaveTextContent('3 requests')
+  expect(configuredLink).toHaveTextContent('100 Tokens')
+  expect(configuredLink).toHaveTextContent(/Official\s+\$2\b/)
 })

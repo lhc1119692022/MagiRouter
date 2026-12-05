@@ -46,7 +46,7 @@ export type HealthSettings = {
   'monitor_setting.channel_notify_grace_minutes': number
   'monitor_setting.prompt_injection_exclude_groups': string
   'monitor_setting.llm_quality_enabled': boolean
-  'monitor_setting.llm_quality_frequency': 'every_3_days'
+  'monitor_setting.llm_quality_frequency': 'weekly' | 'every_3_days'
   'monitor_setting.llm_quality_sample_percent': number
   'monitor_setting.llm_quality_report_email_enabled': boolean
   'monitor_setting.llm_quality_suites': string
@@ -79,7 +79,7 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_notify_grace_minutes': 20,
   'monitor_setting.prompt_injection_exclude_groups': '',
   'monitor_setting.llm_quality_enabled': false,
-  'monitor_setting.llm_quality_frequency': 'every_3_days',
+  'monitor_setting.llm_quality_frequency': 'weekly',
   'monitor_setting.llm_quality_sample_percent': 10,
   'monitor_setting.llm_quality_report_email_enabled': false,
   'monitor_setting.llm_quality_suites':

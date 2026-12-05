@@ -16,9 +16,24 @@ import type { TimeGranularity } from '@/lib/time'
 type Granularity = TimeGranularity | 'month'
 type Metric = 'quota' | 'tokens' | 'requests'
 const metrics = [
-  { id: 'quota', label: 'Quota', title: 'Quota consumption trend' },
-  { id: 'tokens', label: 'Tokens', title: 'Token throughput trend' },
-  { id: 'requests', label: 'Requests', title: 'Request count trend' },
+  {
+    id: 'quota',
+    label: 'Quota',
+    title: 'Quota consumption trend',
+    color: 'var(--chart-1)',
+  },
+  {
+    id: 'tokens',
+    label: 'Tokens',
+    title: 'Token throughput trend',
+    color: 'var(--chart-3)',
+  },
+  {
+    id: 'requests',
+    label: 'Requests',
+    title: 'Request count trend',
+    color: 'var(--chart-2)',
+  },
 ] as const
 
 export function ModelAnalyticsTrend({
@@ -79,9 +94,8 @@ export function ModelAnalyticsTrend({
   }
   const formatDate = (time: number) =>
     new Date(time * 1000).toLocaleString(locale, dateFormats[granularity])
-  const title = t(
-    (metrics.find((item) => item.id === metric) ?? metrics[0]).title
-  )
+  const activeMetric = metrics.find((item) => item.id === metric) ?? metrics[0]
+  const title = t(activeMetric.title)
   return (
     <section className='dash-panel'>
       <div className='dash-panel-head'>
@@ -102,7 +116,7 @@ export function ModelAnalyticsTrend({
       </div>
       {rows.length ? (
         <ChartContainer
-          config={{ [metric]: { label: title, color: 'var(--ink-strong)' } }}
+          config={{ [metric]: { label: title, color: activeMetric.color } }}
           className='analytics-trend-chart'
         >
           <BarChart
@@ -148,10 +162,10 @@ export function ModelAnalyticsTrend({
             />
             <Bar
               dataKey={metric}
-              fill='var(--ink-strong)'
-              fillOpacity={0.82}
-              radius={[1, 1, 0, 0]}
-              activeBar={{ fill: 'var(--mr-orange)' }}
+              fill={activeMetric.color}
+              fillOpacity={0.88}
+              radius={[3, 3, 0, 0]}
+              activeBar={{ fill: 'var(--chart-4)', fillOpacity: 1 }}
               isAnimationActive={false}
             />
           </BarChart>

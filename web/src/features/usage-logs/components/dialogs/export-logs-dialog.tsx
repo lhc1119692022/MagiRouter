@@ -56,7 +56,7 @@ interface ExportLogsDialogProps {
 export function ExportLogsDialog(props: ExportLogsDialogProps = {}) {
   const { t } = useTranslation()
   const searchParams = route.useSearch()
-  const { canManageScope, isAdminView } = useLogsViewScope()
+  const { canManageScope, isAdminView, excludeAdmins } = useLogsViewScope()
   const { status } = useStatus()
   const [open, setOpen] = useState(false)
   const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
@@ -113,6 +113,7 @@ export function ExportLogsDialog(props: ExportLogsDialogProps = {}) {
             pageSize: 1,
             searchParams,
             isAdmin: isAdminView,
+            excludeAdmins,
           }),
           p: undefined,
           page_size: undefined,

@@ -107,7 +107,7 @@ const QUALITY_SUITES = [
 ] as const
 
 type QualitySuite = (typeof QUALITY_SUITES)[number]
-type QualityFrequency = 'every_3_days'
+type QualityFrequency = 'weekly' | 'every_3_days'
 
 type CandidateGroupOption = {
   name: string
@@ -136,8 +136,11 @@ function parseQualitySuites(raw: string): QualitySuite[] {
   return QUALITY_SUITES.filter((value) => selected.has(value))
 }
 
-function normalizeQualityFrequency(_value?: string): QualityFrequency {
-  return 'every_3_days'
+function normalizeQualityFrequency(value?: string): QualityFrequency {
+  if (value === 'every_3_days') {
+    return 'every_3_days'
+  }
+  return 'weekly'
 }
 
 function parseJsonRecord(raw?: string): Record<string, unknown> {
@@ -254,7 +257,7 @@ const createChannelHealthSchema = (
             t('Excluded injection groups cannot exceed 4000 characters')
           ),
         llm_quality_enabled: z.boolean(),
-        llm_quality_frequency: z.literal('every_3_days'),
+        llm_quality_frequency: z.enum(['weekly', 'every_3_days']),
         llm_quality_sample_percent: z.coerce
           .number()
           .int(t('Enter a positive integer'))
@@ -1264,7 +1267,7 @@ export function ChannelHealthSection({
                       </FormLabel>
                       <FormDescription>
                         {t(
-                          'Run deeper upstream checks on a sample once every 3 days at 14:00.'
+                          'Run deeper upstream checks on a sample once a week at 14:00.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
@@ -1313,7 +1316,7 @@ export function ChannelHealthSection({
                       </FormLabel>
                       <FormDescription>
                         {t(
-                          'Send one email every 3 days at 14:00 when sampled quality checks are enabled.'
+                          'Send one email once a week at 14:00 when sampled quality checks are enabled.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
@@ -1357,7 +1360,7 @@ export function ChannelHealthSection({
                     <FormLabel>{t('Quality test suites')}</FormLabel>
                     <FormDescription>
                       {t(
-                        'Choose which deeper checks run in the 3-day sampled quality report.'
+                        'Choose which deeper checks run in the weekly sampled quality report.'
                       )}
                     </FormDescription>
                     <div className='flex flex-wrap gap-2 pt-1'>

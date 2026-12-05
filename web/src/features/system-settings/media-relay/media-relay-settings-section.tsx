@@ -160,7 +160,7 @@ export function MediaRelaySettingsSection() {
   const [accessKeySecret, setAccessKeySecret] = useState('')
   const [forcePathStyle, setForcePathStyle] = useState(false)
   const [presignTTLSeconds, setPresignTTLSeconds] = useState('600')
-  const [retentionDays, setRetentionDays] = useState('3')
+  const [retentionDays, setRetentionDays] = useState('1')
   const [maxFileSizeMB, setMaxFileSizeMB] = useState('200')
   const [defaultDailyTrafficMB, setDefaultDailyTrafficMB] = useState('500')
   const [groupBonusRows, setGroupBonusRows] = useState<GroupBonusRow[]>([])
@@ -195,7 +195,7 @@ export function MediaRelaySettingsSection() {
     setAccessKeySecret('')
     setForcePathStyle(Boolean(data.force_path_style))
     setPresignTTLSeconds(String(data.presign_ttl_seconds || 600))
-    setRetentionDays(String(data.retention_days || 3))
+    setRetentionDays(String(data.retention_days || 1))
     setMaxFileSizeMB(String(data.max_file_size_mb || 200))
     setDefaultDailyTrafficMB(String(data.default_daily_traffic_mb ?? 500))
     setGroupBonusRows(
@@ -235,7 +235,7 @@ export function MediaRelaySettingsSection() {
       access_key_secret: accessKeySecret.trim(),
       force_path_style: provider === 's3' ? forcePathStyle : false,
       presign_ttl_seconds: Number.parseInt(presignTTLSeconds, 10) || 600,
-      retention_days: Number.parseInt(retentionDays, 10) || 3,
+      retention_days: Number.parseInt(retentionDays, 10) || 1,
       max_file_size_mb: Number.parseInt(maxFileSizeMB, 10) || 200,
       default_daily_traffic_mb: Math.max(
         0,
@@ -704,7 +704,7 @@ export function MediaRelaySettingsSection() {
               </p>
               <p>
                 {t(
-                  '2. Lifecycle: add an auto-expiration rule on the object prefix (e.g. 3 days) to clean temporary relay files automatically.'
+                  '2. Lifecycle: add an auto-expiration rule on the object prefix (e.g. 1 day) to clean temporary relay files automatically.'
                 )}
               </p>
               <p>

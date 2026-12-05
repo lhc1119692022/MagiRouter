@@ -318,6 +318,14 @@ export function OverviewDashboard() {
     () => getPreferredKey(apiKeysQuery.data?.items ?? []),
     [apiKeysQuery.data]
   )
+  const preferredKeyModelLimitCount = useMemo(() => {
+    if (!preferredKey?.model_limits_enabled) return undefined
+    const list = (preferredKey.model_limits ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+    return list.length > 0 ? list.length : undefined
+  }, [preferredKey])
 
   const catalog = usePricingData(
     showQuickstart && Boolean(modelsQuery.data?.length)
@@ -503,6 +511,10 @@ export function OverviewDashboard() {
                     keyId={requestExample.keyId}
                     keyName={requestExample.keyName}
                     keyCount={apiKeysQuery.data?.total}
+                    keyGroup={preferredKey?.group?.trim() || undefined}
+                    keyUnlimitedQuota={preferredKey?.unlimited_quota}
+                    keyRemainQuota={preferredKey?.remain_quota}
+                    keyModelLimitCount={preferredKeyModelLimitCount}
                     displayKey={requestExample.displayKey}
                     apiBaseUrl={requestExample.apiBaseUrl}
                     modelStatus={

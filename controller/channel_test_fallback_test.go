@@ -158,7 +158,7 @@ func TestHealthCheckFallbackAllModelsOnSingleModelFailure(t *testing.T) {
 		assert.Nil(t, snap.CacheHitRate)
 	})
 
-	t.Run("isolated model error probes all eligible text models and keeps channel enabled", func(t *testing.T) {
+	t.Run("isolated model error stops after first healthy fallback and keeps channel enabled", func(t *testing.T) {
 		perfmetrics.ResetChannelProbesForTest()
 		perfmetrics.ResetHotBucketsForTest()
 		mu.Lock()
@@ -189,7 +189,7 @@ func TestHealthCheckFallbackAllModelsOnSingleModelFailure(t *testing.T) {
 		assert.Equal(t, 1, summary.PartialModelFailed)
 
 		mu.Lock()
-		assert.Equal(t, []string{"gpt-4o-mini", "gpt-4o", "gpt-4.1"}, probedModels)
+		assert.Equal(t, []string{"gpt-4o-mini", "gpt-4o"}, probedModels)
 		mu.Unlock()
 
 		var stored model.Channel
@@ -208,17 +208,52 @@ func TestHealthCheckFallbackAllModelsOnSingleModelFailure(t *testing.T) {
 		require.NoError(t, db.Where("channel_id = ? AND type = ? AND model_name = ?", ch.Id, model.LogTypeError, "gpt-4o-mini").Find(&errorLogs).Error)
 		require.Len(t, errorLogs, 1)
 		assert.Equal(t, "Model test", errorLogs[0].TokenName)
-		assert.Contains(t, errorLogs[0].Content, "2/3 models ok")
+		assert.Contains(t, errorLogs[0].Content, "1/2 models ok")
 
 		groupMetrics, err := perfmetrics.QueryGroupStatus(24, []string{"default"})
 		require.NoError(t, err)
 		snap, ok := groupMetrics.Groups["default"]
 		require.True(t, ok)
-		assert.Equal(t, int64(3), snap.RequestCount)
-		assert.Equal(t, int64(2), snap.SuccessCount)
+		assert.Equal(t, int64(2), snap.RequestCount)
+		assert.Equal(t, int64(1), snap.SuccessCount)
 		assert.Equal(t, int64(0), snap.AvgTtftMs)
 		assert.Equal(t, float64(0), snap.AvgTps)
 		assert.Nil(t, snap.CacheHitRate)
+	})
+
+	t.Run("fallback probe caps at two extra models on multi-model channel outage", func(t *testing.T) {
+		service.ResetAllChannelFailureCountsForTest()
+		perfmetrics.ResetHotBucketsForTest()
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o-mini":0.075,"gpt-4o":1.25,"gpt-4.1":1.0,"gpt-4.1-mini":0.4,"gpt-4.1-nano":0.1}`))
+		mu.Lock()
+		probedModels = nil
+		failStatusByModel = map[string]int{
+			"gpt-4o-mini":  http.StatusBadGateway,
+			"gpt-4o":       http.StatusBadGateway,
+			"gpt-4.1":      http.StatusBadGateway,
+			"gpt-4.1-mini": http.StatusBadGateway,
+			"gpt-4.1-nano": http.StatusBadGateway,
+		}
+		mu.Unlock()
+
+		ch := &model.Channel{
+			Type:      constant.ChannelTypeOpenAI,
+			Name:      "capped-fallback-outage",
+			Status:    common.ChannelStatusEnabled,
+			Models:    "gpt-4o-mini,gpt-4o,gpt-4.1,gpt-4.1-mini,gpt-4.1-nano",
+			TestModel: &pinned,
+			Group:     "default",
+			Key:       "sk-test",
+			BaseURL:   &baseURL,
+			AutoBan:   common.GetPointer(1),
+		}
+		require.NoError(t, db.Create(ch).Error)
+
+		summary := testChannelForHealthCheckWithOptions(context.Background(), ch, testUser.Id, true, false, 5000, true, nil)
+		assert.Equal(t, 1, summary.Failed)
+		mu.Lock()
+		assert.Equal(t, []string{"gpt-4o-mini", "gpt-4o", "gpt-4.1"}, probedModels)
+		mu.Unlock()
 	})
 
 	t.Run("all eligible models failing counts once per cycle and disables channel at threshold", func(t *testing.T) {

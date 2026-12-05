@@ -34,6 +34,7 @@ type TaskQueryParams struct {
 	MjID           string
 	StartTimestamp string
 	EndTimestamp   string
+	ExcludeAdmins  bool
 }
 
 func GetAllUserTask(userId int, startIdx int, num int, queryParams TaskQueryParams) []*Midjourney {
@@ -82,6 +83,9 @@ func GetAllTasks(startIdx int, num int, queryParams TaskQueryParams) []*Midjourn
 	}
 	if queryParams.EndTimestamp != "" {
 		query = query.Where("submit_time <= ?", queryParams.EndTimestamp)
+	}
+	if queryParams.ExcludeAdmins {
+		query = query.Where("user_id NOT IN (?)", adminUserIDsSubQuery())
 	}
 
 	// 获取数据
@@ -226,6 +230,9 @@ func CountAllTasks(queryParams TaskQueryParams) int64 {
 	}
 	if queryParams.EndTimestamp != "" {
 		query = query.Where("submit_time <= ?", queryParams.EndTimestamp)
+	}
+	if queryParams.ExcludeAdmins {
+		query = query.Where("user_id NOT IN (?)", adminUserIDsSubQuery())
 	}
 	_ = query.Count(&total).Error
 	return total

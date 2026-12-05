@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { AuditLogs } from '../../audit'
@@ -216,6 +217,183 @@ describe('usage logs wide layout', () => {
 
       const title = await screen.findByRole('heading', { name: heading })
       expect(title.closest('main')).toHaveClass('console-page-wide')
+      expect(
+        screen.queryByRole('tab', { name: 'Users Only' })
+      ).not.toBeInTheDocument()
     }
   )
+
+  it('switches admin LLM logs between All, Users Only, and Only Mine with matching API params and page reset', async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'root',
+      role: ROLE.SUPER_ADMIN,
+    })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url.includes('/api/log/stat') || url.includes('/api/log/self/stat')) {
+        return { data: { success: true, data: { quota: 0, rpm: 0, tpm: 0 } } }
+      }
+      if (url === '/api/subscription/admin/plans') {
+        return { data: { success: true, data: [] } }
+      }
+      if (url === '/api/subscription/self') {
+        return {
+          data: {
+            success: true,
+            data: { subscriptions: [], all_subscriptions: [] },
+          },
+        }
+      }
+      if (url === '/api/group/') {
+        return { data: { success: true, data: [] } }
+      }
+      if (url === '/api/user/self/groups') {
+        return { data: { success: true, data: {} } }
+      }
+      return { data: { success: true, data: { items: [], total: 300 } } }
+    })
+
+    const root = createRootRoute()
+    const auth = createRoute({
+      getParentRoute: () => root,
+      id: '_authenticated',
+    })
+    const logs = createRoute({
+      getParentRoute: () => auth,
+      path: '/usage-logs/$section',
+      component: UsageLogs,
+      validateSearch: (search: Record<string, unknown>) => search,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([auth.addChildren([logs])]),
+      history: createMemoryHistory({
+        initialEntries: ['/usage-logs/common?page=3'],
+      }),
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+
+    const allTab = await screen.findByRole('tab', { name: 'All' })
+    const usersOnlyTab = screen.getByRole('tab', { name: 'Users Only' })
+    const onlyMineTab = screen.getByRole('tab', { name: 'Only Mine' })
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+
+    await waitFor(() =>
+      expect(
+        get.mock.calls.some(
+          ([url]) =>
+            typeof url === 'string' &&
+            url.startsWith('/api/log?') &&
+            url.includes('p=3') &&
+            !url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+    )
+
+    const user = userEvent.setup()
+    get.mockClear()
+    await user.click(usersOnlyTab)
+
+    expect(usersOnlyTab).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => {
+      const urls = get.mock.calls.map(([url]) => String(url))
+      expect(
+        urls.some(
+          (url) =>
+            url.startsWith('/api/log?') &&
+            url.includes('p=1') &&
+            url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+      expect(
+        urls.some(
+          (url) =>
+            url.startsWith('/api/log/stat?') &&
+            url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+    })
+    expect(screen.getByRole('columnheader', { name: 'User' })).toBeVisible()
+
+    get.mockClear()
+    await user.click(onlyMineTab)
+
+    expect(onlyMineTab).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => {
+      const urls = get.mock.calls.map(([url]) => String(url))
+      expect(
+        urls.some(
+          (url) =>
+            url.startsWith('/api/log/self?') &&
+            !url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+      expect(
+        urls.some(
+          (url) =>
+            url.startsWith('/api/log/self/stat?') &&
+            !url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+    })
+  })
+
+  it('passes exclude_admins=true for admin task logs when Users Only is active', async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'admin',
+      role: ROLE.ADMIN,
+    })
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { items: [], total: 0 } },
+    })
+
+    const root = createRootRoute()
+    const auth = createRoute({
+      getParentRoute: () => root,
+      id: '_authenticated',
+    })
+    const logs = createRoute({
+      getParentRoute: () => auth,
+      path: '/usage-logs/$section',
+      component: UsageLogs,
+      validateSearch: (search: Record<string, unknown>) => search,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([auth.addChildren([logs])]),
+      history: createMemoryHistory({ initialEntries: ['/usage-logs/task'] }),
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+
+    const usersOnlyTab = await screen.findByRole('tab', { name: 'Users Only' })
+    get.mockClear()
+
+    const user = userEvent.setup()
+    await user.click(usersOnlyTab)
+
+    await waitFor(() => {
+      const urls = get.mock.calls.map(([url]) => String(url))
+      expect(
+        urls.some(
+          (url) =>
+            url.startsWith('/api/task?') && url.includes('exclude_admins=true')
+        )
+      ).toBe(true)
+    })
+  })
 })

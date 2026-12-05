@@ -540,6 +540,7 @@ export interface GetLogsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  exclude_admins?: boolean
 }
 
 export interface GetLogsResponse {
@@ -564,6 +565,7 @@ export interface GetLogStatsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  exclude_admins?: boolean
 }
 
 export interface GetLogStatsResponse {
@@ -583,6 +585,7 @@ export interface GetMidjourneyLogsParams {
   mj_id?: string
   start_timestamp?: number
   end_timestamp?: number
+  exclude_admins?: boolean
 }
 
 // ============================================================================
@@ -597,6 +600,7 @@ export interface GetTaskLogsParams {
   status?: string
   start_timestamp?: number
   end_timestamp?: number
+  exclude_admins?: boolean
 }
 
 // ============================================================================
@@ -609,6 +613,7 @@ export interface GetTaskLogsParams {
 export interface FetchLogsConfig {
   logCategory: LogCategory
   isAdmin: boolean
+  excludeAdmins?: boolean
   page: number
   pageSize: number
   searchParams: Record<string, unknown>

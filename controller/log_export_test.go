@@ -214,6 +214,112 @@ func TestLogExportRules(t *testing.T) {
 	})
 }
 
+func TestExcludeAdminsLogQueries(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mainDB, _ := newAuditTestDatabase(t, "sqlite", "")
+	logDB, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, mainDB, logDB, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, mainDB.AutoMigrate(&model.User{}, &model.Channel{}, &model.Midjourney{}, &model.Task{}))
+	require.NoError(t, logDB.AutoMigrate(&model.Log{}))
+
+	now := time.Now().Unix()
+	users := []model.User{
+		{Id: 1, Username: "alice", Password: "password123", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "ex-alice"},
+		{Id: 2, Username: "ops_admin", Password: "password123", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "ex-admin"},
+		{Id: 3, Username: "root_user", Password: "password123", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "ex-root"},
+		{Id: 4, Username: "retired_admin", Password: "password123", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "ex-retired"},
+	}
+	for i := range users {
+		require.NoError(t, mainDB.Create(&users[i]).Error)
+	}
+	require.NoError(t, mainDB.Delete(&users[3]).Error)
+	require.NoError(t, mainDB.Create(&model.Channel{Id: 9, Name: "primary"}).Error)
+
+	logs := []model.Log{
+		{UserId: 1, Username: "alice", CreatedAt: now - 30, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 100, PromptTokens: 10, CompletionTokens: 5, RequestId: "user-1"},
+		{UserId: 2, Username: "ops_admin", CreatedAt: now - 25, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 500, PromptTokens: 100, CompletionTokens: 50, RequestId: "admin-1"},
+		{UserId: 3, Username: "root_user", CreatedAt: now - 20, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 900, PromptTokens: 200, CompletionTokens: 100, RequestId: "root-1"},
+		{UserId: 4, Username: "retired_admin", CreatedAt: now - 15, Type: model.LogTypeError, ModelName: "gpt-a", ChannelId: 9, RequestId: "retired-admin-1"},
+		{UserId: 0, Username: "ops_admin", CreatedAt: now - 10, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 50, PromptTokens: 5, CompletionTokens: 5, RequestId: "legacy-admin-1"},
+		{UserId: 0, Username: "guest_legacy", CreatedAt: now - 5, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 20, PromptTokens: 4, CompletionTokens: 2, RequestId: "legacy-user-1"},
+	}
+	for i := range logs {
+		require.NoError(t, logDB.Create(&logs[i]).Error)
+	}
+
+	query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-3600, now+3600)
+
+	allList := callLogHandler(t, GetAllLogs, 3, common.RoleRootUser, query)[0]
+	require.Equal(t, true, allList["success"])
+	assert.EqualValues(t, 6, allList["data"].(map[string]any)["total"])
+
+	usersOnlyList := callLogHandler(t, GetAllLogs, 3, common.RoleRootUser, query+"&exclude_admins=true")[0]
+	require.Equal(t, true, usersOnlyList["success"])
+	usersOnlyData := usersOnlyList["data"].(map[string]any)
+	assert.EqualValues(t, 2, usersOnlyData["total"])
+	items := usersOnlyData["items"].([]any)
+	require.Len(t, items, 2)
+	assert.Equal(t, "legacy-user-1", items[0].(map[string]any)["request_id"])
+	assert.Equal(t, "user-1", items[1].(map[string]any)["request_id"])
+
+	allStat := callLogHandler(t, GetLogsStat, 3, common.RoleRootUser, query)[0]
+	require.Equal(t, true, allStat["success"])
+	assert.EqualValues(t, 1570, allStat["data"].(map[string]any)["quota"])
+	assert.EqualValues(t, 5, allStat["data"].(map[string]any)["rpm"])
+	assert.EqualValues(t, 481, allStat["data"].(map[string]any)["tpm"])
+
+	usersOnlyStat := callLogHandler(t, GetLogsStat, 3, common.RoleRootUser, query+"&exclude_admins=true")[0]
+	require.Equal(t, true, usersOnlyStat["success"])
+	assert.EqualValues(t, 120, usersOnlyStat["data"].(map[string]any)["quota"])
+	assert.EqualValues(t, 2, usersOnlyStat["data"].(map[string]any)["rpm"])
+	assert.EqualValues(t, 21, usersOnlyStat["data"].(map[string]any)["tpm"])
+
+	usersOnlyExport := callLogHandler(t, ExportAllLogs, 3, common.RoleRootUser, query+"&exclude_admins=true")
+	require.Len(t, usersOnlyExport, 3)
+	assert.Equal(t, []any{"legacy-user-1", "user-1"}, exportedRequestIds(usersOnlyExport))
+	assert.Equal(t, true, usersOnlyExport[2]["success"])
+
+	require.NoError(t, mainDB.Create(&model.Midjourney{UserId: 1, MjId: "mj-user", SubmitTime: now * 1000}).Error)
+	require.NoError(t, mainDB.Create(&model.Midjourney{UserId: 2, MjId: "mj-admin", SubmitTime: now * 1000}).Error)
+	require.NoError(t, mainDB.Create(&model.Midjourney{UserId: 4, MjId: "mj-retired-admin", SubmitTime: now * 1000}).Error)
+
+	mjAll := callLogHandler(t, GetAllMidjourney, 3, common.RoleRootUser, "")[0]
+	require.Equal(t, true, mjAll["success"])
+	assert.EqualValues(t, 3, mjAll["data"].(map[string]any)["total"])
+
+	mjUsersOnly := callLogHandler(t, GetAllMidjourney, 3, common.RoleRootUser, "exclude_admins=true")[0]
+	require.Equal(t, true, mjUsersOnly["success"])
+	mjData := mjUsersOnly["data"].(map[string]any)
+	assert.EqualValues(t, 1, mjData["total"])
+	require.Len(t, mjData["items"].([]any), 1)
+	assert.Equal(t, "mj-user", mjData["items"].([]any)[0].(map[string]any)["mj_id"])
+
+	require.NoError(t, mainDB.Create(&model.Task{UserId: 1, TaskID: "task-user", SubmitTime: now}).Error)
+	require.NoError(t, mainDB.Create(&model.Task{UserId: 3, TaskID: "task-root", SubmitTime: now}).Error)
+	require.NoError(t, mainDB.Create(&model.Task{UserId: 4, TaskID: "task-retired-admin", SubmitTime: now}).Error)
+
+	taskAll := callLogHandler(t, GetAllTask, 3, common.RoleRootUser, "")[0]
+	require.Equal(t, true, taskAll["success"])
+	assert.EqualValues(t, 3, taskAll["data"].(map[string]any)["total"])
+
+	taskUsersOnly := callLogHandler(t, GetAllTask, 3, common.RoleRootUser, "exclude_admins=true")[0]
+	require.Equal(t, true, taskUsersOnly["success"])
+	taskData := taskUsersOnly["data"].(map[string]any)
+	assert.EqualValues(t, 1, taskData["total"])
+	require.Len(t, taskData["items"].([]any), 1)
+	assert.Equal(t, "task-user", taskData["items"].([]any)[0].(map[string]any)["task_id"])
+
+	for _, handler := range []gin.HandlerFunc{GetAllLogs, GetLogsStat, ExportAllLogs, GetAllMidjourney, GetAllTask} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/log?exclude_admins=maybe", nil)
+		ctx.Set("id", 3)
+		ctx.Set("role", common.RoleRootUser)
+		handler(ctx)
+		assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	}
+}
+
 func TestAcquireLogExportLock(t *testing.T) {
 	for _, useRedis := range []bool{false, true} {
 		t.Run(fmt.Sprintf("redis=%v", useRedis), func(t *testing.T) {

@@ -525,6 +525,52 @@ type LogFilter struct {
 	Group             string
 	RequestId         string
 	UpstreamRequestId string
+	ExcludeAdmins     bool
+}
+
+func adminUserIDsSubQuery() *gorm.DB {
+	return DB.Unscoped().Model(&User{}).Select("id").Where("role >= ?", common.RoleAdminUser)
+}
+
+func listAdminUserIdentities(ctx context.Context) ([]int, []string, error) {
+	if DB == nil {
+		return nil, nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var rows []struct {
+		Id       int
+		Username string
+	}
+	if err := DB.WithContext(ctx).Unscoped().Model(&User{}).
+		Select("id, username").
+		Where("role >= ?", common.RoleAdminUser).
+		Scan(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	ids := make([]int, 0, len(rows))
+	usernames := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.Id)
+		if trimmed := strings.TrimSpace(row.Username); trimmed != "" {
+			usernames = append(usernames, trimmed)
+		}
+	}
+	return ids, usernames, nil
+}
+
+func applyExcludeAdminUsersToLogs(tx *gorm.DB, tablePrefix string, adminUserIDs []int, adminUsernames []string) *gorm.DB {
+	if len(adminUserIDs) == 0 {
+		return tx
+	}
+	userIDCol := tablePrefix + "user_id"
+	usernameCol := tablePrefix + "username"
+	tx = tx.Where(userIDCol+" NOT IN ?", adminUserIDs)
+	if len(adminUsernames) > 0 {
+		tx = tx.Where("("+userIDCol+" > 0 OR "+usernameCol+" NOT IN ?)", adminUsernames)
+	}
+	return tx
 }
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
@@ -558,6 +604,17 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if f.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", f.Group)
+	}
+	if f.ExcludeAdmins {
+		var ctx context.Context
+		if tx != nil && tx.Statement != nil {
+			ctx = tx.Statement.Context
+		}
+		adminUserIDs, adminUsernames, err := listAdminUserIdentities(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tx = applyExcludeAdminUsersToLogs(tx, "logs.", adminUserIDs, adminUsernames)
 	}
 	return tx, nil
 }
@@ -724,7 +781,7 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, excludeAdmins bool) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
@@ -759,6 +816,15 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if group != "" {
 		tx = tx.Where(logGroupCol+" = ?", group)
 		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
+	}
+	if excludeAdmins {
+		adminUserIDs, adminUsernames, err := listAdminUserIdentities(context.Background())
+		if err != nil {
+			common.SysError(common.LogText("failed to query admin users for log stat: %s", err.Error()))
+			return stat, common.NewMessage("Failed to query statistics")
+		}
+		tx = applyExcludeAdminUsersToLogs(tx, "", adminUserIDs, adminUsernames)
+		rpmTpmQuery = applyExcludeAdminUsersToLogs(rpmTpmQuery, "", adminUserIDs, adminUsernames)
 	}
 
 	tx = tx.Where("type = ?", LogTypeConsume)

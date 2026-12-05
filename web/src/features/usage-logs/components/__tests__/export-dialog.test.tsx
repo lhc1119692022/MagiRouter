@@ -40,7 +40,11 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { ExportLogsDialog } from '../dialogs/export-logs-dialog'
-import { UsageLogsProvider } from '../usage-logs-provider'
+import {
+  UsageLogsProvider,
+  useLogsViewScope,
+  type LogsViewScope,
+} from '../usage-logs-provider'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const createObjectURL = vi.fn((_blob: Blob) => 'blob:logs')
@@ -64,10 +68,21 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
+function ScopeSwitcher({ scope }: { scope?: LogsViewScope }) {
+  const { setViewScope } = useLogsViewScope()
+  if (!scope) return null
+  return (
+    <button type='button' onClick={() => setViewScope(scope)}>
+      Switch scope
+    </button>
+  )
+}
+
 function renderExport(options: {
   role: number
   status?: Record<string, unknown>
   search: Record<string, string | number>
+  scope?: LogsViewScope
 }) {
   useAuthStore.setState((state) => ({
     auth: {
@@ -88,6 +103,7 @@ function renderExport(options: {
     path: '/usage-logs/$section',
     component: () => (
       <UsageLogsProvider>
+        <ScopeSwitcher scope={options.scope} />
         <h1>Common Logs</h1>
         <ExportLogsDialog />
       </UsageLogsProvider>
@@ -274,4 +290,27 @@ it('treats a stream that ends without the success line as a failed export', asyn
     expect(error).toHaveBeenCalledWith('Failed to export logs')
   )
   expect(createObjectURL).not.toHaveBeenCalled()
+})
+
+it('includes exclude_admins=true when exporting in Users Only scope', async () => {
+  const fetchSpy = mockExportResponse([
+    { success: true, message: '', data: { count: 0 } },
+  ])
+  const user = userEvent.setup()
+  renderExport({
+    role: ROLE.ADMIN,
+    search: recentRange(),
+    scope: 'users',
+  })
+
+  await user.click(await screen.findByRole('button', { name: 'Switch scope' }))
+  await user.click(await screen.findByRole('button', { name: 'Export' }))
+  await user.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
+  )
+
+  await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+  const [url] = fetchSpy.mock.calls[0]
+  expect(String(url)).toContain('/api/log/export?')
+  expect(String(url)).toContain('exclude_admins=true')
 })

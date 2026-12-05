@@ -34,7 +34,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import { ExportLogsDialog } from './components/dialogs/export-logs-dialog'
 import { UserInfoDialog } from './components/dialogs/user-info-dialog'
 import {
-  type LogsViewScope,
   UsageLogsProvider,
   useLogsViewScope,
   useUsageLogsContext,
@@ -68,6 +67,7 @@ function UsageLogsContent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const params = route.useParams()
+  const search = route.useSearch()
   const activeCategory: UsageLogsSectionId =
     params.section && isUsageLogsSectionId(params.section)
       ? params.section
@@ -128,11 +128,19 @@ function UsageLogsContent() {
 
   const handleViewScopeChange = useCallback(
     (scope: string) => {
-      if (scope === 'all' || scope === 'self') {
-        setViewScope(scope as LogsViewScope)
+      if (scope === 'all' || scope === 'users' || scope === 'self') {
+        setViewScope(scope)
+        if (search.page && search.page > 1) {
+          void navigate({
+            to: '/usage-logs/$section',
+            params: { section: activeCategory },
+            search: { ...search, page: 1 },
+            replace: true,
+          })
+        }
       }
     },
-    [setViewScope]
+    [activeCategory, navigate, search, setViewScope]
   )
 
   const handleRefreshTaskLogs = useCallback(() => {
@@ -180,8 +188,12 @@ function UsageLogsContent() {
         <SectionPageLayout.Actions>
           {canManageScope && (
             <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList className='logs-editorial-subtabs'>
+              <TabsList
+                aria-label={t('View scope')}
+                className='logs-editorial-subtabs'
+              >
                 <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+                <TabsTrigger value='users'>{t('Users Only')}</TabsTrigger>
                 <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
               </TabsList>
             </Tabs>

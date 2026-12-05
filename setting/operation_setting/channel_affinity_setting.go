@@ -1,6 +1,10 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/setting/config"
+)
 
 type ChannelAffinityKeySource struct {
 	Type string `json:"type"` // context_int, context_string, request_header, gjson
@@ -92,6 +96,63 @@ var globalSessionPassThroughHeaders = []string{
 	"Session-Id",
 }
 
+var openAISDKClientHeaders = []string{
+	"User-Agent",
+	"Openai-Beta",
+	"X-Stainless-Arch",
+	"X-Stainless-Lang",
+	"X-Stainless-Os",
+	"X-Stainless-Package-Version",
+	"X-Stainless-Retry-Count",
+	"X-Stainless-Runtime",
+	"X-Stainless-Runtime-Version",
+	"X-Stainless-Timeout",
+}
+
+var geminiClientPassThroughHeaders = []string{
+	"X-Prompt-Cache-Key",
+	"X-Session-Id",
+	"Session-Id",
+	"User-Agent",
+	"X-Goog-Api-Client",
+	"X-Client-Version",
+}
+
+func mergePassThroughHeaderLists(lists ...[]string) []string {
+	seen := make(map[string]struct{})
+	merged := make([]string, 0, 24)
+	for _, list := range lists {
+		for _, header := range list {
+			lower := strings.ToLower(strings.TrimSpace(header))
+			if lower == "" {
+				continue
+			}
+			if _, exists := seen[lower]; exists {
+				continue
+			}
+			seen[lower] = struct{}{}
+			merged = append(merged, header)
+		}
+	}
+	return merged
+}
+
+var responsesGlobalPassThroughHeaders = mergePassThroughHeaderLists(
+	globalSessionPassThroughHeaders,
+	codexCliPassThroughHeaders,
+	openAISDKClientHeaders,
+)
+
+var anthropicGlobalPassThroughHeaders = mergePassThroughHeaderLists(
+	globalSessionPassThroughHeaders,
+	claudeCliPassThroughHeaders,
+)
+
+var chatGlobalPassThroughHeaders = mergePassThroughHeaderLists(
+	globalSessionPassThroughHeaders,
+	openAISDKClientHeaders,
+)
+
 func buildPassHeaderTemplate(headers []string) map[string]any {
 	clonedHeaders := make([]string, 0, len(headers))
 	clonedHeaders = append(clonedHeaders, headers...)
@@ -178,7 +239,7 @@ var channelAffinitySetting = ChannelAffinitySetting{
 			},
 			ValueRegex:         "",
 			TTLSeconds:         3600,
-			ParamOverrideTemplate: buildPassHeaderTemplate(globalSessionPassThroughHeaders),
+			ParamOverrideTemplate: buildPassHeaderTemplate(responsesGlobalPassThroughHeaders),
 			SessionMode:        "prefer",
 			SkipRetryOnFailure: false,
 			IncludeUsingGroup:  true,
@@ -198,7 +259,7 @@ var channelAffinitySetting = ChannelAffinitySetting{
 			},
 			ValueRegex:         "",
 			TTLSeconds:         3600,
-			ParamOverrideTemplate: buildPassHeaderTemplate(globalSessionPassThroughHeaders),
+			ParamOverrideTemplate: buildPassHeaderTemplate(anthropicGlobalPassThroughHeaders),
 			SessionMode:        "prefer",
 			SkipRetryOnFailure: false,
 			IncludeUsingGroup:  true,
@@ -219,7 +280,7 @@ var channelAffinitySetting = ChannelAffinitySetting{
 			},
 			ValueRegex:         "",
 			TTLSeconds:         3600,
-			ParamOverrideTemplate: buildPassHeaderTemplate(globalSessionPassThroughHeaders),
+			ParamOverrideTemplate: buildPassHeaderTemplate(chatGlobalPassThroughHeaders),
 			SessionMode:        "prefer",
 			SkipRetryOnFailure: false,
 			IncludeUsingGroup:  true,
@@ -239,7 +300,7 @@ var channelAffinitySetting = ChannelAffinitySetting{
 			},
 			ValueRegex:         "",
 			TTLSeconds:         3600,
-			ParamOverrideTemplate: buildPassHeaderTemplate(globalSessionPassThroughHeaders),
+			ParamOverrideTemplate: buildPassHeaderTemplate(geminiClientPassThroughHeaders),
 			SessionMode:        "prefer",
 			SkipRetryOnFailure: false,
 			IncludeUsingGroup:  true,

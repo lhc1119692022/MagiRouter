@@ -21,18 +21,6 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-const MODEL_BADGES = [
-  { name: 'GPT', icon: 'OpenAI' },
-  { name: 'Claude', icon: 'Claude.Color' },
-  { name: 'Gemini', icon: 'Gemini.Color' },
-  { name: 'DeepSeek', icon: 'DeepSeek.Color' },
-  { name: 'Qwen', icon: 'Qwen.Color' },
-  { name: 'Doubao', icon: 'Doubao.Color' },
-  { name: 'GLM', icon: 'Zhipu.Color' },
-  { name: 'Grok', icon: 'Grok' },
-  { name: 'Kimi', icon: 'Kimi.Color' },
-] as const
-
 type AppGuideTile =
   | { id: string; name: string; kind: 'lobe'; icon: string; tipKey: string }
   | { id: string; name: string; kind: 'asset'; src: string; tipKey: string }
@@ -112,6 +100,10 @@ export interface ConsoleOnboardingGuideProps {
   keyId?: number
   keyName: string
   keyCount?: number
+  keyGroup?: string
+  keyUnlimitedQuota?: boolean
+  keyRemainQuota?: number
+  keyModelLimitCount?: number
   displayKey: string
   apiBaseUrl: string
   modelStatus?: string
@@ -233,7 +225,7 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
           </div>
         </section>
 
-        <section className='console-onboarding-step'>
+        <section className='console-onboarding-step console-onboarding-step-keys'>
           <div className='console-onboarding-step-head'>
             <span
               className={cn(
@@ -278,14 +270,42 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
                 )}
               </div>
               {props.hasActiveKey ? (
-                <div className='console-onboarding-key-summary-val'>
-                  <strong className='console-onboarding-key-name'>
-                    {props.keyName}
-                  </strong>
-                  <span className='console-onboarding-key-mask'>
-                    {props.displayKey}
-                  </span>
-                </div>
+                <>
+                  <div className='console-onboarding-key-summary-val'>
+                    <strong className='console-onboarding-key-name'>
+                      {props.keyName}
+                    </strong>
+                    <span className='console-onboarding-key-mask'>
+                      {props.displayKey}
+                    </span>
+                  </div>
+                  <div className='console-onboarding-key-facts tabular-nums'>
+                    <span className='console-onboarding-key-fact'>
+                      <span>{t('Quota')}</span>
+                      <strong>
+                        {props.keyUnlimitedQuota !== false
+                          ? t('Unlimited')
+                          : formatQuota(props.keyRemainQuota ?? 0)}
+                      </strong>
+                    </span>
+                    <span className='console-onboarding-key-fact'>
+                      <span>{t('Models')}</span>
+                      <strong>
+                        {props.keyModelLimitCount != null
+                          ? t('{{count}} models', {
+                              count: props.keyModelLimitCount,
+                            })
+                          : t('All models')}
+                      </strong>
+                    </span>
+                    {props.keyGroup && (
+                      <span className='console-onboarding-key-fact'>
+                        <span>{t('Group')}</span>
+                        <strong>{props.keyGroup}</strong>
+                      </span>
+                    )}
+                  </div>
+                </>
               ) : (
                 <p className='console-onboarding-step-note'>
                   {t(
@@ -294,6 +314,12 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
                 </p>
               )}
             </div>
+
+            <p className='console-onboarding-step-note'>
+              {t(
+                'One key works across all enabled models. Create separate keys per app to track usage and isolate quotas.'
+              )}
+            </p>
 
             <div className='console-onboarding-inline-actions'>
               <Link
@@ -308,28 +334,6 @@ export function ConsoleOnboardingGuide(props: ConsoleOnboardingGuideProps) {
                 <KeyRound className='size-3.5' aria-hidden='true' />
                 <span>{t('Manage Keys')}</span>
               </Link>
-            </div>
-
-            <div className='console-onboarding-models-block'>
-              <span className='console-onboarding-sublabel'>
-                {t('One key works across all major models')}
-              </span>
-              <div
-                className='console-onboarding-model-list'
-                aria-label={t('Supported model families')}
-              >
-                {MODEL_BADGES.map((badge) => (
-                  <span
-                    key={badge.name}
-                    className='console-onboarding-model-chip'
-                  >
-                    <span className='onboarding-model-pill-icon'>
-                      {getLobeIcon(badge.icon, 14)}
-                    </span>
-                    <span>{badge.name}</span>
-                  </span>
-                ))}
-              </div>
             </div>
           </div>
         </section>

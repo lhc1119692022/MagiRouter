@@ -93,14 +93,14 @@ export interface CommonLogsStatsProps {
 export function CommonLogsStats(props: CommonLogsStatsProps = {}) {
   const { variant = 'badges', totalCount, logs } = props
   const { t, i18n } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { isAdminView: isAdmin, excludeAdmins } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
   const userQuota = useAuthStore((state) => state.auth.user?.quota)
   const locale = toIntlLocale(i18n.language)
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, excludeAdmins, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -108,6 +108,7 @@ export function CommonLogsStats(props: CommonLogsStatsProps = {}) {
         searchParams,
         columnFilters: [],
         isAdmin,
+        excludeAdmins,
       })
 
       const result = isAdmin

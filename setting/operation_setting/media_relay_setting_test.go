@@ -11,11 +11,14 @@ import (
 func TestMediaRelaySettingDefaultsAndValidation(t *testing.T) {
 	defaultCfg := GetMediaRelaySettingSnapshot()
 	assert.Equal(t, DefaultMediaRelayDailyTrafficMB, defaultCfg.DefaultDailyTrafficMB)
+	assert.Equal(t, 1, DefaultMediaRelayRetentionDays)
+	assert.Equal(t, DefaultMediaRelayRetentionDays, defaultCfg.RetentionDays)
 
 	cfg := MediaRelaySetting{DefaultDailyTrafficMB: -1}.Normalized()
 	assert.Equal(t, MediaRelayProviderAliyunOSS, cfg.Provider)
 	assert.Equal(t, DefaultMediaRelayEndpoint, cfg.Endpoint)
 	assert.Equal(t, DefaultMediaRelayRegion, cfg.Region)
+	assert.Equal(t, DefaultMediaRelayRetentionDays, cfg.RetentionDays)
 	assert.Equal(t, DefaultMediaRelayDailyTrafficMB, cfg.DefaultDailyTrafficMB)
 	assert.Equal(t, 0, MediaRelaySetting{}.Normalized().DefaultDailyTrafficMB)
 	assert.False(t, cfg.IsReady())

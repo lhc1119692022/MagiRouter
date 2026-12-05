@@ -62,6 +62,7 @@ func GetQuotaDatesByUser(c *gin.Context) {
 
 func GetUserQuotaDates(c *gin.Context) {
 	userId := c.GetInt("id")
+	userGroup := c.GetString("group")
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	startTimestamp, err := limitLogTimeRange(startTimestamp, endTimestamp)
@@ -69,7 +70,7 @@ func GetUserQuotaDates(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	dates, err := model.GetQuotaDataByUserId(userId, startTimestamp, endTimestamp)
+	dates, err := model.GetQuotaDataByUserIdWithGroup(userId, userGroup, startTimestamp, endTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
 		return

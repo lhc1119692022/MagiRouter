@@ -66,7 +66,7 @@ func BuildMediaRelayObjectKey(prefix string, userId int, dateKey string, sha256H
 }
 
 // BuildTaskArtifactObjectKey 为异步任务成品生成位于 KeyPrefix 下的安全对象路径，
-// 自动复用同一套 RAM 权限、Bucket 读策略、自定义域名与 3 天生命周期规则。
+// 自动复用同一套 RAM 权限、Bucket 读策略、自定义域名与 1 天生命周期规则。
 func BuildTaskArtifactObjectKey(prefix, dateKey, taskID, artifactKey, contentType string) string {
 	cleanPrefix := strings.Trim(strings.TrimSpace(prefix), "/")
 	if cleanPrefix == "" {

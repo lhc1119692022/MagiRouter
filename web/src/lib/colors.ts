@@ -87,22 +87,29 @@ export function getBgColorClass(color?: string): string {
 }
 
 /**
- * Chart color palette - Modern gradient colors compatible with light/dark themes
- * Uses HSL format for better theme adaptation
+ * Chart color palette - Luminous modern web SaaS palette inspired by OpenAI
+ * Platform and MagiRouter coral accent. Dark ink is intentionally placed at
+ * the very end (lowest priority) so primary data series never default to black.
  */
 export const CHART_COLORS = [
-  'hsl(217, 91%, 60%)', // blue
-  'hsl(142, 76%, 36%)', // green
-  'hsl(38, 92%, 50%)', // amber
-  'hsl(258, 90%, 66%)', // violet
-  'hsl(330, 81%, 60%)', // pink
-  'hsl(189, 94%, 43%)', // cyan
-  'hsl(25, 95%, 53%)', // orange
-  'hsl(239, 84%, 67%)', // indigo
-  'hsl(173, 80%, 40%)', // teal
-  'hsl(271, 91%, 65%)', // purple
-  'hsl(199, 89%, 48%)', // sky
-  'hsl(280, 65%, 60%)', // fuchsia
+  '#6E62F5', // electric indigo-violet
+  '#00B894', // luminous mint-teal
+  '#E12D75', // vibrant raspberry-rose
+  '#FA5232', // magi coral-orange
+  '#2E8CFF', // crisp azure blue
+  '#F5A623', // luminous marigold-amber
+  '#9B5CFF', // vivid orchid-purple
+  '#06B6D4', // bright electric cyan
+  '#22C57E', // fresh spring emerald
+  '#FF6B8A', // soft neon coral-pink
+  '#38BDF8', // luminous sky blue
+  '#FB8C24', // vibrant tangerine
+  '#C084FC', // digital lavender
+  '#2DD4BF', // aqua mint
+  '#84CC16', // fresh lime-chartreuse
+  '#EC4899', // hot magenta
+  '#60A5FA', // periwinkle blue
+  '#334155', // charcoal slate (lowest priority)
 ] as const
 
 /**
@@ -110,6 +117,17 @@ export const CHART_COLORS = [
  */
 export function getChartColor(index: number): string {
   return CHART_COLORS[index % CHART_COLORS.length]
+}
+
+/**
+ * Get a chart series color by index, generating vibrant web-balanced overflow
+ * hues beyond the curated palette.
+ */
+export function getChartSeriesColor(index: number): string {
+  const curated = CHART_COLORS[index]
+  if (curated) return curated
+  const hue = Math.round(((index - CHART_COLORS.length) * 137.508 + 205) % 360)
+  return `hsl(${hue} 76% 58%)`
 }
 
 /**

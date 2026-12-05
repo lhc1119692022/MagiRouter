@@ -132,13 +132,15 @@ func TestLogFilterFromQueryHidesUpstreamRequestIdForNonAdmin(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/log/self?request_id=local-1&upstream_request_id=up-secret&channel=9&username=alice", nil)
 
-	userFilter := logFilterFromQuery(ctx, false)
+	userFilter, ok := logFilterFromQuery(ctx, false)
+	require.True(t, ok)
 	assert.Equal(t, "local-1", userFilter.RequestId)
 	assert.Empty(t, userFilter.UpstreamRequestId)
 	assert.Zero(t, userFilter.Channel)
 	assert.Empty(t, userFilter.Username)
 
-	adminFilter := logFilterFromQuery(ctx, true)
+	adminFilter, ok := logFilterFromQuery(ctx, true)
+	require.True(t, ok)
 	assert.Equal(t, "local-1", adminFilter.RequestId)
 	assert.Equal(t, "up-secret", adminFilter.UpstreamRequestId)
 	assert.Equal(t, 9, adminFilter.Channel)

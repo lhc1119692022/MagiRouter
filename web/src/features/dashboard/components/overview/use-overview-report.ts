@@ -6,6 +6,7 @@ import { getUserQuotaDates } from '@/features/dashboard/api'
 import type { TrendBucket } from '@/features/dashboard/lib/trend'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { useStatus } from '@/hooks/use-status'
+import { CHART_COLORS, getChartSeriesColor } from '@/lib/colors'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -63,39 +64,51 @@ export type OverviewModelUsage = {
 export type OverviewModelSummary = OverviewModelUsage & {
   name: string
   color: string
+  officialQuota?: number
 }
 
 export type OverviewTrendBucket = TrendBucket & {
   models: ReadonlyMap<string, OverviewModelUsage>
 }
 
-export const overviewModelColors = [
-  'var(--ink-strong)',
-  '#10b981',
-  '#3b82f6',
-  '#f59e0b',
-  '#8b5cf6',
-  '#ec4899',
-  '#06b6d4',
-  '#f97316',
-  '#14b8a6',
-  '#6366f1',
-  '#84cc16',
-  '#ef4444',
-] as const
+export const overviewModelColors = CHART_COLORS
 
 const emptyRows: QuotaDataItem[] = []
 
 export function summarizeOverviewModels(
   rows: QuotaDataItem[]
 ): OverviewModelSummary[] {
-  const perModel = new Map<string, OverviewModelUsage & { name: string }>()
+  const perModel = new Map<
+    string,
+    OverviewModelUsage & {
+      name: string
+      officialQuotaSum: number
+      hasOfficialQuota: boolean
+    }
+  >()
   for (const row of rows) {
     const name = row.model_name?.trim() ?? ''
-    const item = perModel.get(name) ?? { name, quota: 0, count: 0, token: 0 }
-    item.quota += Number(row.quota) || 0
+    const item = perModel.get(name) ?? {
+      name,
+      quota: 0,
+      count: 0,
+      token: 0,
+      officialQuotaSum: 0,
+      hasOfficialQuota: false,
+    }
+    const rowQuota = Number(row.quota) || 0
+    item.quota += rowQuota
     item.count += Number(row.count) || 0
     item.token += Number(row.token_used) || 0
+    if (
+      typeof row.official_quota === 'number' &&
+      Number.isFinite(row.official_quota)
+    ) {
+      item.officialQuotaSum += Math.max(0, row.official_quota)
+      item.hasOfficialQuota = true
+    } else if (item.hasOfficialQuota) {
+      item.officialQuotaSum += Math.max(0, rowQuota)
+    }
     perModel.set(name, item)
   }
   return [...perModel.values()]
@@ -107,10 +120,12 @@ export function summarizeOverviewModels(
         left.name.localeCompare(right.name)
     )
     .map((item, index) => ({
-      ...item,
-      color:
-        overviewModelColors[index] ??
-        `hsl(${Math.round(((index - overviewModelColors.length) * 137.508 + 25) % 360)} 65% 48%)`,
+      name: item.name,
+      quota: item.quota,
+      count: item.count,
+      token: item.token,
+      officialQuota: item.hasOfficialQuota ? item.officialQuotaSum : undefined,
+      color: getChartSeriesColor(index),
     }))
 }
 

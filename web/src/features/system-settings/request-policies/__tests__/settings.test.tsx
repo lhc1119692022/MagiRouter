@@ -402,7 +402,7 @@ describe('request policy settings', () => {
     )
   })
 
-  it('configures sampled 3-day quality reports without obsolete availability probe controls', async () => {
+  it('configures sampled weekly quality reports without obsolete availability probe controls', async () => {
     await renderPolicies('/system-settings/request-policies/health')
 
     const qualitySwitch = await screen.findByRole('switch', {

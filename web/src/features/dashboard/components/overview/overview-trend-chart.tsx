@@ -100,7 +100,7 @@ export function OverviewTrendChart(props: {
       const entries =
         rawSegments.length > 0
           ? rawSegments
-          : [{ name: '', color: 'var(--ink-strong)', value: total }]
+          : [{ name: '', color: 'var(--chart-1)', value: total }]
       const segmentSum =
         entries.reduce((sum, entry) => sum + entry.value, 0) || total
       const totalHeight = Math.max(1.5, (total / max) * plot.height)

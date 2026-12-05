@@ -5019,6 +5019,7 @@ html[data-theme='dark'] .setup-snippet-box {
   padding: 18px 20px 16px;
   border-radius: 16px;
   background: var(--bg-elevated);
+  --spark-dot-bg: var(--bg-elevated);
   box-shadow:
     inset 0 0 0 var(--hairline) var(--ring-color),
     var(--shadow-sm);
@@ -5030,6 +5031,7 @@ html[data-theme='dark'] .setup-snippet-box {
 }
 html[data-theme='dark'] .dash-kpi-card {
   background: #161413;
+  --spark-dot-bg: #161413;
 }
 .dash-hero-right {
   display: flex;
@@ -5066,11 +5068,10 @@ html[data-theme='dark'] .dash-kpi-card {
   margin-top: 6px;
 }
 .dash-spark-wrap {
-  height: 28px;
+  height: 34px;
   width: 100%;
 }
 .dash-spark-wrap svg {
-  width: 100%;
   height: 100%;
   display: block;
   overflow: visible;
@@ -5316,8 +5317,8 @@ html[data-theme='dark'] .dash-metric-pill.is-active {
   font-family: var(--font-mono);
 }
 .dash-chart-bar {
-  fill: var(--ink-strong);
-  opacity: 0.82;
+  fill: var(--chart-1);
+  opacity: 0.88;
   transition:
     opacity 110ms var(--ease-default),
     fill 110ms var(--ease-default);
@@ -5396,8 +5397,8 @@ html[data-theme='dark'] .dash-chart-tooltip {
 .dash-share-fill {
   height: 100%;
   border-radius: 9999px;
-  background: var(--ink-strong);
-  opacity: 0.78;
+  background: var(--chart-1);
+  opacity: 0.9;
 }
 .dash-share-val {
   font-family: var(--font-mono);

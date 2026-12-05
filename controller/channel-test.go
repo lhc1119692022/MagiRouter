@@ -353,6 +353,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
+	applyChannelTestClientHeaders(c, relayFormat)
+
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
 
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
@@ -844,8 +846,53 @@ func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
 	return message
 }
 
+const channelTestProbePrompt = "Service readiness verification context for distributed API gateway operations.\n\n" +
+	"The gateway processes interactive model requests across multiple regional edge nodes, " +
+	"forwarding authenticated JSON payloads to configured upstream providers while preserving " +
+	"unbuffered streaming delivery, persistent HTTP keep-alive pools, TLS session reuse, and " +
+	"deterministic retry boundaries. During routine health checks, operators confirm that " +
+	"request serialization, protocol translation, authentication headers, response parsing, " +
+	"and token usage accounting remain consistent across all supported model families before " +
+	"directing live production workloads to each route.\n\n" +
+	"To maintain predictable latency and stable prompt cache reuse, routing policies separate " +
+	"primary high-priority channels from secondary backup pools so transient upstream failures " +
+	"fail over cleanly without disrupting ongoing user conversations. Session affinity binds " +
+	"consecutive turns of an active conversation to the same upstream channel whenever it " +
+	"remains healthy, reducing repeated prompt prefill overhead and keeping multi-turn agent " +
+	"workflows responsive.\n\n" +
+	"Health verification operates passively whenever live user traffic already confirms that " +
+	"a channel is serving requests normally, and runs periodic fallback checks only after " +
+	"extended idle intervals or following automatic circuit isolation. When an upstream route " +
+	"encounters repeated transport timeouts or server errors, exponential recovery backoff " +
+	"gradually widens the interval between recovery checks so degraded providers can stabilize " +
+	"without receiving excessive synthetic traffic. Telemetry pipelines track first-token " +
+	"latency, sustained output throughput, and request success rates while excluding synthetic " +
+	"connectivity checks from user-facing throughput averages.\n\n" +
+	"Protocol adapters also verify that structured responses, usage metadata, finish reasons, " +
+	"and error codes map cleanly back to the client format without dropping trailing chunks " +
+	"or corrupting UTF-8 boundaries under concurrent load. Every check keeps output strictly " +
+	"bounded so routine verification minimizes compute overhead while still exercising the " +
+	"complete end-to-end request and response pipeline.\n\n" +
+	"Based on this operational summary, confirm that you received the full context and that " +
+	"this endpoint is ready to serve requests. Reply with ONLY the exact word OK and nothing else."
+
+const maxChannelTestFallbackModels = 2
+
+func buildChannelTestResponsesInput() json.RawMessage {
+	encoded, err := json.Marshal([]map[string]string{
+		{
+			"role":    "user",
+			"content": channelTestProbePrompt,
+		},
+	})
+	if err != nil {
+		return json.RawMessage(`[{"role":"user","content":"OK"}]`)
+	}
+	return json.RawMessage(encoded)
+}
+
 func buildTestRequest(model string, endpointType string, channel *model.Channel, isStream bool) dto.Request {
-	testResponsesInput := json.RawMessage(`[{"role":"user","content":"hi"}]`)
+	testResponsesInput := buildChannelTestResponsesInput()
 
 	// 根据端点类型构建不同的测试请求
 	if endpointType != "" {
@@ -876,7 +923,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 			// 返回 OpenAIResponsesRequest
 			return &dto.OpenAIResponsesRequest{
 				Model:  model,
-				Input:  json.RawMessage(`[{"role":"user","content":"hi"}]`),
+				Input:  testResponsesInput,
 				Stream: lo.ToPtr(isStream),
 			}
 		case constant.EndpointTypeOpenAIResponseCompact:
@@ -893,7 +940,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Messages: []dto.ClaudeMessage{
 					{
 						Role:    "user",
-						Content: "hi",
+						Content: channelTestProbePrompt,
 					},
 				},
 			}
@@ -902,7 +949,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Contents: []dto.GeminiChatContent{
 					{
 						Role:  "user",
-						Parts: []dto.GeminiPart{{Text: "hi"}},
+						Parts: []dto.GeminiPart{{Text: channelTestProbePrompt}},
 					},
 				},
 				GenerationConfig: dto.GeminiChatGenerationConfig{
@@ -916,7 +963,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Messages: []dto.Message{
 					{
 						Role:    "user",
-						Content: "hi",
+						Content: channelTestProbePrompt,
 					},
 				},
 				MaxTokens: lo.ToPtr(uint(16)),
@@ -953,7 +1000,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 	if strings.Contains(strings.ToLower(model), "codex") {
 		return &dto.OpenAIResponsesRequest{
 			Model:  model,
-			Input:  json.RawMessage(`[{"role":"user","content":"hi"}]`),
+			Input:  testResponsesInput,
 			Stream: lo.ToPtr(isStream),
 		}
 	}
@@ -965,7 +1012,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 		Messages: []dto.Message{
 			{
 				Role:    "user",
-				Content: "hi",
+				Content: channelTestProbePrompt,
 			},
 		},
 	}
@@ -1408,9 +1455,9 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 		return summary
 	}
 
-	// The initially selected model failed. Probe all remaining eligible models
-	// on this channel to distinguish an isolated model error from a channel-wide
-	// outage before taking any disable or backoff action.
+	// The initially selected model failed. Probe up to two fallback models
+	// (stopping on the first success) to distinguish an isolated model error
+	// from a channel-wide outage without sweeping every model on the channel.
 	failedOutcomes := []channelModelProbeOutcome{first}
 	succeededOutcomes := make([]channelModelProbeOutcome, 0)
 	fallbackModels := collectChannelFallbackTestModels(
@@ -1419,6 +1466,11 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 		monitorSetting.ChannelTestExcludeModels,
 		automaticOnly,
 		capabilityHints,
+	)
+	fallbackModels = limitChannelFallbackTestModels(
+		fallbackModels,
+		monitorSetting.ChannelTestModelStrategy,
+		maxChannelTestFallbackModels,
 	)
 	for _, fallbackModel := range fallbackModels {
 		if ctx.Err() != nil {
@@ -1437,6 +1489,7 @@ func testChannelForHealthCheckWithOptions(ctx context.Context, channel *model.Ch
 		}
 		if outcome.newAPIError == nil && outcome.result.localErr == nil {
 			succeededOutcomes = append(succeededOutcomes, outcome)
+			break
 		} else {
 			failedOutcomes = append(failedOutcomes, outcome)
 		}
@@ -1982,6 +2035,20 @@ func collectChannelFallbackTestModels(channel *model.Channel, failedModel string
 	return remaining
 }
 
+func limitChannelFallbackTestModels(models []string, strategy string, limit int) []string {
+	if limit <= 0 || len(models) <= limit {
+		return models
+	}
+	if operation_setting.NormalizeChannelTestModelStrategy(strategy) == operation_setting.ChannelTestModelStrategyRandom {
+		shuffled := slices.Clone(models)
+		rand.Shuffle(len(shuffled), func(i, j int) {
+			shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
+		})
+		return shuffled[:limit]
+	}
+	return models[:limit]
+}
+
 func selectAutomaticChannelTestModel(channel *model.Channel, strategy string, excludeRaw string, hints map[string]model.ModelCapabilityHint) (string, bool) {
 	if channel == nil {
 		return "", false
@@ -2255,3 +2322,18 @@ func TestAllChannels(c *gin.Context) {
 		},
 	})
 }
+func applyChannelTestClientHeaders(c *gin.Context, relayFormat types.RelayFormat) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	switch relayFormat {
+	case types.RelayFormatClaude:
+		c.Request.Header.Set("User-Agent", "Anthropic/JS 0.52.0")
+	case types.RelayFormatGemini:
+		c.Request.Header.Set("User-Agent", "google-genai-sdk/1.12.0")
+		c.Request.Header.Set("X-Goog-Api-Client", "google-genai-sdk/1.12.0")
+	default:
+		c.Request.Header.Set("User-Agent", "OpenAI/JS 4.104.0")
+	}
+}
+

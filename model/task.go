@@ -321,6 +321,7 @@ type SyncTaskQueryParams struct {
 	StartTimestamp int64
 	EndTimestamp   int64
 	UserIDs        []int
+	ExcludeAdmins  bool
 }
 
 func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) *Task {
@@ -443,6 +444,9 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	}
 	if queryParams.EndTimestamp != 0 {
 		query = query.Where("submit_time <= ?", queryParams.EndTimestamp)
+	}
+	if queryParams.ExcludeAdmins {
+		query = query.Where("user_id NOT IN (?)", adminUserIDsSubQuery())
 	}
 
 	// 获取数据
@@ -729,6 +733,9 @@ func TaskCountAllTasks(queryParams SyncTaskQueryParams) int64 {
 	}
 	if queryParams.EndTimestamp != 0 {
 		query = query.Where("submit_time <= ?", queryParams.EndTimestamp)
+	}
+	if queryParams.ExcludeAdmins {
+		query = query.Where("user_id NOT IN (?)", adminUserIDsSubQuery())
 	}
 	_ = query.Count(&total).Error
 	return total

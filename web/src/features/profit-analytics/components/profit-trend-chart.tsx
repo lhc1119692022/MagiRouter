@@ -65,18 +65,18 @@ export function ProfitTrendChart(props: ProfitTrendChartProps) {
     let firstBarLabel = t('Cash revenue')
     let secondBarLabel = t('Estimated total cost')
     let lineLabel = t('Net cash profit')
-    let colors = ['#2563eb', '#f59e0b', '#10b981']
+    let colors = ['#6E62F5', '#FA5232', '#00B894']
 
     if (props.basis === 'flow') {
       firstBarLabel = t('Cash revenue')
       secondBarLabel = t('Billed consumption')
       lineLabel = t('Upstream variable cost')
-      colors = ['#2563eb', '#10b981', '#f59e0b']
+      colors = ['#6E62F5', '#00B894', '#FA5232']
     } else if (props.basis === 'billed') {
       firstBarLabel = t('Billed consumption')
       secondBarLabel = t('Upstream variable cost')
       lineLabel = t('Billed gross profit')
-      colors = ['#10b981', '#f59e0b', '#2563eb']
+      colors = ['#00B894', '#FA5232', '#6E62F5']
     }
 
     const barValues = props.data.flatMap((point) => {

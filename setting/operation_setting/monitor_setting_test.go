@@ -154,4 +154,43 @@ func TestMonitorSettingModelStrategyAndSampling(t *testing.T) {
 	assert.Error(t, ValidateChannelNotifyGraceMinutes("241"))
 	assert.Equal(t, 0, NormalizeChannelNotifyGraceMinutes(-5))
 	assert.Equal(t, 240, NormalizeChannelNotifyGraceMinutes(500))
+
+	assert.Equal(t, LLMQualityFrequencyWeekly, DefaultLLMQualityFrequency)
+	assert.Equal(t, LLMQualityFrequencyWeekly, NormalizeLLMQualityFrequency(""))
+	assert.Equal(t, LLMQualityFrequencyWeekly, NormalizeLLMQualityFrequency("weekly"))
+	assert.Equal(t, LLMQualityFrequencyEvery3Days, NormalizeLLMQualityFrequency("every_3_days"))
+	assert.Equal(t, LLMQualityFrequencyWeekly, NormalizeLLMQualityFrequency("invalid"))
+	require.NoError(t, ValidateLLMQualityFrequency("weekly"))
+	require.NoError(t, ValidateLLMQualityFrequency("every_3_days"))
+	assert.Error(t, ValidateLLMQualityFrequency("monthly"))
+}
+
+func TestDefaultChannelAffinityRulesPreserveClientHeadersAcrossProtocols(t *testing.T) {
+	setting := GetChannelAffinitySetting()
+	require.NotNil(t, setting)
+
+	expectedByRule := map[string][]string{
+		"responses global session affinity":          {"User-Agent", "Originator", "X-Codex-Turn-State", "X-Stainless-Lang"},
+		"anthropic messages global session affinity": {"User-Agent", "X-App", "Anthropic-Beta", "X-Stainless-Lang"},
+		"chat completions global session affinity":   {"User-Agent", "Openai-Beta", "X-Stainless-Lang"},
+		"gemini global session affinity":             {"User-Agent", "X-Goog-Api-Client", "X-Client-Version"},
+	}
+
+	rulesByName := make(map[string]ChannelAffinityRule)
+	for _, rule := range setting.Rules {
+		rulesByName[rule.Name] = rule
+	}
+
+	for ruleName, requiredHeaders := range expectedByRule {
+		rule, ok := rulesByName[ruleName]
+		require.True(t, ok, "missing default rule %q", ruleName)
+		ops, ok := rule.ParamOverrideTemplate["operations"].([]map[string]any)
+		require.True(t, ok, "expected operations slice in %q", ruleName)
+		require.NotEmpty(t, ops)
+		headers, ok := ops[0]["value"].([]string)
+		require.True(t, ok, "expected pass_headers string slice in %q", ruleName)
+		for _, wantHeader := range requiredHeaders {
+			assert.Contains(t, headers, wantHeader, "rule %q should forward %q", ruleName, wantHeader)
+		}
+	}
 }

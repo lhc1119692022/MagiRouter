@@ -75,6 +75,13 @@ func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Hea
 			}
 		}
 	}
+	if info != nil && info.IsChannelTest && c != nil && c.Request != nil {
+		for _, name := range []string{"User-Agent", "X-Goog-Api-Client"} {
+			if value := strings.TrimSpace(c.Request.Header.Get(name)); value != "" && req.Get(name) == "" {
+				req.Set(name, value)
+			}
+		}
+	}
 }
 
 const clientHeaderPlaceholderPrefix = "{client_header:"

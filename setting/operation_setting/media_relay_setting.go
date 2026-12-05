@@ -21,7 +21,7 @@ const (
 	DefaultMediaRelayRegion          = "oss-cn-hongkong"
 	DefaultMediaRelayKeyPrefix       = "magicanva/media"
 	DefaultMediaRelayPresignTTL      = 600
-	DefaultMediaRelayRetentionDays   = 3
+	DefaultMediaRelayRetentionDays   = 1
 	DefaultMediaRelayMaxFileSizeMB   = 200
 	DefaultMediaRelayDailyTrafficMB  = 500
 	MaxMediaRelayPresignTTL          = 3600

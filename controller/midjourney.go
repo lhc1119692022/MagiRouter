@@ -279,6 +279,10 @@ func checkMjTaskNeedUpdate(oldTask *model.Midjourney, newTask dto.MidjourneyDto)
 
 func GetAllMidjourney(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
+	excludeAdmins, ok := parseExcludeAdminsQuery(c)
+	if !ok {
+		return
+	}
 
 	// 解析其他查询参数
 	queryParams := model.TaskQueryParams{
@@ -286,6 +290,7 @@ func GetAllMidjourney(c *gin.Context) {
 		MjID:           c.Query("mj_id"),
 		StartTimestamp: c.Query("start_timestamp"),
 		EndTimestamp:   c.Query("end_timestamp"),
+		ExcludeAdmins:  excludeAdmins,
 	}
 
 	items := model.GetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)

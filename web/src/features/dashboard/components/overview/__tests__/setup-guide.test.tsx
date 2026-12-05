@@ -428,6 +428,11 @@ describe('overview setup guide', () => {
       'href',
       '/keys'
     )
+    expect(
+      screen.queryByLabelText('Supported model families')
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Unlimited')).toBeVisible()
+    expect(screen.getByText('All models')).toBeVisible()
   })
 
   it('toggles the completed guide with the keyboard and restores focus after hiding it', async () => {

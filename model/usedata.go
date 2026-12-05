@@ -2,10 +2,13 @@ package model
 
 import (
 	"fmt"
+	"math"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 )
 
@@ -23,6 +26,7 @@ type QuotaData struct {
 	TokenUsed           int    `json:"token_used" gorm:"default:0"`
 	Count               int    `json:"count" gorm:"default:0"`
 	Quota               int    `json:"quota" gorm:"default:0"`
+	OfficialQuota       int    `json:"official_quota" gorm:"-"`
 	CacheReadTokens     int64  `json:"cache_read_tokens" gorm:"default:0"`
 	CacheCreationTokens int64  `json:"cache_creation_tokens" gorm:"default:0"`
 }
@@ -148,26 +152,125 @@ func increaseQuotaData(quotaData *QuotaData) {
 	}
 }
 
+type quotaDataAggregateKey struct {
+	UserID    int
+	Username  string
+	ModelName string
+	CreatedAt int64
+}
+
+func resolveOfficialGroupRatio(
+	userGroup string,
+	useGroup string,
+	groupRatios map[string]float64,
+	defaultGroupRatio float64,
+) float64 {
+	trimmedGroup := strings.TrimSpace(useGroup)
+	targetGroup := trimmedGroup
+	if targetGroup == "" {
+		targetGroup = ratio_setting.DefaultGroupName
+	}
+	if userGroup != "" {
+		if ratio, ok := ratio_setting.GetGroupGroupRatio(userGroup, targetGroup); ok && ratio > 0 {
+			return ratio
+		}
+	}
+	if trimmedGroup != "" {
+		if ratio, ok := groupRatios[trimmedGroup]; ok && ratio > 0 {
+			return ratio
+		}
+		return 1
+	}
+	if defaultGroupRatio > 0 {
+		return defaultGroupRatio
+	}
+	return 1
+}
+
+func aggregateQuotaDataWithOfficial(rows []*QuotaData, userGroup string, includeUser bool) []*QuotaData {
+	if len(rows) == 0 {
+		return rows
+	}
+	groupRatios := ratio_setting.GetGroupRatioCopy()
+	defaultGroupRatio := groupRatios[ratio_setting.DefaultGroupName]
+	if defaultGroupRatio <= 0 {
+		defaultGroupRatio = 1
+	}
+
+	merged := make([]*QuotaData, 0, len(rows))
+	indexByKey := make(map[quotaDataAggregateKey]int, len(rows))
+	for _, row := range rows {
+		ratio := resolveOfficialGroupRatio(userGroup, row.UseGroup, groupRatios, defaultGroupRatio)
+		officialQuota := row.Quota
+		if row.Quota > 0 && ratio > 0 {
+			officialQuota = int(math.Round(float64(row.Quota) / ratio))
+		}
+
+		key := quotaDataAggregateKey{
+			ModelName: row.ModelName,
+			CreatedAt: row.CreatedAt,
+		}
+		if includeUser {
+			key.UserID = row.UserID
+			key.Username = row.Username
+		}
+		if existingIdx, ok := indexByKey[key]; ok {
+			target := merged[existingIdx]
+			target.Count += row.Count
+			target.Quota += row.Quota
+			target.OfficialQuota += officialQuota
+			target.TokenUsed += row.TokenUsed
+			target.CacheReadTokens += row.CacheReadTokens
+			target.CacheCreationTokens += row.CacheCreationTokens
+			continue
+		}
+		indexByKey[key] = len(merged)
+		merged = append(merged, &QuotaData{
+			UserID:              key.UserID,
+			Username:            key.Username,
+			ModelName:           row.ModelName,
+			CreatedAt:           row.CreatedAt,
+			Count:               row.Count,
+			Quota:               row.Quota,
+			OfficialQuota:       officialQuota,
+			TokenUsed:           row.TokenUsed,
+			CacheReadTokens:     row.CacheReadTokens,
+			CacheCreationTokens: row.CacheCreationTokens,
+		})
+	}
+	return merged
+}
+
 func GetQuotaDataByUsername(username string, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	err = DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
+		Select("user_id, username, model_name, created_at, use_group, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
 		Where("username = ? and created_at >= ? and created_at <= ?", username, startTime, endTime).
-		Group("user_id, username, model_name, created_at").
+		Group("user_id, username, model_name, created_at, use_group").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return aggregateQuotaDataWithOfficial(quotaDatas, "", true), nil
 }
 
 func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
+	return GetQuotaDataByUserIdWithGroup(userId, "", startTime, endTime)
+}
+
+func GetQuotaDataByUserIdWithGroup(userId int, userGroup string, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	err = DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
+		Select("user_id, username, model_name, created_at, use_group, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
 		Where("user_id = ? and created_at >= ? and created_at <= ?", userId, startTime, endTime).
-		Group("user_id, username, model_name, created_at").
+		Group("user_id, username, model_name, created_at, use_group").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return aggregateQuotaDataWithOfficial(quotaDatas, userGroup, true), nil
 }
 
 func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
@@ -188,6 +291,13 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	// 从quota_data表中查询数据
 	// only select model_name, sum(count) as count, sum(quota) as quota, model_name, created_at from quota_data group by model_name, created_at;
 	//err = DB.Table("quota_data").Where("created_at >= ? and created_at <= ?", startTime, endTime).Find(&quotaDatas).Error
-	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
-	return quotaDatas, err
+	err = DB.Table("quota_data").
+		Select("model_name, use_group, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, created_at").
+		Where("created_at >= ? and created_at <= ?", startTime, endTime).
+		Group("model_name, created_at, use_group").
+		Find(&quotaDatas).Error
+	if err != nil {
+		return nil, err
+	}
+	return aggregateQuotaDataWithOfficial(quotaDatas, "", false), nil
 }

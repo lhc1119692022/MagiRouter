@@ -24,14 +24,14 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type { ChannelAffinityInfo } from '../types'
 
-export type LogsViewScope = 'all' | 'self'
+export type LogsViewScope = 'all' | 'users' | 'self'
 export type LogsViewAccess = 'self' | 'admin' | 'root'
 
 export function resolveLogsViewAccess(
   role: number,
   viewScope: LogsViewScope
 ): LogsViewAccess {
-  if (viewScope !== 'all' || role < ROLE.ADMIN) return 'self'
+  if (viewScope === 'self' || role < ROLE.ADMIN) return 'self'
   return role === ROLE.SUPER_ADMIN ? 'root' : 'admin'
 }
 
@@ -102,9 +102,11 @@ export function useSensitiveVisible() {
  * Resolves the effective admin scope for usage logs: whether the current
  * user is allowed to view all users' logs (`canManageScope`), and whether
  * their current view preference (`viewScope`) has that scope active
- * (`isAdminView`). Data fetching and admin-only UI should key off
- * `isAdminView` rather than raw role, so an admin who switches to "only
- * mine" is treated exactly like a regular user for that view.
+ * (`isAdminView`, including both `'all'` and `'users'`). Data fetching and
+ * admin-only UI should key off `isAdminView` rather than raw role, so an
+ * admin who switches to "only mine" is treated exactly like a regular user
+ * for that view, while "users only" keeps admin capabilities and sets
+ * `excludeAdmins` to omit administrator logs.
  */
 export function useLogsViewScope() {
   const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
@@ -113,6 +115,7 @@ export function useLogsViewScope() {
   const viewAccess = resolveLogsViewAccess(role, viewScope)
   const isAdminView = viewAccess !== 'self'
   const isRootView = viewAccess === 'root'
+  const excludeAdmins = isAdminView && viewScope === 'users'
 
   return {
     canManageScope,
@@ -121,5 +124,6 @@ export function useLogsViewScope() {
     isAdminView,
     isRootView,
     viewAccess,
+    excludeAdmins,
   }
 }
