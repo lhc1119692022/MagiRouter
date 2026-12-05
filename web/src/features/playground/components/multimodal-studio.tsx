@@ -552,8 +552,8 @@ function extractSseErrorMessage(rawText: string): string | null {
 }
 
 function getVideoTaskLabel(task: 't2v' | 'i2v' | 'ref2v' | 'edit'): string {
-  if (task === 'i2v') return '图生视频'
-  if (task === 'ref2v') return '多参考生成'
+  if (task === 'i2v') return '首尾帧'
+  if (task === 'ref2v') return '参考生成'
   if (task === 'edit') return '视频编辑'
   return '文生视频'
 }
@@ -767,6 +767,9 @@ export function MultimodalStudio(props: MultimodalStudioProps) {
   const { t } = useTranslation()
   const [stage, setStage] = useState<HTMLDivElement | null>(null)
   const [footerSlot, setFooterSlot] = useState<HTMLDivElement | null>(null)
+  const [videoModeSlot, setVideoModeSlot] = useState<HTMLDivElement | null>(
+    null
+  )
   const [inputView, setInputView] = useState<'form' | 'json'>('form')
   const [layerDecompositionActive, setLayerDecompositionActive] =
     useState(false)
@@ -845,6 +848,9 @@ export function MultimodalStudio(props: MultimodalStudioProps) {
         <div className='pg-panel-scroll'>
           <div hidden={inputView === 'json'} className='pg-studio-top-fields'>
             {props.billing}
+            {props.mode === 'video' && (
+              <div ref={setVideoModeSlot} className='pg-studio-mode-slot' />
+            )}
             <label className='pg-field'>
               <span className='pg-field-head'>
                 <span className='pg-field-label'>
@@ -888,6 +894,7 @@ export function MultimodalStudio(props: MultimodalStudioProps) {
               syncFromJsonRef={syncFromJsonRef}
               stage={stage}
               footerSlot={footerSlot}
+              videoModeSlot={videoModeSlot}
             />
           )}
         </div>
@@ -912,6 +919,7 @@ function MediaSession(
     syncFromJsonRef: MutableRefObject<(() => void) | null>
     stage: HTMLDivElement
     footerSlot: HTMLDivElement | null
+    videoModeSlot: HTMLDivElement | null
   }
 ) {
   const { t } = useTranslation()
@@ -2752,6 +2760,7 @@ function MediaSession(
                 params={videoParams}
                 media={videoMedia}
                 disabled={runStatus === 'running'}
+                modeSlot={props.videoModeSlot}
                 onChangeParams={handlePatchVideoParams}
                 onAddMedia={handleAddVideoMedia}
                 onRemoveMedia={handleRemoveVideoMedia}

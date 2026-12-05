@@ -15,6 +15,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 import { cn } from '@/lib/utils'
 
@@ -45,6 +46,7 @@ interface VideoParameterControlsProps {
   params: VideoStudioParams
   media: VideoMediaItem[]
   disabled?: boolean
+  modeSlot?: HTMLDivElement | null
   onChangeParams: (patch: Partial<VideoStudioParams>) => void
   onAddMedia: (role: VideoMediaRole, url: string, name?: string) => void
   onRemoveMedia: (id: string) => void
@@ -53,8 +55,8 @@ interface VideoParameterControlsProps {
 
 const MODE_LABELS: Record<VideoTaskMode, string> = {
   t2v: '文生视频',
-  i2v: '图生视频',
-  ref2v: '多参考生成',
+  i2v: '首尾帧',
+  ref2v: '参考生成',
 }
 
 const ROLE_LABELS: Record<VideoMediaRole, string> = {
@@ -441,6 +443,11 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
     effectiveDurations.allowedDurations.length > 1
       ? effectiveDurations.allowedDurations
       : undefined
+  const hasDurationSlider =
+    !isAudioDrivenDuration &&
+    !isDurationLocked &&
+    !discreteDurations &&
+    effectiveDurations.minDuration < effectiveDurations.maxDuration
   const hasAnyToggle =
     profile.supportsAudio ||
     profile.supportsCameraFixed ||
@@ -454,34 +461,43 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
     durationDisplay = '智能时长 (-1)'
   }
 
+  let mediaZoneTitle = '参考素材'
+  if (params.videoTask === 'i2v') {
+    mediaZoneTitle = profile.mediaCaps.lastFrame > 0 ? '首尾帧素材' : '首帧素材'
+  }
+
+  const modeField = (
+    <div className='pg-field'>
+      <span className='pg-field-label'>生成方式</span>
+      {profile.modes.length === 1 ? (
+        <div className='pg-video-locked-pill'>
+          <Lock size={12} aria-hidden='true' />
+          <span>{MODE_LABELS[profile.modes[0]]}（固定）</span>
+        </div>
+      ) : (
+        <div className='pg-seg-row' role='group' aria-label='生成方式'>
+          {profile.modes.map((modeKey) => (
+            <button
+              key={modeKey}
+              type='button'
+              disabled={disabled}
+              onClick={() => props.onChangeParams({ videoTask: modeKey })}
+              className={cn(
+                'pg-seg-btn',
+                params.videoTask === modeKey && 'is-active'
+              )}
+            >
+              {MODE_LABELS[modeKey]}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <>
-      <div className='pg-field'>
-        <span className='pg-field-label'>生成方式</span>
-        {profile.modes.length === 1 ? (
-          <div className='pg-video-locked-pill'>
-            <Lock size={12} aria-hidden='true' />
-            <span>{MODE_LABELS[profile.modes[0]]}（固定）</span>
-          </div>
-        ) : (
-          <div className='pg-seg-row' role='group' aria-label='生成方式'>
-            {profile.modes.map((modeKey) => (
-              <button
-                key={modeKey}
-                type='button'
-                disabled={disabled}
-                onClick={() => props.onChangeParams({ videoTask: modeKey })}
-                className={cn(
-                  'pg-seg-btn',
-                  params.videoTask === modeKey && 'is-active'
-                )}
-              >
-                {MODE_LABELS[modeKey]}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {props.modeSlot ? createPortal(modeField, props.modeSlot) : modeField}
 
       {showMediaZone && (
         <div
@@ -502,9 +518,7 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
           <div className='pg-upload-top'>
             <span className='pg-upload-lead'>
               <ImageIcon size={14} />
-              <span className='pg-upload-name'>
-                {params.videoTask === 'i2v' ? '首尾帧素材' : '参考素材'}
-              </span>
+              <span className='pg-upload-name'>{mediaZoneTitle}</span>
             </span>
             <span className='pg-upload-actions'>
               <span className='pg-char-count'>
@@ -777,10 +791,16 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
       )}
 
       <div className='pg-field'>
-        <div className='pg-field-head'>
+        {hasDurationSlider ? (
           <span className='pg-field-label'>时长</span>
-          <span className='pg-slider-val tabular-nums'>{durationDisplay}</span>
-        </div>
+        ) : (
+          <div className='pg-field-head'>
+            <span className='pg-field-label'>时长</span>
+            <span className='pg-slider-val tabular-nums'>
+              {durationDisplay}
+            </span>
+          </div>
+        )}
         {isAudioDrivenDuration && (
           <div className='pg-video-locked-pill'>
             <Lock size={12} aria-hidden='true' />
@@ -795,22 +815,6 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
         )}
         {!isAudioDrivenDuration && !isDurationLocked && (
           <>
-            {profile.supportsSmartDuration && (
-              <label className='pg-toggle-item cursor-pointer'>
-                <span>智能时长（由模型自动决定）</span>
-                <input
-                  type='checkbox'
-                  disabled={disabled}
-                  checked={params.smartDuration}
-                  onChange={(event) =>
-                    props.onChangeParams({
-                      smartDuration: event.target.checked,
-                    })
-                  }
-                  className='size-4 accent-black dark:accent-white'
-                />
-              </label>
-            )}
             {discreteDurations && (
               <div className='pg-seg-row' role='group' aria-label='视频时长'>
                 {discreteDurations.map((sec) => (
@@ -832,9 +836,8 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
                 ))}
               </div>
             )}
-            {!discreteDurations &&
-              effectiveDurations.minDuration <
-                effectiveDurations.maxDuration && (
+            {hasDurationSlider && (
+              <div className='pg-video-duration-row'>
                 <input
                   type='range'
                   aria-label='视频时长'
@@ -851,9 +854,29 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
                       duration: Number(event.target.value),
                     })
                   }
-                  className='w-full accent-black dark:accent-white'
+                  className='pg-video-duration-slider accent-black dark:accent-white'
                 />
-              )}
+                <span className='pg-slider-val tabular-nums'>
+                  {durationDisplay}
+                </span>
+              </div>
+            )}
+            {profile.supportsSmartDuration && (
+              <label className='pg-toggle-item cursor-pointer'>
+                <span>智能时长（由模型自动决定）</span>
+                <input
+                  type='checkbox'
+                  disabled={disabled}
+                  checked={params.smartDuration}
+                  onChange={(event) =>
+                    props.onChangeParams({
+                      smartDuration: event.target.checked,
+                    })
+                  }
+                  className='size-4 accent-black dark:accent-white'
+                />
+              </label>
+            )}
           </>
         )}
       </div>

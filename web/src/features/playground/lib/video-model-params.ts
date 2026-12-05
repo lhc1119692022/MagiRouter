@@ -448,7 +448,7 @@ function createSeedanceBase(
       refAudios: 3,
     },
     mediaNote:
-      '图生视频支持首帧/尾帧；多参考支持最多 9 张参考图、3 个参考视频和 3 段参考音频。',
+      '首尾帧支持首帧与可选尾帧；参考生成支持最多 9 张参考图、3 个参考视频和 3 段参考音频。',
     ...overrides,
   }
 }
@@ -493,7 +493,7 @@ function createWan3Base(
       refAudios: 5,
     },
     mediaNote:
-      '图生视频支持首帧（必填）与可选尾帧；多参考支持最多 10 图 / 5 视频 / 5 音频，提供素材时提示词可留空。',
+      '首尾帧支持首帧（必填）与可选尾帧；参考生成支持最多 10 图 / 5 视频 / 5 音频，提供素材时提示词可留空。',
   }
 }
 
@@ -602,7 +602,7 @@ function createSoraBase(
       refAudios: 0,
     },
     mediaNote:
-      '图生视频支持 1 张首帧参考图；尺寸按所选分辨率与横竖屏映射为标准像素规格。',
+      '首尾帧仅支持 1 张首帧图；尺寸按所选分辨率与横竖屏映射为标准像素规格。',
   }
 }
 
@@ -648,7 +648,7 @@ function createVeoBase(
       refAudios: 0,
     },
     mediaNote:
-      '图生视频支持 1 张本地 JPEG/PNG 首帧图（自动转为 base64 data URL 传输）。',
+      '首尾帧仅支持 1 张本地 JPEG/PNG 首帧图（自动转为 base64 data URL 传输）。',
   }
 }
 
@@ -688,7 +688,7 @@ function createGeminiOmniBase(maxDuration: number): BaseVideoProfile {
       refAudios: 0,
     },
     mediaNote:
-      '支持上传 JPEG/PNG 本地图片：图生视频支持首帧/尾帧（首尾帧插值最长 10s），多参考最多 4 张主体图。',
+      '支持上传 JPEG/PNG 本地图片：首尾帧支持首帧与可选尾帧（首尾帧插值最长 10s），参考生成最多 4 张主体图。',
   }
 }
 
@@ -742,8 +742,8 @@ function createKlingBase(
     },
     mediaNote:
       family === 'kling-v2.6'
-        ? '图生视频支持首帧与可选尾帧；开启原生音频时自动使用高品质 (pro) 档位。'
-        : '图生视频支持首帧与可选尾帧；文生视频支持 16:9 / 9:16 / 1:1 画幅。',
+        ? '首尾帧支持首帧与可选尾帧；开启原生音频时自动使用高品质 (pro) 档位。'
+        : '首尾帧支持首帧与可选尾帧；文生视频支持 16:9 / 9:16 / 1:1 画幅。',
   }
 }
 
@@ -782,7 +782,7 @@ const KLING4_BASE: BaseVideoProfile = {
     refAudios: 0,
   },
   mediaNote:
-    '图生视频支持首帧与可选尾帧；支持 720p / 1080p 分辨率与 3–30s 时长。',
+    '首尾帧支持首帧与可选尾帧；支持 720p / 1080p 分辨率与 3–30s 时长。',
 }
 
 function createViduBase(
@@ -878,7 +878,7 @@ function createHailuoH3Base(
       refAudios: 3,
     },
     mediaNote:
-      '图生视频支持首帧/尾帧；多参考支持最多 9 图 / 3 视频 / 3 音频（首尾帧与参考素材不可混用）。',
+      '首尾帧支持首帧与可选尾帧；参考生成支持最多 9 图 / 3 视频 / 3 音频（首尾帧与参考素材不可混用）。',
   }
 }
 
@@ -968,7 +968,7 @@ function createXaiBase(
       refAudios: 3,
     },
     mediaNote:
-      '图生视频支持首帧/尾帧（可留空提示词）；多参考支持最多 7 张参考图与 3 段参考音频，多参考最高支持 720p。',
+      '首尾帧支持首帧与可选尾帧（可留空提示词）；参考生成支持最多 7 张参考图与 3 段参考音频，参考生成最高支持 720p。',
   }
 }
 
@@ -1015,8 +1015,8 @@ function createJimengBase(
       refAudios: 0,
     },
     mediaNote: isV3
-      ? '图生视频支持首帧（1 张）或首尾帧（2 张），支持 5s / 10s 时长。'
-      : '图生视频支持 1 张首帧图，输出固定 5 秒。',
+      ? '首尾帧支持首帧（1 张）或首尾帧（2 张），支持 5s / 10s 时长。'
+      : '首尾帧仅支持 1 张首帧图，输出固定 5 秒。',
   }
 }
 
@@ -1055,7 +1055,7 @@ const MAGI2_BASE: BaseVideoProfile = {
     refVideos: 0,
     refAudios: 0,
   },
-  mediaNote: '图生视频支持 1 张首帧图；多参考生成支持最多 4 张参考图。',
+  mediaNote: '首尾帧仅支持 1 张首帧图；参考生成支持最多 4 张参考图。',
 }
 
 const MUSE_BASE: BaseVideoProfile = {
@@ -1132,7 +1132,7 @@ const TACO_2_BASE: BaseVideoProfile = {
     refAudios: 10,
   },
   mediaNote:
-    '图生视频支持首尾帧；多模态参考最多支持 10 张图片、10 条视频与 10 条音频，生成时长最长 30 秒。参考视频与音频须为公网 http(s) 链接。',
+    '首尾帧支持首帧与可选尾帧；参考生成最多支持 10 张图片、10 条视频与 10 条音频，生成时长最长 30 秒。参考视频与音频须为公网 http(s) 链接。',
 }
 
 const GENERIC_BASE: BaseVideoProfile = {
@@ -1323,7 +1323,7 @@ function matchBaseProfile(
           refVideos: 0,
           refAudios: 0,
         },
-        mediaNote: '图生视频支持首帧与可选尾帧，支持原生音频与智能时长。',
+        mediaNote: '首尾帧支持首帧与可选尾帧，支持原生音频与智能时长。',
       }
     )
   }
@@ -1368,7 +1368,7 @@ function matchBaseProfile(
           refVideos: 0,
           refAudios: 0,
         },
-        mediaNote: '图生视频支持首帧与可选尾帧（公网图片 URL）。',
+        mediaNote: '首尾帧支持首帧与可选尾帧（公网图片 URL）。',
       }
     )
   }
@@ -1390,7 +1390,7 @@ function matchBaseProfile(
           refVideos: 0,
           refAudios: 0,
         },
-        mediaNote: '图生视频支持首帧与可选尾帧（公网图片 URL）。',
+        mediaNote: '首尾帧支持首帧与可选尾帧（公网图片 URL）。',
       }
     )
   }
@@ -1739,7 +1739,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持 1 张首帧图；多参考生成支持最多 7 张参考图。',
+      mediaNote: '首尾帧仅支持 1 张首帧图；参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q3[-.]?pro[-.]?fast/.test(normalized)) {
@@ -1773,7 +1773,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧与可选尾帧。',
+      mediaNote: '首尾帧支持首帧与可选尾帧。',
     })
   }
   if (/vidu[-.]?q3[-.]?turbo/.test(normalized)) {
@@ -1790,7 +1790,8 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧/尾帧；多参考支持最多 7 张参考图（3–16s）。',
+      mediaNote:
+        '首尾帧支持首帧与可选尾帧；参考生成支持最多 7 张参考图（3–16s）。',
     })
   }
   if (/vidu[-.]?q3[-.]?drama/.test(normalized)) {
@@ -1809,7 +1810,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '多参考生成支持最多 7 张参考图。',
+      mediaNote: '参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q3[-.]?(?:mix|ad)/.test(normalized)) {
@@ -1826,7 +1827,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '多参考生成支持最多 7 张参考图。',
+      mediaNote: '参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q3/.test(normalized)) {
@@ -1843,7 +1844,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '多参考生成支持最多 7 张参考图。',
+      mediaNote: '参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q2[-.]?pro[-.]?fast/.test(normalized)) {
@@ -1859,7 +1860,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧与可选尾帧。',
+      mediaNote: '首尾帧支持首帧与可选尾帧。',
     })
   }
   if (/vidu[-.]?q2[-.]?pro/.test(normalized)) {
@@ -1875,7 +1876,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧/尾帧；多参考支持最多 7 张参考图。',
+      mediaNote: '首尾帧支持首帧与可选尾帧；参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q2[-.]?turbo/.test(normalized)) {
@@ -1891,7 +1892,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧与可选尾帧。',
+      mediaNote: '首尾帧支持首帧与可选尾帧。',
     })
   }
   if (/vidu[-.]?q2/.test(normalized)) {
@@ -1907,7 +1908,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '多参考生成支持最多 7 张参考图。',
+      mediaNote: '参考生成支持最多 7 张参考图。',
     })
   }
   if (/vidu[-.]?q1[-.]?classic/.test(normalized)) {
@@ -1925,7 +1926,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持首帧与可选尾帧，固定 1080p / 5s。',
+      mediaNote: '首尾帧支持首帧与可选尾帧，固定 1080p / 5s。',
     })
   }
   if (/vidu[-.]?q1/.test(normalized)) {
@@ -1943,7 +1944,8 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '固定 1080p / 5s；图生视频支持首尾帧，多参考最多 7 张图。',
+      mediaNote:
+        '固定 1080p / 5s；首尾帧支持首帧与可选尾帧，参考生成最多 7 张图。',
     })
   }
   if (/vidu[-.]?2(?:[-.]?0)?(?:\b|-|[^0-9]|$)/.test(normalized)) {
@@ -1961,7 +1963,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '8 秒仅支持 720p；多参考模式固定 4 秒（360p / 720p）。',
+      mediaNote: '8 秒仅支持 720p；参考生成模式固定 4 秒（360p / 720p）。',
     })
   }
   if (/vidu/.test(normalized)) {
@@ -2006,7 +2008,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '仅支持图生视频（1 张首帧图）；10 秒仅支持 768P。',
+      mediaNote: '仅支持首尾帧模式（1 张首帧图）；10 秒仅支持 768P。',
     })
   }
   if (/hailuo[-.]?2[-.]?3/.test(normalized)) {
@@ -2022,7 +2024,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '图生视频支持 1 张首帧图；10 秒仅支持 768P。',
+      mediaNote: '首尾帧仅支持 1 张首帧图；10 秒仅支持 768P。',
     })
   }
   if (/hailuo[-.]?0?2(?:\b|-|[^0-9]|$)/.test(normalized)) {
@@ -2038,7 +2040,7 @@ function matchBaseProfile(
         refVideos: 0,
         refAudios: 0,
       },
-      mediaNote: '512P 仅限单首帧图生视频；10 秒不支持 1080P。',
+      mediaNote: '512P 仅限单首帧生成；10 秒不支持 1080P。',
     })
   }
   if (/^(?:minimax-)?t2v[-.]?01/.test(normalized)) {
@@ -2143,10 +2145,27 @@ function matchBaseProfile(
   )
 }
 
+const VIDEO_TASK_MODE_ORDER: readonly VideoTaskMode[] = ['ref2v', 't2v', 'i2v']
+
+function orderVideoTaskModes(modes: readonly VideoTaskMode[]): VideoTaskMode[] {
+  const unique = new Set(modes)
+  return VIDEO_TASK_MODE_ORDER.filter((mode) => unique.has(mode))
+}
+
+function resolveDefaultVideoTaskMode(
+  modes: readonly VideoTaskMode[]
+): VideoTaskMode {
+  if (modes.includes('ref2v')) return 'ref2v'
+  if (modes.includes('t2v')) return 't2v'
+  return modes[0] ?? 't2v'
+}
+
 function cloneBaseProfile(base: BaseVideoProfile): BaseVideoProfile {
+  const modes = orderVideoTaskModes(base.modes)
   return {
     ...base,
-    modes: [...base.modes],
+    modes,
+    defaultMode: resolveDefaultVideoTaskMode(modes),
     resolutions: [...base.resolutions],
     qualityModes: base.qualityModes ? [...base.qualityModes] : undefined,
     ratios: [...base.ratios],
@@ -2199,8 +2218,8 @@ function intersectResolutions(
 
 function getModeShortLabel(mode: VideoTaskMode): string {
   if (mode === 't2v') return '文生视频'
-  if (mode === 'i2v') return '图生视频'
-  return '多参考生成'
+  if (mode === 'i2v') return '首尾帧'
+  return '参考生成'
 }
 
 function buildRestrictionBadges(
@@ -2402,7 +2421,7 @@ export function resolveVideoModelProfile(
 ): VideoModelProfile {
   const modelName = typeof model === 'string' ? model : model?.model_name
   const pricingModel = typeof model === 'string' ? undefined : model
-  const base = matchBaseProfile(modelName, pricingModel)
+  const base = cloneBaseProfile(matchBaseProfile(modelName, pricingModel))
   const narrowed = cloneBaseProfile(base)
 
   const configuredConstraints = getConfiguredVideoConstraints(
@@ -2568,13 +2587,12 @@ export function resolveVideoModelProfile(
   if (narrowed.mediaCaps.firstFrame === 0) {
     narrowed.modes = narrowed.modes.filter((mode) => mode !== 'i2v')
   }
+  narrowed.modes = orderVideoTaskModes(narrowed.modes)
   if (narrowed.modes.length === 0) {
     narrowed.modes = [base.defaultMode]
   }
 
-  if (!narrowed.modes.includes(narrowed.defaultMode)) {
-    narrowed.defaultMode = narrowed.modes[0]
-  }
+  narrowed.defaultMode = resolveDefaultVideoTaskMode(narrowed.modes)
   if (
     narrowed.resolutions.length > 0 &&
     !narrowed.resolutions.includes(narrowed.defaultResolution)
@@ -2832,27 +2850,30 @@ export function createDefaultVideoParams(
     }
   }
 
-  return {
-    videoTask: matchedMode,
-    resolution: matchedResolution,
-    aspectRatio: matchedRatio,
-    qualityMode: matchedQualityMode,
-    duration: clampedDuration,
-    smartDuration: wantsSmartDuration,
-    nativeAudio: profile.supportsAudio
-      ? (preset?.nativeAudio ?? profile.defaultAudio)
-      : false,
-    cameraFixed: profile.supportsCameraFixed
-      ? (preset?.cameraFixed ?? profile.defaultCameraFixed)
-      : false,
-    watermark: profile.supportsWatermark ? profile.defaultWatermark : false,
-    seed: '',
-    promptExtend: profile.supportsPromptExtend
-      ? profile.defaultPromptExtend
-      : false,
-    shotType: 'single',
-    negativePrompt: '',
-  }
+  return reconcileVideoParams(
+    {
+      videoTask: matchedMode,
+      resolution: matchedResolution,
+      aspectRatio: matchedRatio,
+      qualityMode: matchedQualityMode,
+      duration: clampedDuration,
+      smartDuration: wantsSmartDuration,
+      nativeAudio: profile.supportsAudio
+        ? (preset?.nativeAudio ?? profile.defaultAudio)
+        : false,
+      cameraFixed: profile.supportsCameraFixed
+        ? (preset?.cameraFixed ?? profile.defaultCameraFixed)
+        : false,
+      watermark: profile.supportsWatermark ? profile.defaultWatermark : false,
+      seed: '',
+      promptExtend: profile.supportsPromptExtend
+        ? profile.defaultPromptExtend
+        : false,
+      shotType: 'single',
+      negativePrompt: '',
+    },
+    profile
+  )
 }
 
 export function reconcileVideoParams(
@@ -3852,7 +3873,7 @@ export function validateVideoParams(input: {
     if (!hasFirstFrame) {
       return {
         valid: false,
-        reason: '图生视频模式请先添加首帧图片链接。',
+        reason: '首尾帧模式请先添加首帧图片链接。',
       }
     }
   }
@@ -3860,7 +3881,7 @@ export function validateVideoParams(input: {
   if (params.videoTask === 'ref2v' && activeMedia.length === 0) {
     return {
       valid: false,
-      reason: '多参考生成模式请至少添加 1 个参考素材。',
+      reason: '参考生成模式请至少添加 1 个参考素材。',
     }
   }
 

@@ -149,6 +149,7 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     expect(screen.getByText('720p（固定输出）')).toBeVisible()
     expect(screen.queryByText('生成原生音频')).toBeNull()
     expect(screen.getByText('POST /v1/videos')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '文生视频' }))
 
     vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: { key: 'muse-live' } },
@@ -334,6 +335,7 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
 
   it('automatically polls a queued task until completion and downloads /content with auth', async () => {
     const user = await renderVideoPlayground('muse')
+    await user.click(screen.getByRole('button', { name: '文生视频' }))
     vi.spyOn(api, 'post').mockResolvedValue({
       data: { success: true, data: { key: 'muse-poll' } },
     })
@@ -433,7 +435,7 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     expect(screen.getByRole('button', { name: '8s' })).toBeVisible()
     expect(screen.queryByRole('slider', { name: '视频时长' })).toBeNull()
 
-    await user.click(screen.getByRole('button', { name: '图生视频' }))
+    await user.click(screen.getByRole('button', { name: '首尾帧' }))
     expect(
       screen.queryByText('This model is not available for this preset.')
     ).toBeNull()
@@ -508,12 +510,21 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
 
   it('reconciles xAI Grok Imagine 1.5 resolution down from 1080p to 720p in ref2v mode', async () => {
     const user = await renderVideoPlayground('grok-imagine-video-1.5')
+    expect(screen.getByRole('button', { name: '参考生成' })).toHaveClass(
+      'is-active'
+    )
+    expect(screen.queryByRole('button', { name: '1080p' })).toBeNull()
+    expect(screen.getByRole('button', { name: '720p' })).toHaveClass(
+      'is-active'
+    )
+
+    await user.click(screen.getByRole('button', { name: '文生视频' }))
     await user.click(screen.getByRole('button', { name: '1080p' }))
     expect(screen.getByRole('button', { name: '1080p' })).toHaveClass(
       'is-active'
     )
 
-    await user.click(screen.getByRole('button', { name: '多参考生成' }))
+    await user.click(screen.getByRole('button', { name: '参考生成' }))
     expect(screen.queryByRole('button', { name: '1080p' })).toBeNull()
     expect(screen.getByRole('button', { name: '720p' })).toHaveClass(
       'is-active'
@@ -526,5 +537,53 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
     await user.click(screen.getByRole('button', { name: '1080p' }))
     await user.click(screen.getByRole('button', { name: '9:16' }))
     expect(screen.getByText('1024x1792')).toBeVisible()
+  })
+
+  it('places generation mode above prompt, renames modes, and aligns duration slider inline with readout above smart duration', async () => {
+    const user = await renderVideoPlayground('wan-3.0')
+
+    const modeGroup = screen.getByRole('group', { name: '生成方式' })
+    const promptBox = screen.getByRole('textbox', { name: /Prompt/ })
+    expect(
+      modeGroup.compareDocumentPosition(promptBox) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
+    const modeButtons = within(modeGroup).getAllByRole('button')
+    expect(modeButtons.map((button) => button.textContent)).toEqual([
+      '参考生成',
+      '文生视频',
+      '首尾帧',
+    ])
+    expect(modeButtons[0]).toHaveClass('is-active')
+
+    const durationSlider = screen.getByRole('slider', { name: '视频时长' })
+    const durationRow = durationSlider.parentElement
+    if (!durationRow) {
+      throw new Error('Expected duration slider container')
+    }
+    expect(within(durationRow).getByText('5s')).toBeVisible()
+
+    const smartDurationCheckbox = screen.getByRole('checkbox', {
+      name: '智能时长（由模型自动决定）',
+    })
+    expect(
+      durationRow.compareDocumentPosition(smartDurationCheckbox) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
+
+    await user.click(smartDurationCheckbox)
+    expect(durationSlider).toBeDisabled()
+    expect(within(durationRow).getByText('智能时长 (-1)')).toBeVisible()
+  })
+
+  it('falls back to text-to-video as default mode when reference generation is unsupported', async () => {
+    await renderVideoPlayground('sora-2-pro')
+    const modeGroup = screen.getByRole('group', { name: '生成方式' })
+    const modeButtons = within(modeGroup).getAllByRole('button')
+    expect(modeButtons.map((button) => button.textContent)).toEqual([
+      '文生视频',
+      '首尾帧',
+    ])
+    expect(modeButtons[0]).toHaveClass('is-active')
   })
 })

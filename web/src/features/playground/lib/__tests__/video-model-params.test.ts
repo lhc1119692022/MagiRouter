@@ -95,7 +95,8 @@ describe('video-model-params profiles', () => {
 
     const muse = resolveVideoModelProfile('muse')
     expect(muse.family).toBe('muse')
-    expect(muse.modes).toEqual(['t2v', 'ref2v'])
+    expect(muse.modes).toEqual(['ref2v', 't2v'])
+    expect(muse.defaultMode).toBe('ref2v')
     expect(muse.resolutions).toEqual(['720p'])
     expect(muse.ratios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4'])
     expect(muse.minDuration).toBe(1)
@@ -505,7 +506,8 @@ describe('video-model-params profiles', () => {
 
     const viduQ4 = resolveVideoModelProfile('viduq4-preview')
     expect(viduQ4.family).toBe('vidu-q4')
-    expect(viduQ4.modes).toEqual(['i2v', 'ref2v'])
+    expect(viduQ4.modes).toEqual(['ref2v', 'i2v'])
+    expect(viduQ4.defaultMode).toBe('ref2v')
     expect(viduQ4.resolutions).toEqual(['540p', '720p', '1080p', '2K', '4K'])
 
     const h3 = resolveVideoModelProfile('MiniMax-H3')
@@ -535,6 +537,7 @@ describe('video-model-params profiles', () => {
     expect(seedance15.family).toBe('seedance-1.5-pro')
     expect(seedance15.maxDuration).toBe(12)
     expect(seedance15.modes).toEqual(['t2v', 'i2v'])
+    expect(seedance15.defaultMode).toBe('t2v')
 
     const wan26Flash = resolveVideoModelProfile('wan2.6-i2v-flash')
     expect(wan26Flash.protocol).toBe('wan')
@@ -845,7 +848,8 @@ describe('video-model-params profiles', () => {
     const profile = resolveVideoModelProfile('taco-2.0-per-second')
     expect(profile.family).toBe('taco-2.0')
     expect(profile.protocol).toBe('taco')
-    expect(profile.modes).toEqual(['t2v', 'i2v', 'ref2v'])
+    expect(profile.modes).toEqual(['ref2v', 't2v', 'i2v'])
+    expect(profile.defaultMode).toBe('ref2v')
     expect(profile.minDuration).toBe(1)
     expect(profile.maxDuration).toBe(30)
     expect(profile.mediaCaps).toEqual({
