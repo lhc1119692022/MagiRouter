@@ -492,13 +492,6 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
           ))}
         </div>
       )}
-    </div>
-  )
-
-  return (
-    <>
-      {props.modeSlot ? createPortal(modeField, props.modeSlot) : modeField}
-
       {showMediaZone && (
         <div
           className={cn(
@@ -690,6 +683,12 @@ export function VideoParameterControls(props: VideoParameterControlsProps) {
           )}
         </div>
       )}
+    </div>
+  )
+
+  return (
+    <>
+      {props.modeSlot ? createPortal(modeField, props.modeSlot) : modeField}
 
       {profile.qualityModes && profile.qualityModes.length > 0 && (
         <div className='pg-field'>

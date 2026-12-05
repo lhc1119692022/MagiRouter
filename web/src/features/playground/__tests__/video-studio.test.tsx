@@ -544,10 +544,22 @@ describe('Video studio parameter panel, constraints, and async polling', () => {
 
     const modeGroup = screen.getByRole('group', { name: '生成方式' })
     const promptBox = screen.getByRole('textbox', { name: /Prompt/ })
+    const mediaZoneTitle = screen.getByText('参考素材')
     expect(
       modeGroup.compareDocumentPosition(promptBox) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0)
+    expect(
+      modeGroup.compareDocumentPosition(mediaZoneTitle) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
+    expect(
+      mediaZoneTitle.compareDocumentPosition(promptBox) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
+    expect(mediaZoneTitle.closest('.pg-field')).toBe(
+      modeGroup.closest('.pg-field')
+    )
     const modeButtons = within(modeGroup).getAllByRole('button')
     expect(modeButtons.map((button) => button.textContent)).toEqual([
       '参考生成',
